@@ -36,11 +36,14 @@ public sealed class HttpClientTests
                     Assert.AreEqual("plex-key", request.Headers.GetValues("X-Plex-Token").Single());
                     Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
                     Assert.IsFalse(request.Headers.Contains("X-Api-Key"));
+                    Assert.IsNull(request.Headers.Authorization);
                     Assert.AreEqual("20", request.Headers.GetValues("X-Plex-Container-Start").Single());
                     Assert.AreEqual("200", request.Headers.GetValues("X-Plex-Container-Size").Single());
                     break;
                 case "jellyfin.test":
-                    Assert.AreEqual("jellyfin-key", request.Headers.GetValues("X-Emby-Token").Single());
+                    Assert.AreEqual("MediaBrowser", request.Headers.Authorization!.Scheme);
+                    Assert.AreEqual("Token=\"jellyfin-key\"", request.Headers.Authorization.Parameter);
+                    Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
                     Assert.IsFalse(request.Headers.Contains("X-Plex-Token"));
                     Assert.IsFalse(request.Headers.Contains("X-Plex-Container-Start"));
                     Assert.IsFalse(request.Headers.Contains("X-Api-Key"));
@@ -49,6 +52,7 @@ public sealed class HttpClientTests
                     Assert.AreEqual("tautulli-key", request.Headers.GetValues("X-Api-Key").Single());
                     Assert.IsFalse(request.Headers.Contains("X-Plex-Token"));
                     Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
+                    Assert.IsNull(request.Headers.Authorization);
                     Assert.IsTrue(request.RequestUri.Query.Contains("apikey=tautulli-key"));
                     break;
                 default:

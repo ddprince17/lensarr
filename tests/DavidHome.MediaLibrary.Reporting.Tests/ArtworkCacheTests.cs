@@ -32,28 +32,40 @@ public sealed class ArtworkCacheTests
         Assert.AreEqual(ArtworkFixture.Png.Length, content.Length);
     }
 
-    [TestMethod]
-    public async Task EntityTagsRevalidateWithHeadAndOnlyDownloadChangedContent()
+    [DataTestMethod]
+    [DataRow(ProviderKind.Plex)]
+    [DataRow(ProviderKind.Jellyfin)]
+    public async Task EntityTagsRevalidateWithHeadAndOnlyDownloadChangedContent(ProviderKind kind)
     {
         using var fixture = new ArtworkFixture();
+        var connection = fixture.Connection with { Kind = kind };
         fixture.Respond = _ => ArtworkFixture.Image("one");
         var reference = new ArtworkReference("poster");
-        var first = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection, reference, default);
+        var first = await fixture.Cache.UpdateAsync(fixture.Key, connection, reference, default);
         fixture.Respond = request =>
         {
             Assert.AreEqual(HttpMethod.Head, request.Method);
+            if (kind == ProviderKind.Jellyfin)
+            {
+                Assert.AreEqual("MediaBrowser Token=\"private-key\"", request.Headers.Authorization?.ToString());
+                Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
+            }
             Assert.AreEqual("\"one\"", request.Headers.IfNoneMatch.Single().ToString());
             return ArtworkFixture.Image("one");
         };
-        var same = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection, reference, default);
+        var same = await fixture.Cache.UpdateAsync(fixture.Key, connection, reference, default);
         Assert.AreEqual(first.Image, same.Image);
         Assert.IsFalse(same.Downloaded);
         fixture.Respond = request =>
         {
+            if (kind == ProviderKind.Jellyfin)
+            {
+                Assert.AreEqual("MediaBrowser Token=\"private-key\"", request.Headers.Authorization?.ToString());
+            }
             Assert.AreEqual("\"one\"", request.Headers.IfNoneMatch.Single().ToString());
             return ArtworkFixture.Image("two", bytes: [.. ArtworkFixture.Png, 0]);
         };
-        var changed = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection, reference, default);
+        var changed = await fixture.Cache.UpdateAsync(fixture.Key, connection, reference, default);
         Assert.IsTrue(changed.Downloaded);
         Assert.AreNotEqual(first.Image!.Hash, changed.Image!.Hash);
         Assert.AreEqual(4, fixture.Requests.Count);
@@ -129,8 +141,10 @@ public sealed class ArtworkCacheTests
         Assert.IsNotNull(missing.Warning);
     }
 
-    [TestMethod]
-    public async Task ImageCredentialsStayOnTheirOriginAndAreNeverPersistedInUrls()
+    [DataTestMethod]
+    [DataRow(ProviderKind.Plex)]
+    [DataRow(ProviderKind.Jellyfin)]
+    public async Task ImageCredentialsStayOnTheirOriginAndAreNeverPersistedInUrls(ProviderKind kind)
     {
         using var fixture = new ArtworkFixture();
         fixture.Respond = request =>
@@ -138,14 +152,26 @@ public sealed class ArtworkCacheTests
             Assert.IsFalse(request.RequestUri!.Query.Contains("token", StringComparison.OrdinalIgnoreCase));
             if (request.RequestUri.Host == "provider.example.test")
             {
-                Assert.AreEqual("private-key", request.Headers.GetValues("X-Plex-Token").Single());
+                if (kind == ProviderKind.Jellyfin)
+                {
+                    Assert.AreEqual("MediaBrowser Token=\"private-key\"", request.Headers.Authorization?.ToString());
+                    Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
+                    Assert.IsFalse(request.Headers.Contains("X-Plex-Token"));
+                }
+                else
+                {
+                    Assert.AreEqual("private-key", request.Headers.GetValues("X-Plex-Token").Single());
+                    Assert.IsNull(request.Headers.Authorization);
+                }
                 return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://images.example.test/user.png") } };
             }
+            Assert.IsNull(request.Headers.Authorization);
             Assert.IsFalse(request.Headers.Contains("X-Plex-Token"));
+            Assert.IsFalse(request.Headers.Contains("X-Emby-Token"));
             Assert.IsFalse(request.Headers.Contains("X-Api-Key"));
             return ArtworkFixture.Image();
         };
-        var result = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection,
+        var result = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection with { Kind = kind },
             ArtworkReference.From("poster?X-Plex-Token=must-not-store&size=200")!, default);
         Assert.IsTrue(result.Downloaded);
         var stored = await File.ReadAllTextAsync(System.IO.Path.Combine(fixture.Path, fixture.Key + ".json"));

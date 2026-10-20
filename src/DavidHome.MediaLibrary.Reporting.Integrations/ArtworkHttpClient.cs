@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using DavidHome.MediaLibrary.Reporting.Contracts;
+using DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations;
@@ -113,8 +114,16 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
             request.Headers.Accept.ParseAdd("image/avif,image/webp,image/png,image/jpeg,image/gif");
             if (authenticated)
             {
-                var header = connection.Kind switch { ProviderKind.Plex => "X-Plex-Token", ProviderKind.Jellyfin => "X-Emby-Token", _ => "X-Api-Key" };
-                request.Headers.TryAddWithoutValidation(header, _secrets.Unprotect(connection.SecretCiphertext));
+                var secret = _secrets.Unprotect(connection.SecretCiphertext);
+                if (connection.Kind == ProviderKind.Jellyfin)
+                {
+                    request.Headers.Authorization = JellyfinAuthorization.Create(secret);
+                }
+                else
+                {
+                    var header = connection.Kind == ProviderKind.Plex ? "X-Plex-Token" : "X-Api-Key";
+                    request.Headers.TryAddWithoutValidation(header, secret);
+                }
             }
             if (cached?.EntityTag is string tag && EntityTagHeaderValue.TryParse(tag, out var entityTag)) request.Headers.IfNoneMatch.Add(entityTag);
             if (cached?.LastModified is DateTimeOffset modified) request.Headers.IfModifiedSince = modified;

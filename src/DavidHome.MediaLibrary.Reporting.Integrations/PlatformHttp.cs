@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Contracts;
+using DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations;
@@ -116,7 +117,7 @@ public sealed class PlatformHttp(HttpClient client, ISecretProtector secrets)
                 request.Headers.Add("X-Plex-Product", "Media Library Reporting");
                 break;
             case ProviderKind.Jellyfin:
-                request.Headers.Add("X-Emby-Token", secret);
+                request.Headers.Authorization = JellyfinAuthorization.Create(secret);
                 break;
             default:
                 request.Headers.Add("X-Api-Key", secret);
