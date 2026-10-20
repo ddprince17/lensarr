@@ -8,6 +8,9 @@ namespace DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
 public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(http)
 {
+    private readonly JellyfinItemReader _items = new(http);
+    private const int ImportConcurrency = 4;
+
     /// <inheritdoc />
     public override ProviderKind Kind => ProviderKind.Jellyfin;
 
@@ -49,88 +52,19 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             };
         }).ToList();
         var items = new List<SourceItem>();
-        var counters = new List<UsageCounter>();
         foreach (var library in libraries)
         {
-            items.AddRange((await PagedItemsAsync(c, library.Id, null, ct).ConfigureAwait(false)).Select(x => ParseItem(c, library, x)));
-            foreach (var user in users)
+            await foreach (var row in _items.ReadAsync(c, library.Id, null, ct).ConfigureAwait(false))
             {
-                foreach (var row in await PagedItemsAsync(c, library.Id, user.ExternalId, ct).ConfigureAwait(false))
-                {
-                    if (row.Text("Type") is not ("Movie" or "Episode"))
-                    {
-                        continue;
-                    }
-                    var data = row.Get("UserData");
-                    var externalId = row.GuidText("Id");
-                    counters.Add(new UsageCounter
-                    {
-                        Id = Id(c.Id, "counter", externalId, user.ExternalId),
-                        ConnectionId = c.Id,
-                        ExternalItemId = externalId,
-                        ExternalUserId = user.ExternalId,
-                        PlayCount = data.Int("PlayCount"),
-                        LastPlayedAt = data.Date("LastPlayedDate"),
-                        HasResumePosition = data.Number("PlaybackPositionTicks") > 0,
-                        ObservedAt = DateTimeOffset.UtcNow
-                    });
-                }
+                items.Add(ParseItem(c, library, row));
             }
         }
-        var events = new List<PlayEvent>();
+        var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
+        var history = await ReadPlaybackHistoryAsync(c, since, ct).ConfigureAwait(false);
         var warnings = new List<string>(probe.Warnings);
-        DateTimeOffset? detailedFrom = null;
-        if (c.ImportPlaybackReporting)
+        if (history.Warning is not null)
         {
-            var start = since ?? DateTimeOffset.UtcNow.AddDays(-c.HistoryImportDays);
-            var days = Math.Clamp((int)(DateTimeOffset.UtcNow - start).TotalDays + 2, 1, c.HistoryImportDays + 2);
-            using var activity = await ReadPlaybackActivityAsync(c, days, ct).ConfigureAwait(false);
-            if (activity is null)
-            {
-                warnings.Add("Playback Reporting is not installed. Imported counters and future session observations remain available.");
-            }
-            else
-            {
-                if (activity.RootElement.ValueKind != JsonValueKind.Array)
-                {
-                    throw new ReportingException("Unsupported Playback Reporting activity response.", 502);
-                }
-                detailedFrom = DateTimeOffset.UtcNow.AddDays(-days);
-                foreach (var user in activity.RootElement.Elements().Where(x => x.Text("user_id") != "labels_user"))
-                {
-                    var userId = user.GuidText("user_id");
-                    var usage = user.Get("user_usage");
-                    if (usage.ValueKind != JsonValueKind.Object)
-                    {
-                        throw new ReportingException("Unsupported Jellyfin Playback Reporting response.", 502);
-                    }
-                    foreach (var date in usage.EnumerateObject().Where(x => x.Value.TryGetInt64(out var count) && count > 0))
-                    {
-                        using var records = await Http.GetAsync(c, $"user_usage_stats/{E(userId)}/{E(date.Name)}/GetItems?filter=movies,series&timezoneOffset=0", ct).ConfigureAwait(false);
-                        foreach (var row in records.RootElement.Elements())
-                        {
-                            var eventId = row.RequiredId("RowId");
-                            var rawTime = row.Text("Time");
-                            var playedAt = (rawTime.Contains('T') || rawTime.Contains(' ') ? row.Date("Time") :
-                                JsonSerializer.SerializeToElement(new { date = date.Name + "T" + rawTime }, ModelJson.Options).Date("date"))
-                                ?? throw new ReportingException("Playback Reporting supplied an invalid playback timestamp.", 502);
-                            events.Add(new PlayEvent
-                            {
-                                Id = Id(c.Id, "plugin", eventId),
-                                ConnectionId = c.Id,
-                                MediaServerConnectionId = c.Id,
-                                ExternalEventId = "plugin:" + eventId,
-                                ExternalItemId = row.GuidText("Id"),
-                                ExternalUserId = userId,
-                                StartedAt = playedAt,
-                                ActiveSeconds = row.Number("Duration"),
-                                Evidence = EvidenceKind.DetailedSession,
-                                Title = row.Text("Name")
-                            });
-                        }
-                    }
-                }
-            }
+            warnings.Add(history.Warning);
         }
         return new ConnectorSnapshot
         {
@@ -138,10 +72,117 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             Items = items,
             Users = users,
             Counters = counters,
-            Events = events,
+            Events = history.Events,
             CatalogComplete = true,
-            DetailedHistoryFrom = detailedFrom,
+            DetailedHistoryFrom = history.DetailedFrom,
             Warnings = warnings.ToArray()
+        };
+    }
+
+    private async Task<List<UsageCounter>> ReadCountersAsync(Connection c, LibraryInfo[] libraries, List<ExternalUser> users, CancellationToken ct)
+    {
+        var work = libraries.SelectMany(library => users.Select(user => (LibraryId: library.Id, UserId: user.ExternalId))).ToArray();
+        var results = new List<UsageCounter>[work.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, work.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = ImportConcurrency, CancellationToken = ct }, async (index, token) =>
+            {
+                var job = work[index];
+                var counters = new List<UsageCounter>();
+                await foreach (var row in _items.ReadAsync(c, job.LibraryId, job.UserId, token).ConfigureAwait(false))
+                {
+                    if (row.Text("Type") is "Movie" or "Episode")
+                    {
+                        counters.Add(ParseCounter(c, job.UserId, row));
+                    }
+                }
+                results[index] = counters;
+            }).ConfigureAwait(false);
+        // Keep the original library/user order even when independent requests finish out of order.
+        return results.SelectMany(rows => rows).ToList();
+    }
+
+    private static UsageCounter ParseCounter(Connection c, string userId, JsonElement row)
+    {
+        var data = row.Get("UserData");
+        var externalId = row.GuidText("Id");
+        return new UsageCounter
+        {
+            Id = Id(c.Id, "counter", externalId, userId),
+            ConnectionId = c.Id,
+            ExternalItemId = externalId,
+            ExternalUserId = userId,
+            PlayCount = data.Int("PlayCount"),
+            LastPlayedAt = data.Date("LastPlayedDate"),
+            HasResumePosition = data.Number("PlaybackPositionTicks") > 0,
+            ObservedAt = DateTimeOffset.UtcNow
+        };
+    }
+
+    private async Task<(List<PlayEvent> Events, DateTimeOffset? DetailedFrom, string? Warning)> ReadPlaybackHistoryAsync(
+        Connection c, DateTimeOffset? since, CancellationToken ct)
+    {
+        if (!c.ImportPlaybackReporting)
+        {
+            return ([], null, null);
+        }
+        var now = DateTimeOffset.UtcNow;
+        var start = since ?? now.AddDays(-c.HistoryImportDays);
+        var days = Math.Clamp((int)(now - start).TotalDays + 2, 1, c.HistoryImportDays + 2);
+        using var activity = await ReadPlaybackActivityAsync(c, days, ct).ConfigureAwait(false);
+        if (activity is null)
+        {
+            return ([], null, "Playback Reporting is not installed. Imported counters and future session observations remain available.");
+        }
+        if (activity.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new ReportingException("Unsupported Playback Reporting activity response.", 502);
+        }
+        var work = new List<(string UserId, string Date)>();
+        foreach (var user in activity.RootElement.Elements().Where(x => x.Text("user_id") != "labels_user"))
+        {
+            var usage = user.Get("user_usage");
+            if (usage.ValueKind != JsonValueKind.Object)
+            {
+                throw new ReportingException("Unsupported Jellyfin Playback Reporting response.", 502);
+            }
+            work.AddRange(usage.EnumerateObject().Where(x => x.Value.TryGetInt64(out var count) && count > 0)
+                .Select(date => (user.GuidText("user_id"), date.Name)));
+        }
+        var results = new List<PlayEvent>[work.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, work.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = ImportConcurrency, CancellationToken = ct }, async (index, token) =>
+            {
+                var job = work[index];
+                using var records = await Http.GetAsync(c,
+                    $"user_usage_stats/{E(job.UserId)}/{E(job.Date)}/GetItems?filter=movies,series&timezoneOffset=0", token).ConfigureAwait(false);
+                if (records.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    throw new ReportingException("Unsupported Playback Reporting items response; the previous history is preserved.", 502);
+                }
+                results[index] = records.RootElement.Elements().Select(row => ParsePlayEvent(c, job.UserId, job.Date, row)).ToList();
+            }).ConfigureAwait(false);
+        return (results.SelectMany(rows => rows).ToList(), now.AddDays(-days), null);
+    }
+
+    private static PlayEvent ParsePlayEvent(Connection c, string userId, string date, JsonElement row)
+    {
+        var eventId = row.RequiredId("RowId");
+        var rawTime = row.Text("Time");
+        var playedAt = (rawTime.Contains('T') || rawTime.Contains(' ') ? row.Date("Time") :
+            JsonSerializer.SerializeToElement(new { date = date + "T" + rawTime }, ModelJson.Options).Date("date"))
+            ?? throw new ReportingException("Playback Reporting supplied an invalid playback timestamp.", 502);
+        return new PlayEvent
+        {
+            Id = Id(c.Id, "plugin", eventId),
+            ConnectionId = c.Id,
+            MediaServerConnectionId = c.Id,
+            ExternalEventId = "plugin:" + eventId,
+            ExternalItemId = row.GuidText("Id"),
+            ExternalUserId = userId,
+            StartedAt = playedAt,
+            ActiveSeconds = row.Number("Duration"),
+            Evidence = EvidenceKind.DetailedSession,
+            Title = row.Text("Name")
         };
     }
 
@@ -156,37 +197,6 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         {
             return null;
         }
-    }
-
-    private async Task<JsonElement[]> PagedItemsAsync(Connection c, string parentId, string? userId, CancellationToken ct)
-    {
-        var result = new List<JsonElement>();
-        var seen = new HashSet<string>();
-        for (var offset = 0; offset < 2_000_000; offset += 250)
-        {
-            var path = $"Items?parentId={E(parentId)}&recursive=true&includeItemTypes=Movie,Series,Episode&startIndex={offset}&limit=250" +
-                "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=" + (userId is null ? "false" : "true&userId=" + E(userId));
-            using var page = await Http.GetAsync(c, path, ct).ConfigureAwait(false);
-            if (page.RootElement.Get("Items").ValueKind != JsonValueKind.Array)
-            {
-                throw new ReportingException("Unsupported Jellyfin item page; the previous catalog is preserved.", 502);
-            }
-            var rows = page.RootElement.Array("Items");
-            if (rows.Length == 0)
-            {
-                return result.ToArray();
-            }
-            if (!seen.Add(rows[0].RequiredId("Id")))
-            {
-                throw new ReportingException("Jellyfin repeated an item page.", 502);
-            }
-            result.AddRange(rows.Select(x => x.Clone()));
-            if (rows.Length < 250 || result.Count >= page.RootElement.Int("TotalRecordCount", int.MaxValue))
-            {
-                return result.ToArray();
-            }
-        }
-        throw new ReportingException("Jellyfin pagination exceeded the supported import size.", 502);
     }
 
     /// <summary>Normalizes one provider catalog row while preserving source dates and unknown file sizes.</summary>
@@ -257,9 +267,18 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
-        var leaves = item.Kind == MediaKind.Series ? await PagedItemsAsync(c, item.ExternalId, null, ct).ConfigureAwait(false) : [];
-        return new[] { ParseItem(c, library, root.RootElement) }.Concat(leaves.Where(x => x.Text("Type") == "Episode")
-            .Select(x => ParseItem(c, library, x))).ToArray();
+        var items = new List<SourceItem> { ParseItem(c, library, root.RootElement) };
+        if (item.Kind == MediaKind.Series)
+        {
+            await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, ct).ConfigureAwait(false))
+            {
+                if (row.Text("Type") == "Episode")
+                {
+                    items.Add(ParseItem(c, library, row));
+                }
+            }
+        }
+        return items.ToArray();
     }
 
     /// <inheritdoc />
@@ -270,31 +289,23 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         foreach (var user in users.RootElement.Elements())
         {
             var userId = user.GuidText("Id");
-            System.Text.Json.JsonElement[] rows;
             if (item.Kind == MediaKind.Series)
             {
-                rows = await PagedItemsAsync(c, item.ExternalId, userId, ct).ConfigureAwait(false);
+                await foreach (var row in _items.ReadAsync(c, item.ExternalId, userId, ct).ConfigureAwait(false))
+                {
+                    if (row.Text("Type") is "Movie" or "Episode")
+                    {
+                        counters.Add(ParseCounter(c, userId, row));
+                    }
+                }
             }
             else
             {
                 using var doc = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?userId=" + E(userId) + "&enableUserData=true", ct).ConfigureAwait(false);
-                rows = [doc.RootElement.Clone()];
-            }
-            foreach (var row in rows.Where(x => x.Text("Type") is "Movie" or "Episode"))
-            {
-                var externalId = row.GuidText("Id");
-                var data = row.Get("UserData");
-                counters.Add(new UsageCounter
+                if (doc.RootElement.Text("Type") is "Movie" or "Episode")
                 {
-                    Id = Id(c.Id, "counter", externalId, userId),
-                    ConnectionId = c.Id,
-                    ExternalItemId = externalId,
-                    ExternalUserId = userId,
-                    PlayCount = data.Int("PlayCount"),
-                    LastPlayedAt = data.Date("LastPlayedDate"),
-                    HasResumePosition = data.Number("PlaybackPositionTicks") > 0,
-                    ObservedAt = DateTimeOffset.UtcNow
-                });
+                    counters.Add(ParseCounter(c, userId, doc.RootElement));
+                }
             }
         }
         return new ConnectorSnapshot { Counters = counters };
