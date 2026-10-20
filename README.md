@@ -1,0 +1,188 @@
+# Library Lens
+
+A self-hosted C# application for understanding and cleaning Plex and Jellyfin libraries. It brings catalog, playback, requests, and community information into one workspace, with provenance and explicit treatment of missing history.
+
+**Initial release seed: 0.1.0.** GitVersion calculates published versions from branch and tag history; local builds use `0.0.0-local`. Builds and automated connector fixtures, API checks, and browser workflows are covered. Real-server compatibility must be verified on your installation before enabling deletion; no credentials or production media were used during development.
+
+## What is included
+
+- Movie and whole-series inventory, popularity, viewers, measured hours and optional labeled Plex runtime estimates, completions, source-reported availability dates, and immutable first-observed dates.
+- Plex, Jellyfin, Tautulli, Seerr, and Wizarr connections. Jellyfin's optional Playback Reporting plugin adds historical duration. Optional Radarr/Sonarr connections can unmonitor titles before deletion.
+- Reviewed person/account matching, membership join dates and expirations, invitation metrics, and personal favourites.
+- Admin cleanup policies for inactivity, age, total plays, size, type, and library; individual selections and batches of up to 200 titles.
+- Manual title exceptions, metadata rules, expiration dates, and optional OpenAI-generated rule proposals with a preview before saving.
+- Personalized notices with exactly two sections: **Items you requested** and **Other planned items**. SMTP, HTML/CSV exports, notice periods, and authenticated keep requests.
+- Local admin/viewer accounts, encrypted connection secrets, CSRF protection, login throttling, audit events, restart recovery, and an isolated demo.
+- Lit + TypeScript + Tailwind CSS interface with responsive layouts and a saved System, Light or Dark theme preference. System is the default and follows OS changes, including on the sign-in screen.
+- Per-connection sync progress and retained import results, processed records, people, failure guidance and individual retries. The runtime is .NET 10 with SQLite on a persistent volume.
+
+## Run in Docker
+
+Requires Docker Engine on an AMD64 host. After the first successful GitHub Actions publication, run the published image directly. Replace `your-owner/your-repository` with the lowercase GitHub owner and repository; use `:beta` instead of `:latest` for beta releases.
+
+```bash
+docker run \
+  -p 8080:8080 \
+  -v library-lens-data:/data \
+  ghcr.io/your-owner/your-repository:latest
+```
+
+The container runs in the foreground. Open `http://localhost:8080` and choose your administrator username and password. You are signed in automatically after creating the account. Complete this first-run setup before sharing access with other users. If you change the published port, use that port in the URL.
+
+Alternatively, build from this checkout using the Compose plugin:
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+
+Setup is available only until the first account is created. There are no default production credentials or setup secrets to retrieve.
+
+The container runs as a non-root user. `/data` stores the database and encryption key ring. **Back up the whole volume**, including `/data/keys`; a database without its keys cannot decrypt saved credentials or session cookies. Stop the container for a consistent volume backup, or use SQLite's backup API. Keep this volume on a local filesystem with reliable file locking. Run one application container per database.
+
+Native runs store state in `LibraryLens` under [`Environment.SpecialFolder.LocalApplicationData`](https://learn.microsoft.com/en-us/dotnet/api/system.environment.specialfolder?view=net-10.0): `%LOCALAPPDATA%\LibraryLens` on Windows, or `$XDG_DATA_HOME/LibraryLens` on Linux (normally `~/.local/share/LibraryLens`). `Reporting__DataPath` overrides this location; containers use `/data`. If upgrading from the former project-local `data` directory, stop the app and move the entire directory, including its keys, to the new location, or set the override to keep using it. Existing data is not moved automatically.
+
+No NAS media mount is required. Catalog and deletion operations use the configured media-server APIs. Ensure the container can reach those URLs. `localhost` inside the container refers to the application container; use a reachable hostname or Docker service name.
+
+Use an HTTPS reverse proxy when making the application available to users, and set `LIBRARY_SECURE_COOKIES=true` for Compose or add `-e Reporting__SecureCookies=true` before the image name in `docker run`. Proxy it at the root path. Set the public application URL under Reporting & email for keep-request links. The application does not trust arbitrary forwarded headers.
+
+You can manage the public URL through host configuration instead. Use `Reporting__ApplicationUrl=https://library.example.com` for a native run, add `-e Reporting__ApplicationUrl=https://library.example.com` before the image name in `docker run`, or set `LIBRARY_APPLICATION_URL=https://library.example.com` in Compose's `.env` file or the GitHub deployment environment. A nonempty override takes precedence over the saved setting and appears read-only under **Reporting & email**. Blank or unset uses the saved URL. Changing the override requires restarting/recreating the application container; removing it restores the previous saved value. HTML exports and newly queued email notices use the same effective URL. Only absolute HTTP(S) URLs without credentials, query parameters or fragments are accepted.
+
+To explore simulated data, set `LIBRARY_DEMO_MODE=true` for Compose or add `-e Reporting__DemoMode=true` before the image name in `docker run`. Demo data uses `demo.db` independently of `reporting.db`. Provider connections, AI calls, and SMTP sends should remain disabled in demo use; provider imports/deletions and SMTP are blocked by the application, and deletion results are simulated. Create a local administrator on first launch. Set the flag back to false to return to your production database.
+
+## GitHub Actions releases
+
+GitHub Actions validates changes and publishes AMD64 images to GHCR. `release/*` generates beta versions; `main` and `hotfix/*` generate final releases. Successful publication records Git version tags so later stable builds increment. The calculated version appears in the assemblies, image labels and `/health`.
+
+Set `LIBRARY_DEPLOY_ENABLED=true` to enable deployment through self-hosted Docker runners. Beta and production have separate runner labels, volumes and ports. The [deployment guide](docs/deployment.md) covers GitHub environments, variables, permissions and adopting an existing data volume.
+
+## Connect your platforms
+
+1. Add Plex or Jellyfin under **Settings → Connections**. Connection names are optional: a blank Plex name becomes `Plex`, then `Plex 2`, `Plex 3`, and so on; custom names are preserved. For Plex, choose **Sign in with Plex**, sign in on Plex's website using the server owner's account, and select your server. The app finds a reachable address and supplies its credential automatically. Manual URL/token entry remains available; Jellyfin uses its administrator API key. The app verifies server identity before saving an enabled connection.
+2. Leave library IDs empty to import all movie and TV libraries. Test the connection to discover library IDs, then limit scope if needed.
+3. Add Tautulli and associate it with the Plex server it monitors. The server identities must match. Use `X-Api-Key` by default; the query-key option is for older installations.
+4. For Jellyfin, install Playback Reporting if historical duration matters. Without it, native per-user counters, last-played timestamps, and future sampled sessions remain available. Existing history cannot be reconstructed from file dates.
+5. Add Seerr for explicit requests. Associate it with Jellyfin for verified Jellyfin user-ID matching. Review Plex/Seerr account links manually: Plex cloud IDs and PMS account IDs are not interchangeable.
+6. Add Wizarr for invitation and membership information. The connector targets the maintained [`wizarrrr/wizarr`](https://github.com/wizarrrr/wizarr) API. Its public API does not supply playback events or stable media-server user IDs. Link Wizarr accounts to people in **People → Manage profile**.
+7. Sync and open **Sync status** to inspect progress, imported records and provider warnings. Review person links and confirm each report recipient's email and library access.
+
+Plex sign-in discovers owned servers. Address checks run from the application host or container, preferring direct local connections before remote or relay addresses. If discovery cannot reach your server, enter a reachable Base URL and test/save with the selected credential. Temporary sign-in sessions expire after ten minutes and are discarded after saving or cancellation; account and server tokens are never returned to the browser. No Plex password is collected by Library Lens.
+
+The saved Plex server and owner credentials are encrypted. The owner credential lets imports refresh names and available email addresses from Plex's account directory. Ownership is verified before mapping Plex's local owner account (`1`) to its cloud ID. Managed profiles and removed accounts may have no email. A directory outage leaves the catalog and watch-history import available and adds a coverage note in Sync status. Existing blank profiles are repaired on the next successful import; administrator-edited names and email addresses are preserved. Importing an email does not enable reports or grant library entitlements.
+
+Current stable platforms are the compatibility target. API schemas and retention can evolve; see [provider capabilities](docs/provider-capabilities.md) for endpoints, assumptions, and primary sources.
+
+## Cached posters and avatars
+
+Sync imports movie/series posters from Plex and Jellyfin, plus account avatars when a connection supplies them. This includes Plex's owner, invited users and managed profiles, Jellyfin users, and avatars supplied by Tautulli, Seerr or Wizarr. A linked person's available account images supply their People thumbnail. Missing or failed images keep the existing initials and title backgrounds.
+
+Images are stored in `artwork/` inside the configured application data directory, so the Docker data volume preserves them across restarts. Page views use authenticated local image URLs and never download directly from a media provider. Provider tokens and source image URLs are not exposed to browsers.
+
+An unchanged image-specific API revision, such as a Plex thumbnail timestamp or Jellyfin image tag, reuses the cache without another image request. Otherwise, cached HTTP ETags or Last-Modified dates allow a HEAD check and conditional GET when needed; unchanged content is not downloaded again. If an image has no revision or HTTP validators, its cached copy is retained without future requests while its source URL stays the same. A changed image revision or URL can refresh it. Sync status reports images downloaded, reused and failed; an optional image failure preserves cached artwork and does not fail the library import.
+
+## Sync status and retention
+
+**Sync status** shows each connection's latest import, current stage, requester, timestamps and processed record counts. Open an import for movie/series and people previews, coverage notes, failure details and remediation for known authentication, networking, timeout, endpoint and response-format errors. Retry one connection or sync all enabled connections. A workspace indicator shows queued work, active imports, completion and connections needing attention.
+
+The first Plex import requests **all history retained by the server**, paging through the complete response. Later imports request updates with a two-day overlap and preserve older imported records. Use **Rescan all history** on a Plex connection to re-read every retained page, including backfilled older watches; stable event IDs prevent duplicates. Import details show the requested history scope. A failed rescan preserves the prior successful cursor and history. The dashboard's **Last 30 days** selector filters reports only; select **All recorded history** to view the full imported archive. Diagnostic-log retention does not limit playback history.
+
+Import diagnostics are retained for **30 days** by default. Set `Reporting__SyncHistoryRetentionDays=14` in the container environment to keep two weeks instead; valid values are 1–3650. For Compose, set `LIBRARY_SYNC_HISTORY_RETENTION_DAYS=14` in `.env`. GitHub Actions deployment accepts the same `LIBRARY_SYNC_HISTORY_RETENTION_DAYS` environment variable. Restart the application after changing it. Expiration runs at startup, before imports and during hourly housekeeping.
+
+Retention removes only import diagnostic records. Library data, playback history, people, requests, audit events and deletion safeguards are preserved. Each diagnostic record stores counts plus at most 100 movie/series and 100 people previews. Processed records include updates to existing data; these counts are separate from deduplicated plays and viewers. Live-session sampling does not create a diagnostic record for every observation.
+
+## Shared media and honest counts
+
+Content identities use provider IDs such as TMDB/TVDB/IMDb, scoped by movie versus series. File identities are separate. If Plex sees `/movies/Arrival/movie.mkv` and Jellyfin sees `/media/movies/Arrival/movie.mkv`, map both roots to `nas-movies`. The relative path then matches. Known file sizes must agree; a content ID alone never proves two files are the same. Different relative paths remain distinct assets. Root mappings are administrator assertions; this application does not hash or inspect NAS files.
+
+Repeated imports upsert stable source/event IDs. For a Plex server, detailed Tautulli records replace overlapping native Plex evidence. Sampled sessions are correlated with imported sessions. Jellyfin's aggregate counters stay separate from session counts; Wizarr membership and invitation counts never contribute to plays or hours. Two independent plays on two different media servers remain two plays. Ambiguous account matches require review.
+
+The headline **Recorded plays** combines qualified measured sessions and nonoverlapping native Plex watch records, with their evidence counts shown separately. The default qualified-play threshold is **120 seconds of active viewing**. Provider counters are all-time snapshots and are not added to recorded plays. Runtime × play count is never presented as measured hours. Sampled viewing is a conservative lower bound: pauses, seeks, outages, and long sampling gaps do not add artificial duration. Unidentified accounts without activity are hidden from People; historical accounts with watches keep a recognizable identifier rather than a blank card.
+
+Plex imports also request the server's `statistics/media?timespan=0` duration buckets. **People** and **Overview** show separately labeled **Plex watch time · All time** totals, split into movie and TV hours, with their refresh date. These cover all server libraries and retained years, including removed titles; music and other media are excluded. In an unrestricted **All recorded history** view, these totals supply headline hours when no enabled runtime estimate contributes from that server. They then replace session hours from the same Plex server, including associated Tautulli hours, rather than being added to them. Independent servers can still contribute their own viewing. Multiple time resolutions and repeated imports never multiply the totals.
+
+The aggregate endpoint contains no title or library identifiers. Recent-period and per-title hours therefore use measured sessions, with optional runtime estimates described below; an explicitly selected library subset cannot use server-wide totals as its filtered duration. Native play-history records alone do not supply measured watched hours. If the optional statistics endpoint is unavailable or incompatible, the catalog/history import continues, **Sync status** gives remediation guidance, and previously imported totals keep their original refresh date. This community-documented endpoint is capability-checked; fixture tests cannot establish compatibility with every live Plex version. No Plex database or NAS mount is required. See the [media-statistics API contract](https://pkg.go.dev/github.com/trevorstarick/plexgo#Statistics.GetStatistics) and [Plex statistics bucket examples](https://forums.plex.tv/t/plex-database-sqlite-file-has-more-than-doubled-in-10-days/626071).
+
+Under **Settings → Connections → Configure** on a Plex connection, **Estimate watch hours from recorded plays** enables an optional approximation, disabled by default. Each selected native play without measured duration contributes the exact movie or episode's full runtime. For example, two plays of a 90-minute movie contribute **3 estimated hours**. This assumes full viewing; a partial viewing or a resumed play can make the estimate too high. [Plex documents content duration as runtime](https://developer.plex.tv/pms/), which is different from measured time watched.
+
+Estimated totals are marked **≈** in Overview, People, the media library, Library cleanup and title/viewer details, with the known/estimated portions and number of estimated plays shown separately. Reporting periods and reviewed person links apply before estimation. Detailed Tautulli history and observed sessions take precedence over overlapping native records. When an enabled runtime estimate contributes, play-based hours remain primary in **All recorded history** too; Plex's reported totals remain a separate comparison and are never added to that server's estimates. For example, four estimated hours alongside seven Plex-reported hours display as **≈ 4 hrs**, with **7 hrs** in the Plex all-time section. With estimates disabled or unavailable, applicable Plex all-time totals supply the headline instead. Play counters are not expanded into hypothetical sessions, unknown runtimes stay unknown, and a series runtime or another server's copy is never substituted for an episode. Estimates do not change qualified plays, completion counts, history coverage or cleanup eligibility.
+
+The option applies immediately to imported plays with a known catalog runtime. New imports also retain runtime from Plex history rows where available, including for removed items. Use **Sync status → Rescan all history** to enrich older records if their catalog runtime is missing; Plex may no longer provide runtime for removed content. Turning the option off removes the approximation without modifying playback evidence.
+
+Title details show a separate loading indicator while viewer activity is fetched. The dialog can be closed immediately, cancelling that request; failed loads offer a local retry.
+
+Under **People → Manage profile**, each linked account has an **Unlink** button. At least one account must remain linked to the profile; **Unlink** is disabled for its only account, and the API enforces the same rule. Use **Find an account to link** below the list to search by name, email, platform, connection or account ID, or open the arrow to browse every available account. Select an account and choose **Link** to confirm; its current profile is shown before it moves. The editor stays open and keeps unsaved profile changes. Unlinking creates a separate profile for that provider account and retains its history. It does not copy library entitlements, notice consent or local sign-in links. Import jobs preserve these adjustments; stale selections are rejected and changes are audited.
+
+“First available” is source-reported and can change after migrations or rescans. “First observed” is when this application first recorded a source item. Neither claims the true original arrival date if upstream history was lost. File modification dates are not used as evidence of viewing.
+
+## Preservation rules
+
+Choose **Individual titles** to maintain one exception containing multiple movies or whole TV series. **Search all titles** is a searchable dropdown: type a title, year or media type, or use its arrow to browse. Choose a result and select **Add title**, then continue searching. The list loads additional pages, so selections are not restricted to the first 100 titles. Each selected title has a **Remove** button. Existing single-title exceptions open in the same editor, and **Preserve** from a title's details starts a set with that title already selected. The editor supports up to 5,000 titles per rule.
+
+Under that list, **Suggest individual titles with AI** uses your configured OpenAI model/API key to review the entire available movie/series catalog. It sends titles, years, genres, tags, collections and content ratings, without viewing history, people, file paths or provider credentials. Review the proposed titles, their reasons and any limitations, deselect suggestions you do not want, and choose **Add selected suggestions**. Manual selections remain in the set, duplicates are omitted, and saving the reviewed exception is required to apply it. Requests can be cancelled and the dialog can be closed while they run. API calls are disabled in demo mode.
+
+Large catalogs are processed in bounded slices, with at most two requests at once; no catalog entries are silently omitted. Metadata fields are shortened to keep requests bounded. Fixed-count or catalog-wide ranking requests require review when multiple slices are needed. Title recognition may inform suggestions, with uncertainty highlighted; animation alone does not establish suitability for children. Explicit sets preserve only the reviewed titles; new future matches require editing the set or using a metadata rule. Unavailable entries already in a saved set are retained when editing; refresh selected titles to see current availability.
+
+Choose **Add preservation rule → Metadata rule**. The **Add a condition** box searches all imported genres, tags, collections, ratings and libraries, plus Movie and TV series. Use its arrow to browse, or type a category/value prefix: `Genre Ani` finds Animation and Anime when those genres exist in your library. Select a choice, then choose **Add condition**. Library choices show imported names; connections distinguish libraries with the same name.
+
+Each group can combine its conditions with **AND** or **OR** once it contains more than one condition. Select existing rows and choose **Group with OR** or **Group with AND**, or use **Add group** to build a nested group directly. For example, group Animation and Anime with OR, add a Movies library condition outside that group, and choose AND for the outer group. The resulting rule reads `(Genre: Animation OR Genre: Anime) AND Library: Movies`. Groups are evaluated together like parentheses. **Ungroup** moves their conditions into the parent; the remove button deletes the selected condition or group.
+
+The editor displays the full expression and offers **Preview matching titles** before saving. Editing conditions clears an outdated preview. Existing saved rules retain their meaning when opened in the new editor; AI proposals can be refined with the same grouping controls. Rules use exact imported metadata rather than guesses about a title's audience. Empty groups and unsupported values cannot be saved. Expressions support up to 100 conditions/groups and six levels, and the same evaluator protects titles during cleanup preview and immediately before deletion.
+
+## Cleanup workflow
+
+Deletion is disabled for new connections. After validating imports, configure path mappings for shared servers and enable deletion on the source media server. **Plex alone or Jellyfin alone is sufficient; Tautulli is optional.** Cleanup uses imported last-played dates and recorded activity. The optional **Confirmed reliable history since** date documents coverage; leave it blank when unknown. Unconfirmed or shorter coverage adds a review note and does not exclude a title. Imported history cannot prove that an item has never been played outside the retained records.
+
+When Tautulli is configured, its imported playback history still contributes to activity and prevents recent titles from qualifying. A failed or stale optional Tautulli connection adds a review note while available imported history remains usable. Actual source media-server failures, missing initial imports and stale media-server syncs remain specific blocking reasons. Cleanup refreshes inventory and usage again before deletion.
+
+Select a policy, review eligible titles, and create a draft. Approve the exact file inventory. Send or export personalized notices. For external delivery, confirm **NOTICES SENT** after informing the affected users. The notice period starts after confirmation (or SMTP acceptance for every approved recipient). Execute with **DELETE MEDIA** when that period has elapsed.
+
+The cleanup preview shows all-time **Watch hours**, including labeled approximations when enabled on a Plex connection. Search by title, year, exclusion reason or history review note; enable **Show ineligible titles** to include excluded items. Results default to 25 titles per page, with 50 and 100 available. The table checkbox selects eligible titles on the current page. Selections stay across pages and searches, up to 200 per draft; the summary counts selections outside the current page, and **Clear selection** removes them all.
+
+Before each deletion the app refreshes inventory, recent usage and active sessions, then checks age, media-server health, rules, pending keep requests, and the approved file fingerprint. It submits identical shared file sets to a single owner. Partial overlaps, conflicting sizes, unverified paths, and files referenced by other titles are excluded. New episodes or replacement files require a new review. Source APIs remove their files permanently; there is no application recycle bin. Source changes can still race a network operation because these APIs do not expose a cross-platform transaction.
+
+Interrupted or ambiguous deletions are marked **Uncertain** and prevent another plan for that title. Verify files and media-server state, then use **Verified removed** or **Verified retained** in the finished batch. Retained files require a new reviewed batch for a retry. SMTP sends also avoid automatic retries after an uncertain outcome; use external notices and manual confirmation after checking delivery.
+
+If Radarr/Sonarr still monitor a deleted title, they may reacquire it. Optional associated manager connections support unmonitoring by verified TMDB/TVDB identity before the provider deletion. When using these controls, review the manager association; the app does not manage download queues or delete through the manager.
+
+## AI without a provider framework
+
+OpenAI is optional and uses the Responses API with strict JSON-schema output. Under **Settings → AI assistance**, **OpenAI model** is a single searchable text box with a dropdown arrow, using the same interaction as the linked-account picker. Open the arrow to browse every predefined choice without typing, type a model name or description to filter suggestions, or keep your own model ID, including snapshots and fine-tuned models. Arrow keys and Enter select a suggestion; Escape, Tab or clicking elsewhere dismisses the list without replacing your text. Suggestions are `gpt-6-luna`, `gpt-6.1-sol` and `gpt-6-astra`, verified against the [OpenAI model catalog](https://developers.openai.com/api/docs/models) and [Structured Outputs documentation](https://developers.openai.com/api/docs/guides/structured-outputs). Account access varies; custom IDs remain supported as models evolve. Configure your API key there as well. Only the prompt and metadata vocabulary are sent, with `store=false`; no viewer information, history, file paths or media-server credentials are included. The output is validated against local metadata and previewed. The model cannot execute deletion or save an exception itself.
+
+`IExceptionRuleInterpreter` is the small extension point for another provider. Add a separate implementation and DI registration returning the same `RuleDraft`; the core rule validation and review process remain unchanged. No general-purpose agent or multi-provider framework is required.
+
+## Develop and test
+
+Requires .NET 10 SDK and Node.js 24.
+
+```bash
+cd src/DavidHome.MediaLibrary.Reporting/Frontend
+npm ci
+npm run test:build
+npm run build
+cd ../../..
+dotnet restore DavidHome.MediaLibrary.Reporting.sln --locked-mode
+dotnet test DavidHome.MediaLibrary.Reporting.sln --no-restore
+Reporting__DemoMode=true dotnet run --project src/DavidHome.MediaLibrary.Reporting --urls http://localhost:5080
+```
+
+Create your administrator account in the browser on first launch. Use a separate `Reporting__DataPath` to run multiple development instances. `npm run watch` rebuilds frontend assets during development.
+
+`npm run build` generates minified JavaScript, CSS and HTML in `wwwroot/dist`, including the HTML inside Lit template strings. Terser handles JavaScript; a production-only template loader compacts embedded markup while preserving Lit bindings, property-name case, inline word spacing and preformatted text. This follows [Lit’s production guidance](https://lit.dev/docs/tools/production/). Content-hashed bundle names invalidate older cached assets. Production builds enforce a 250 kB asset limit and a 300 kB entry-point limit. Build the frontend before building or publishing the .NET host; GitHub Actions and the Dockerfile already follow this order. The host uses [ASP.NET Core static assets](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-10.0) for precompressed Gzip/Brotli delivery and ETags. Hashed bundles can be cached for a year; the entry page revalidates to pick up new bundle names. Development watch builds remain unminified. After rebuilding frontend assets locally, rebuild and restart the .NET host so its static-asset manifest and precompressed files match the new bundle names.
+
+The opt-in browser tests create the first administrator through the initial setup form, verify automatic sign-in, and perform real API-backed desktop/mobile workflows against an isolated local app with demo data:
+
+```bash
+dotnet test DavidHome.MediaLibrary.Reporting.sln --settings tests/browser.runsettings
+```
+
+It uses `/usr/bin/google-chrome` by default; override `LIBRARY_CHROME_PATH` for your environment. Screenshots are written to `artifacts/browser/`. Test credentials exist only in isolated test data. The tests never contact your providers, send real email or delete real media.
+
+CI publishes the host before running web/browser tests so they verify production Gzip/Brotli responses and cache headers. To run against a local publish, pass `--environment LIBRARY_WEB_TEST_PUBLISH_PATH=/absolute/path/to/publish` to `dotnet test`. Without this option, web tests use the development build and its Gzip assets.
+
+The solution follows the adjacent DavidHome reference: `src/` projects for Models, Contracts, Core, storage, integrations, AI, notifications and the web host; `tests/`; central package versions; DI extension methods; and a host-local Webpack frontend. Each C# type has its own file. Details are in [architecture](docs/architecture.md), [the implementation plan](docs/implementation-plan.md), [the application API](docs/application-api.md), [coding standards review](docs/code-review.md), and [validation results](docs/validation.md).
+
+The application API uses `/api/v1`, with URL-based versioning from `Asp.Versioning.Mvc`. Update external API clients that previously used `/api/...`; the frontend already uses the versioned routes. `/health` stays outside API versioning. API contract versions are independent of GitVersion's beta and final application releases.
+
+Frontend source uses separate Lit components in `components/`, screens in `pages/`, dialog bodies in `dialogs/`, feature state/actions in `controllers/`, API transport in `services/`, and individual types in `models/`. `app.ts` only loads the shell and styles. Run `npm run format` to format TypeScript, Lit templates and CSS; CI checks formatting, file organization, strict types and unused imports.
+
+MIT licensed. Eligible branch builds publish to GHCR; host deployment is configurable. No image was published or external deployment performed during development.

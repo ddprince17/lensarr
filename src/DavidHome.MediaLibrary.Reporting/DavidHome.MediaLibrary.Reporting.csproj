@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="Asp.Versioning.Mvc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Models/DavidHome.MediaLibrary.Reporting.Models.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Contracts/DavidHome.MediaLibrary.Reporting.Contracts.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Core/DavidHome.MediaLibrary.Reporting.Core.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Storage.Sqlite/DavidHome.MediaLibrary.Reporting.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Integrations/DavidHome.MediaLibrary.Reporting.Integrations.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.AI.OpenAI/DavidHome.MediaLibrary.Reporting.AI.OpenAI.csproj" />
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Notifications.Email/DavidHome.MediaLibrary.Reporting.Notifications.Email.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Frontend/**;data/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

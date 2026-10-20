@@ -1,0 +1,26 @@
+namespace DavidHome.MediaLibrary.Reporting.Models;
+
+/// <summary>A persistent recipient notice with an SMTP acceptance or uncertain outcome.</summary>
+public record ReportDelivery : Entity
+{
+    /// <summary>The stable cleanup plan identifier.</summary>
+    public string BatchId { get; set; } = "";
+    /// <summary>The canonical person identifier, resolved through reviewed merge links.</summary>
+    public string PersonId { get; set; } = "";
+    /// <summary>The reviewed delivery email address captured when the notice was queued.</summary>
+    public string Recipient { get; set; } = "";
+    /// <summary>The prepared recipient notice subject.</summary>
+    public string Subject { get; set; } = "";
+    /// <summary>Escaped recipient notice HTML, including only entitled planned content.</summary>
+    public string Html { get; set; } = "";
+    /// <summary>The persisted workflow or provider-request state.</summary>
+    public DeliveryStatus Status { get; set; }
+    /// <summary>The timestamp when this document or plan was created.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>When the SMTP server accepted this notice; this does not prove inbox delivery.</summary>
+    public DateTimeOffset? SentAt { get; set; }
+    /// <summary>The approved plan revision represented by this persistent delivery.</summary>
+    public int BatchRevision { get; set; }
+    /// <summary>A user-safe failure description without credentials or provider response bodies.</summary>
+    public string? Error { get; set; }
+}

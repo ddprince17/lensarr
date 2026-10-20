@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <TestRunParameters>
+    <Parameter name="BrowserTests" value="true" />
+    <Parameter name="VersionTests" value="true" />
+  </TestRunParameters>
+</RunSettings>

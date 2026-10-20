@@ -1,0 +1,20 @@
+namespace DavidHome.MediaLibrary.Reporting.Models;
+
+/// <summary>A recipient&apos;s entitled planned titles, separated into requested and other items.</summary>
+/// <param name="BatchId">The stable cleanup plan identifier.</param>
+/// <param name="PersonId">The canonical person identifier, resolved through reviewed merge links.</param>
+/// <param name="Name">The display name shown to the administrator or recipient.</param>
+/// <param name="Email">The reviewed or provider-reported email address; reports require an explicit recipient mapping.</param>
+/// <param name="DeleteAfter">The earliest permissible removal time after the captured notice period.</param>
+/// <param name="Requested">Entitled planned titles with a matched explicit request from this recipient.</param>
+/// <param name="Other">Entitled planned titles without a matched explicit imported request from this recipient.</param>
+/// <param name="Warnings">Missing capabilities or incomplete evidence that require administrator review.</param>
+public record RecipientReport(
+    string BatchId,
+    string PersonId,
+    string Name,
+    string? Email,
+    DateTimeOffset? DeleteAfter,
+    ReportItem[] Requested,
+    ReportItem[] Other,
+    string[] Warnings);

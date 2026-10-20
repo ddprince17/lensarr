@@ -1,0 +1,102 @@
+using DavidHome.MediaLibrary.Reporting.Contracts;
+using DavidHome.MediaLibrary.Reporting.Core;
+using DavidHome.MediaLibrary.Reporting.Models;
+using DavidHome.MediaLibrary.Reporting.Integrations.Plex;
+using DavidHome.MediaLibrary.Reporting.PlexSetup;
+using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DavidHome.MediaLibrary.Reporting.Tests;
+
+internal sealed class TestFixture : IAsyncDisposable
+{
+    private readonly string path = Path.Combine(Path.GetTempPath(), "library-tests-" + Guid.NewGuid().ToString("N"));
+    public SqliteReportingStore Store { get; }
+    public OperationGate Gate { get; } = new();
+    public CatalogService Catalog { get; }
+    public AnalyticsService Analytics { get; } = new();
+    public FakeConnector Plex { get; } = new(ProviderKind.Plex);
+    public FakeConnector Jellyfin { get; } = new(ProviderKind.Jellyfin);
+    public FakeConnector Tautulli { get; } = new(ProviderKind.Tautulli);
+    public SyncService Sync { get; }
+    public SyncStatus SyncStatus { get; } = new();
+    public SqliteSyncHistoryStore HistoryStore { get; }
+    public SyncHistoryService History { get; }
+    public CleanupService Cleanup { get; }
+    public ReportService Reports { get; }
+    public PlexSetupService PlexSetup { get; }
+    private readonly MemoryCache setupCache = new(new MemoryCacheOptions());
+    private readonly HttpClient accountClient = new(new ResponseHandler(_ => "{}")) { BaseAddress = new Uri("https://plex.tv/api/v2/") };
+    public FakeSender Sender { get; } = new();
+    public FakeReportRenderer Renderer { get; } = new();
+    public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
+
+    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null)
+    {
+        Store = new SqliteReportingStore(Path.Combine(path, "tests.db"));
+        Catalog = new CatalogService(Store);
+        var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);
+        HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
+        History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, NullLogger<SyncHistoryService>.Instance);
+        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli], runtime, SyncStatus, History);
+        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime);
+        PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
+            new PlainSecrets(), TimeProvider.System, [Plex]);
+    }
+
+    public async Task InitializeAsync()
+    {
+        await Store.InitializeAsync();
+        await Store.WriteAsync(new AppSettings { NoticeDays = 0 });
+    }
+
+    public Connection Connection(string id, ProviderKind kind = ProviderKind.Plex) => new()
+    {
+        Id = id,
+        Name = id,
+        Kind = kind,
+        Enabled = true,
+        BaseUrl = "http://local.test",
+        DeletionEnabled = true,
+        LastSuccessfulSync = Now,
+        HistoryReliableSince = Now.AddYears(-5),
+        StorageRoots = [new("/movies", "movies"), new("/media/movies", "movies")]
+    };
+
+    public SourceItem Movie(string connection, string externalId = "1", string tmdb = "123") => new()
+    {
+        Id = Identity.For(connection, externalId),
+        ConnectionId = connection,
+        ExternalId = externalId,
+        LibraryId = "movies",
+        LibraryName = "Movies",
+        Kind = MediaKind.Movie,
+        Title = "A film",
+        Year = 2020,
+        ProviderIds = new() { ["tmdb"] = tmdb },
+        Genres = ["Drama"],
+        Files = [new("/movies/film/movie.mkv", 1000)],
+        SourceAddedAt = Now.AddYears(-3),
+        FirstObservedAt = Now.AddYears(-2),
+        LastObservedAt = Now
+    };
+
+    public async Task SeedAsync(params SourceItem[] sources)
+    {
+        await Store.WriteManyAsync(sources);
+        await Catalog.ReconcileAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Store.Dispose(); Gate.Dispose(); setupCache.Dispose(); accountClient.Dispose(); SqliteConnection.ClearAllPools();
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, true);
+        }
+        await Task.CompletedTask;
+    }
+}

@@ -1,0 +1,40 @@
+workflow: GitHubFlow/v1
+next-version: 0.1.0
+mode: ContinuousDelivery
+tag-prefix: '[vV]?'
+commit-message-incrementing: Enabled
+branches:
+  main:
+    regex: ^main$
+    mode: ContinuousDeployment
+    label: ''
+    increment: Patch
+    prevent-increment:
+      of-merged-branch: false
+      when-current-commit-tagged: true
+  release:
+    regex: ^release[\/](?<BranchName>.+)$
+    mode: ContinuousDelivery
+    label: beta
+    increment: Minor
+    source-branches: [main]
+    is-release-branch: true
+    prevent-increment:
+      of-merged-branch: true
+      when-current-commit-tagged: false
+  hotfix:
+    regex: ^hotfix[\/](?<BranchName>.+)$
+    mode: ContinuousDeployment
+    label: ''
+    increment: Patch
+    source-branches: [main]
+    is-release-branch: false
+    prevent-increment:
+      of-merged-branch: true
+      when-current-commit-tagged: true
+  feature:
+    source-branches: [main, release, hotfix]
+  pull-request:
+    source-branches: [main, release, hotfix, feature]
+  unknown:
+    source-branches: [main, release, hotfix, feature, pull-request]

@@ -1,0 +1,26 @@
+services:
+  library-lens:
+    build:
+      context: .
+    image: library-lens:local
+    platform: linux/amd64
+    restart: unless-stopped
+    ports:
+      - "${LIBRARY_PORT:-8080}:8080"
+    environment:
+      Reporting__DataPath: /data
+      Reporting__DemoMode: ${LIBRARY_DEMO_MODE:-false}
+      Reporting__SecureCookies: ${LIBRARY_SECURE_COOKIES:-false}
+      Reporting__ApplicationUrl: ${LIBRARY_APPLICATION_URL:-}
+      Reporting__SyncHistoryRetentionDays: ${LIBRARY_SYNC_HISTORY_RETENTION_DAYS:-30}
+    volumes:
+      - library-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+volumes:
+  library-data:

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Models/DavidHome.MediaLibrary.Reporting.Models.csproj" />
+  </ItemGroup>
+</Project>

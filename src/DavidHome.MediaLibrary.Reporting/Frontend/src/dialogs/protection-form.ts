@@ -1,0 +1,127 @@
+import { html, nothing } from 'lit';
+import { ControllerView } from '../components/controller-view';
+import type { PreservationController } from '../controllers/preservation-controller';
+import { field } from '../templates/field';
+import { icon } from '../templates/icon';
+import { completeExpression, expressionText, ruleExpression } from '../utils/rule-expression';
+
+export class ProtectionForm extends ControllerView<PreservationController> {
+  render() {
+    const state = this.controller.state;
+    const p = state.formProtection;
+    const expression = ruleExpression(state.rule);
+    return html`${field(
+        'Rule name',
+        p.name,
+        (name) => {
+          state.formProtection = { ...p, name };
+        },
+        'text',
+        '',
+        true,
+      )}
+      <div class="tabs">
+        <button
+          class="tab ${p.mode === 'item' ? 'active' : ''}"
+          @click=${() => {
+            state.formProtection = { ...p, mode: 'item' };
+          }}
+        >
+          Individual titles
+        </button>
+        <button
+          class="tab ${p.mode === 'rule' ? 'active' : ''}"
+          @click=${() => {
+            state.formProtection = { ...p, mode: 'rule' };
+          }}
+        >
+          Metadata rule
+        </button>
+        <button
+          class="tab ${p.mode === 'ai' ? 'active' : ''}"
+          @click=${() => {
+            state.formProtection = { ...p, mode: 'ai' };
+          }}
+        >
+          AI metadata rule${icon('sparkle')}
+        </button>
+      </div>
+      ${
+        p.mode === 'item'
+          ? html`<preservation-titles-editor
+              .controller=${this.controller.titles}
+              .revision=${this.revision}
+            ></preservation-titles-editor>`
+          : html`${
+                p.mode === 'ai'
+                  ? html`<div class="field">
+                        <label for="rule-prompt">What should be kept?</label
+                        ><textarea
+                          id="rule-prompt"
+                          placeholder="Preserve movies for children, especially animated ones."
+                          .value=${state.rulePrompt}
+                          @input=${(event: Event) => {
+                            state.rulePrompt = (event.target as HTMLTextAreaElement).value;
+                          }}
+                        ></textarea>
+                      </div>
+                      <button
+                        class="button mb-5"
+                        ?disabled=${this.workspace.busy || !state.rulePrompt}
+                        @click=${() => this.workspace.run(() => this.controller.suggestRule())}
+                      >
+                        ${icon('sparkle')}Suggest a rule
+                      </button>
+                      ${state.ruleExplanation ? html`<div class="notice">${state.ruleExplanation}${state.ruleUnresolved.length ? html`<strong class="block mt-2">Needs review: ${state.ruleUnresolved.join(', ')}</strong>` : nothing}</div>` : nothing}`
+                  : nothing
+              }
+              <p class="field-help mb-3">
+                Search any imported genre, tag, rating, collection or library, or choose a media
+                type. Group conditions to control which AND or OR operations are evaluated together.
+              </p>
+              <rule-condition-group
+                .controller=${this.controller}
+                .node=${expression}
+                .path=${[]}
+                .revision=${this.revision}
+              ></rule-condition-group>
+              <div class="rule-expression-summary" role="status">
+                <strong>Preserve titles matching</strong>
+                <p>${expressionText(expression, state.vocabulary)}</p>
+              </div>
+              <button
+                class="button"
+                ?disabled=${this.workspace.busy || !completeExpression(expression)}
+                @click=${() => this.workspace.run(() => this.controller.previewRule(), 'Rule preview refreshed.')}
+              >
+                Preview matching titles
+              </button>
+              <div class="field-help mt-3">
+                ${state.rulePreviewed ? `${state.ruleMatches.length} titles in the current preview` : 'Preview the current conditions to see which titles will be preserved.'}
+              </div>
+              <div class="chips max-h-40 overflow-auto">
+                ${state.ruleMatches.map((media) => html`<span class="tag green">${media.title}</span>`)}
+              </div>`
+      }
+      ${field(
+        'Expiration date',
+        p.expiresAt,
+        (expiresAt) => {
+          state.formProtection = { ...state.formProtection, expiresAt };
+        },
+        'date',
+        'Optional. Leave blank to preserve indefinitely.',
+      )}
+      <div class="flex justify-end gap-2">
+        <button class="button" @click=${() => this.workspace.closeModal()}>Cancel</button>
+        <button
+          class="button primary"
+          ?disabled=${this.workspace.busy || !p.name || (p.mode === 'item' ? !this.controller.titles.state.selected.length || this.controller.titles.state.selectionLoading : !completeExpression(expression))}
+          @click=${() => this.workspace.run(() => this.controller.saveProtection(p), 'Preservation rule saved.')}
+        >
+          Save reviewed exception
+        </button>
+      </div>`;
+  }
+}
+customElements.define('protection-form', ProtectionForm);

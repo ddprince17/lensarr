@@ -1,0 +1,111 @@
+# Application API
+
+Base path: `/api/v1`. JSON uses camelCase properties and string enums. All API responses are non-cacheable. Application error bodies have an `error` string and, for an unexpected failure, a `traceId`. A missing API route or unsupported URL version returns 404 JSON from the application's API fallback. The frontend also understands ASP.NET Core problem details (`type`, `title`, `status`, `detail`).
+
+## Versioning and routing
+
+The host uses [`Asp.Versioning.Mvc`](https://github.com/dotnet/aspnet-api-versioning) with MVC integration and a URL-segment version reader. Controllers declare `[ApiVersion("1.0")]` and an explicit resource prefix, such as `[Route("api/v{version:apiVersion}/library")]`; action routes are relative, such as `[HttpGet]` and `[HttpGet("{key}/watchers")]`. Explicit resource names keep public URLs stable when controller classes are renamed. API controllers inherit `[ApiController]` and `ControllerBase` through the shared authenticated controller base.
+
+Version `1.0` can be requested as `/api/v1` or `/api/v1.0`. Responses advertise `api-supported-versions: 1.0`. The version must be present in the URL; query strings and headers do not select another version, and legacy `/api/...` URLs are not aliases. Unsupported URL versions return 404 and do not execute the requested action. The API fallback preserves the application's `{ error }` response shape for these unmatched requests. The frontend uses one URL helper for requests and HTML/CSV download links.
+
+The API contract version is independent of the application's GitVersion release version. `/health` is version-neutral and returns the application's release version. Resource IDs remain strings because imported identities and demo/account IDs are not uniformly integers or GUIDs; the URL version uses the library's `apiVersion` route constraint. Reporting filters and export formats remain query parameters.
+
+All table paths below are relative to `/api/v1`, except `/health`.
+
+## Authentication
+
+Call `GET /auth/session` to obtain `setupRequired`, authentication/role information and `csrf`. The endpoint sets the antiforgery cookie. Every POST, PUT and DELETE sends `X-CSRF-TOKEN: <csrf>` with the same cookie jar. Fetch a fresh token after setup/login because the authenticated identity changes. Session cookies are HttpOnly and SameSite Strict.
+
+First-run setup accepts the chosen username and password and signs in the new administrator. Account creation is serialized; once any local account exists, further setup requests return 409. The first visitor to complete setup becomes the administrator, so finish setup before sharing the installation. No separate setup credential is required.
+
+| Method and route | Access | Purpose |
+| --- | --- | --- |
+| GET `/health` (outside API versioning) | Public | Runtime liveness, status and application release version |
+| GET `/auth/session` | Public | Session/setup state and antiforgery token |
+| POST `/auth/setup` | Public during first run, rate limited | `{username,password}`; create and sign in the first admin |
+| POST `/auth/login` | Public, rate limited | `{username,password}` |
+| POST `/auth/logout` | Signed in | End session |
+
+## Reporting
+
+| Method and route | Access | Purpose |
+| --- | --- | --- |
+| GET `/dashboard?days=30` | Signed in | Period totals, activity timeline, top titles; named community stats for admins; own profile for viewers |
+| GET `/library` | Signed in | `search`, `kind`, `sort`, `days`, `page`, `pageSize` (max 100); `{items,total,page,pageSize}` |
+| GET `/library/{key}/watchers?days=30` | Admin | Named per-person title metrics, with native records/counters separate |
+| GET `/people?days=30` | Signed in | All profiles for admins, own linked profile for viewers |
+| GET `/status` | Signed in | Operation and connection status; detailed errors restricted to admins |
+| POST `/sync` | Admin | Queue a full catalog/incremental history refresh; 202 accepted |
+| GET `/sync` | Admin | Latest import per connection and paginated history; `connectionId`, `status`, `page`, `pageSize` (max 100) |
+| GET `/sync/runs/{id}` | Admin | One retained attempt, counts, title/people previews, coverage notes and remediation |
+| POST `/sync/{id}` | Admin | Queue one enabled connection; optional `fullHistory=true` requests every retained Plex history page; 202 accepted |
+
+Omit `days` for all recorded history. `recordedPlays` combines qualified measured sessions (`plays`) with selected nonoverlapping native records (`nativeHistoryPlays`). Unknown duration remains null; provider counters stay separate. Popularity sorts recorded plays followed by applicable all-time provider counters. Other sort values: `least`, `lastPlayed`, `size`, `added`, `title`. `LastPlayedAt` is conservative all-time activity for cleanup even when count metrics are period-filtered. The default browser reporting period of 30 days does not restrict the import archive.
+
+People responses omit unidentified, unused account stubs while retaining their documents. Unresolved historical profiles with viewing evidence remain visible with an identifier fallback. Accounts include `identityResolved` and `isManaged`; a null email can be expected for managed or removed profiles. Provider directory enrichment repairs earlier blank profiles without replacing administrator edits. Saving a profile marks its name and email as administrator overrides, including an intentionally cleared email.
+
+## Administration
+
+| Method and route | Purpose |
+| --- | --- |
+| GET/PUT `/settings` | Reporting, AI and SMTP preferences; blank key/password updates preserve saved secrets |
+| GET `/connections` | Redacted connection DTOs |
+| PUT `/connections/{id}` | Configure/probe a connection, libraries, roots, explicit history coverage and deletion controls |
+| POST `/connections/{id}/probe` | Identity/version and available libraries |
+| DELETE `/connections/{id}` | Disable connection and deletion; retain provenance |
+| POST `/connections/plex/setup` | `{connectionId}`; start Plex-hosted authorization and return `{id,authorizationUrl,expiresAt}` |
+| POST `/connections/plex/setup/{id}/status` | Poll the administrator's attempt; `waiting` or `ready` and owned server/address choices |
+| POST `/connections/plex/setup/{id}/server` | `{serverId}`; find a reachable advertised address, verify server identity and return libraries |
+| DELETE `/connections/plex/setup/{id}` | Discard temporary authorization credentials; idempotent |
+| PUT `/people/{id}` | Name/email/report preferences and explicitly confirmed library access |
+| POST `/people/{id}/merge` | `{targetPersonId}`; reviewed canonical person merge |
+| PUT `/external-users/{id}/person` | `{personId}`; reviewed external account link |
+| GET `/accounts` | Redacted local accounts |
+| PUT `/accounts/{id}` | Username/password/role/person/disabled; protect the last enabled admin |
+| GET `/audit` | Latest 250 audit records |
+
+These routes require admin authorization. Library entitlements use `connectionId:libraryId`; an explicitly configured `*` grants report access to all libraries.
+
+Connection `name` is optional and nullable. Blank names receive the first available platform name (`Plex`, `Plex 2`, …), reserving names case-insensitively even for disabled connections. Updates exclude their own connection ID; custom names are trimmed and preserved.
+
+After Plex authorization, save a connection with `plexSetupId` and `plexServerId` in place of `secret`. The attempt is tied to the local administrator and connection ID, expires within ten minutes, and is consumed only after a successful save. Requests cannot combine a setup credential with a manual secret. Only owned servers are offered; the final URL must identify the selected server. The browser never receives an account token or resource token. A manually entered reachable Base URL may be used with the selected credential when address discovery fails. Expired, replaced or foreign attempts return 410.
+
+Sync records distinguish `queued`, `running`, `succeeded`, `failed`, `interrupted` and `cancelled`. Stages are `queued`, `reading`, `preparing`, `saving` and `completed`. Counts describe upserted source records, not newly added plays or viewers. Summaries omit preview arrays; the detail route returns up to 100 titles and 100 people without explicit email, credential or file-path fields. Queries enforce `Reporting__SyncHistoryRetentionDays` (default 30); expired details return 404. Retention deletes only `SyncRun` diagnostics.
+
+Plex runs include `historyScope` (`all-retained` or `incremental`) and an optional `historySince` floor. Initial imports and `POST /sync/{id}?fullHistory=true` omit the floor; subsequent imports overlap the last successful sync by two days. Full rescans use the `full-history` trigger, upsert stable event keys and preserve the earlier cursor on failure. The full-history option is restricted to Plex; invalid flags or unsupported providers return 400. Historical diagnostic records without these fields have unknown scope.
+
+`GET /status` includes `syncRunning`, `syncQueued`, `activeConnection`, `syncFailureCount` and `lastSuccessfulSync`. Connection names and detailed failures in these additions are restricted to administrators. They let clients show queued work immediately and distinguish imports from other background jobs.
+
+## Preservation and cleanup
+
+| Method and route | Purpose |
+| --- | --- |
+| GET `/exceptions` | Stored title and metadata exceptions |
+| PUT/DELETE `/exceptions/{id}` | Save/remove a reviewed exception |
+| GET `/exceptions/vocabulary` | Imported genres, tags, collections, ratings and library IDs |
+| POST `/exceptions/preview` | `{rule}`; validate and list current matches |
+| POST `/exceptions/ai-draft` | `{prompt}`; validated proposal, explanation, unresolved terms and current matches; no persistence |
+| POST `/cleanup/preview` | `CleanupPolicy`; eligibility and blocking reasons per item |
+| GET/POST `/cleanup/batches` | List plans or create `{name,policy,itemKeys}` from currently eligible items |
+| POST `/cleanup/batches/{id}/approve` | `{confirmation:"APPROVE DELETION"}`; capture approved targets, recipients and notice interval |
+| POST `/cleanup/batches/{id}/notices` | `{confirmation:"NOTICES SENT"}`; explicit external notice confirmation |
+| POST `/cleanup/batches/{id}/execute` | `{confirmation:"DELETE MEDIA"}`; queue execution after notice deadline |
+| POST `/cleanup/batches/{id}/cancel` | Cancel an unexecuted draft/approved batch |
+| POST `/cleanup/batches/{id}/targets/{key}/resolve` | `{confirmation:"VERIFIED OUTCOME",filesDeleted:true/false}`; administrator verification of an uncertain result |
+
+All of these are admin routes. Policies include `inactiveDays`, `minimumAgeDays`, `includeNeverPlayed`, `neverPlayedAgeDays`, nullable `maximumPlays`/`minimumSizeBytes`, `libraryIds` and `kinds` (`movie`, `series`). Confirmed history, protections and current provider checks always apply. The app never accepts arbitrary file paths for deletion.
+
+## Notices and keep requests
+
+| Method and route | Access | Purpose |
+| --- | --- | --- |
+| GET `/reports` | Signed in | Approved personalized notices, entitlement-filtered |
+| GET `/reports/{batchId}/{personId}/export?format=html/csv` | Admin or same person | Download report; viewers require an approved plan |
+| GET `/reports/{id}/preview` | Admin | Personalized previews, including drafts |
+| POST `/reports/{id}/send` | Admin | Queue approved notices; SMTP configured; disabled in demo |
+| GET `/reports/deliveries` | Admin | Redacted queued/accepted/uncertain delivery statuses |
+| GET `/keep-requests` | Signed in | All requests for admins, own requests for viewers |
+| POST `/keep-requests` | Signed in, person linked | `{batchId,itemKey,reason}` for an approved item the person can access |
+| POST `/keep-requests/{id}/decision` | Admin | `{decision:"accepted"/"declined"}`; accepting creates an exception |
+
+The report has two arrays, `requested` and `other`, and warnings when request links or access are incomplete. Pending keep requests block deletion. Neither approval nor queuing email removes files; execution is a distinct action.

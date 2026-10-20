@@ -1,0 +1,34 @@
+# Coding standards review
+
+Reviewed the installed [dotnet-best-practices](../.agents/skills/dotnet-best-practices/SKILL.md), [dotnet-backend-patterns](../.agents/skills/dotnet-backend-patterns/SKILL.md) and [frontend-design](../.agents/skills/frontend-design/SKILL.md) skills against this application's requirements.
+
+## Changes applied
+
+- Each C# class, interface, record and enum has its own matching file. Nested test helpers and the operation lease were extracted too. The file-organization script enforces this in CI.
+- Frontend components, pages and dialogs now have separate matching files. Feature controllers own their state and HTTP actions; model types and helpers are split by responsibility. The entry point only loads the shell and styles. Frontend organization, strict unused-code checks and Prettier formatting are enforced by the build/CI.
+- The monolithic API endpoint registration was replaced by feature-specific MVC controllers with primary-constructor injection, explicit body/route binding and inherited API/authentication behavior. Administrator policies, anonymous first-run setup/health actions, login throttling, CSRF and redacted responses remain covered by integration tests.
+- Controllers now own their explicit versioned resource prefixes and use relative action templates. `Asp.Versioning.Mvc` supplies MVC version negotiation and supported-version headers. Background status and external-account linkage have separate controllers; health remains version-neutral. Frontend requests and exports share the API v1 URL helper and understand both application errors and framework problem details. Regression checks cover unsupported versions, conflicting query/header selectors and legacy/malformed routes.
+- Public production types, members and primary-constructor parameters have XML documentation describing provenance, null/unknown values, destructive behavior and ownership. Compiler diagnostics reject missing public documentation and missing or incorrect parameter tags.
+- Primary constructors retain dependency injection and reject missing service dependencies at construction. DI registrations validate arguments and preserve application-owned disposal. The shared SQLite writer and operation gate remain singletons. Platform transport and OpenAI use typed HTTP clients; provider-dependent services use request/operation scopes, and the background worker resolves fresh scoped services instead of retaining clients or request dependencies.
+- A failed SQLite connection open now disposes the connection. Operation leases use an atomic release so concurrent or repeated disposal cannot over-release the semaphore. Regression tests cover concurrent lease disposal, missing dependencies and constructor/configuration validation.
+- Startup configuration uses strongly typed options, data annotations, validation on startup and `appsettings.json`; environment overrides remain supported. Required request references are marked for JSON validation, and nullability annotations are respected at the API boundary. Missing/null required login fields return 400 instead of reaching business logic.
+- Provider probes and OpenAI responses use response models and `System.Net.Http.Json.ReadFromJsonAsync<T>`. Required constructor and nullability validation reject incompatible payloads while optional and additional metadata remain supported. Provider response size limits, cancellation, safe errors and per-request credentials remain enforced. Regression checks cover client reuse, UTF-16 JSON, malformed responses, mixed credentials, cancellation during body reads, scoped background work and shared synchronization status.
+- Typed HTTP wrappers leave injected clients undisposed, with short-lived scopes and factory-managed handler pools. Request/response/content disposal remains explicit.
+- Report HTML moved to compiled MVC Razor views with separate typed view models and a core renderer contract. HTML exports and email notices share the renderer; tests cover escaping, section structure, unsafe links, cancellation and atomic queuing after rendering.
+- Synchronization and sampling now catch only known failures at provider call boundaries. Storage and normalization errors propagate; deletion and SMTP preserve uncertain state before rethrowing defects or cancellation. JSON and optional-plugin catches were narrowed. The [exception-handling review](exception-handling.md) records every retained catch and resource-cleanup boundary, with regression evidence.
+- The email project explicitly references centrally pinned `System.Security.Cryptography.Pkcs` 10.0.13 to resolve the published denial-of-service advisories surfaced during dependency restore. Host and test lock files resolve the patched dependency as well.
+- Library awaits use `ConfigureAwait(false)`, cancellation continues through I/O, and control flow has explicit braces. C# formatting follows the existing four-space Allman convention.
+- The health-check version comes from assembly metadata supplied by GitVersion. Local development and published versions are distinguishable.
+- GitHub Actions enforces compilation, documentation, formatting, behavior checks and tested-image publication. Dependabot covers Actions, NuGet, npm and Docker updates.
+
+The review also checked parameterized SQLite access, complete-snapshot commits, source precedence, authorization/CSRF, credential redaction, report escaping, bounded network calls, notice/deletion recovery, keyboard focus, modal behavior and responsive browser workflows. Existing checks continue to cover these boundaries.
+
+## Applying the skills to this project
+
+The existing DavidHome namespaces and Models/Contracts/Core/provider separation were retained as requested. Reviewed workflows already live in focused services with replaceable storage, connector, AI and sender contracts; a generic command framework, EF Core, Redis and additional factory layers were not needed for this SQLite application.
+
+MSTest remains the test framework. Native assertions and deterministic provider/sender fakes continue to exercise actual failure and recovery paths; this review does not add Moq, FluentAssertions or migrate to the other skill's xUnit examples.
+
+The simple OpenAI Responses adapter and `IExceptionRuleInterpreter` remain in place, honoring the requirement to avoid a provider-orchestration framework. Semantic Kernel, embedding configuration and a new localization system are outside the application's current scope. User-facing errors remain explicit English messages, while structured logs omit credential-bearing payloads.
+
+The frontend skill was used to review accessibility and existing product flows. This was a code and release-automation task; it did not call for a new visual design. This review is not a penetration test or a substitute for live-provider validation.

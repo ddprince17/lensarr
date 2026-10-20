@@ -1,0 +1,47 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace DavidHome.MediaLibrary.Reporting.Configuration;
+
+/// <summary>Validated host configuration bound from the Reporting section at startup.</summary>
+public sealed class ReportingOptions : IValidatableObject
+{
+    /// <summary>The host configuration section bound at application startup.</summary>
+    public const string SectionName = "Reporting";
+
+    /// <summary>The private data directory, defaulting to LibraryLens under the current user's local application data folder. Explicit relative paths resolve against the host content root.</summary>
+    [Required(ErrorMessage = "A writable data directory is required. Configure Reporting:DataPath if the user's local application data folder is unavailable.")]
+    public string DataPath { get; set; } = GetDefaultDataPath();
+
+    /// <summary>Whether provider mutations and external calls are replaced or blocked for the isolated demo.</summary>
+    public bool DemoMode { get; set; }
+
+    /// <summary>Whether session and antiforgery cookies require HTTPS.</summary>
+    public bool SecureCookies { get; set; }
+
+    /// <summary>An optional public application URL overriding the saved setting; configurable with Reporting__ApplicationUrl.</summary>
+    [MaxLength(2000)]
+    public string? ApplicationUrl { get; set; }
+
+    /// <summary>Import diagnostic retention in days; configurable with Reporting__SyncHistoryRetentionDays.</summary>
+    [Range(1, 3650)]
+    public int SyncHistoryRetentionDays { get; set; } = 30;
+
+    /// <summary>Rejects unsupported public URL overrides before starting the application.</summary>
+    /// <param name="validationContext">The host options validation context.</param>
+    /// <returns>Validation failures for a nonempty override with an unsupported URL shape.</returns>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!string.IsNullOrWhiteSpace(ApplicationUrl) &&
+            (!Uri.TryCreate(ApplicationUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+                uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0))
+        {
+            yield return new ValidationResult("Reporting:ApplicationUrl must be an absolute HTTP(S) URL without credentials, query parameters or a fragment.", [nameof(ApplicationUrl)]);
+        }
+    }
+
+    private static string GetDefaultDataPath()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        return Path.IsPathFullyQualified(root) ? Path.Combine(root, "LibraryLens") : string.Empty;
+    }
+}

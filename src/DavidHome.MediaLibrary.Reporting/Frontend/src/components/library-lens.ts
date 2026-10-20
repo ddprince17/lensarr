@@ -1,0 +1,421 @@
+import { html, nothing } from 'lit';
+import { keyed } from 'lit/directives/keyed.js';
+import { CleanupController } from '../controllers/cleanup-controller';
+import { ConfirmationController } from '../controllers/confirmation-controller';
+import { DashboardController } from '../controllers/dashboard-controller';
+import { LibraryController } from '../controllers/library-controller';
+import { MediaController } from '../controllers/media-controller';
+import { PeopleController } from '../controllers/people-controller';
+import { PreservationController } from '../controllers/preservation-controller';
+import { ReportsController } from '../controllers/reports-controller';
+import { SettingsController } from '../controllers/settings-controller';
+import { ThemeController } from '../controllers/theme-controller';
+import { SynchronizationController } from '../controllers/synchronization-controller';
+import type { ModalName } from '../models/modal-name';
+import { navigation } from '../models/navigation';
+import type { Session } from '../models/session';
+import type { WorkspaceHost } from '../models/workspace-host';
+import type { WorkspaceStatus } from '../models/workspace-status';
+import { WorkspaceService } from '../services/workspace-service';
+import { LightDomElement } from './light-dom-element';
+import './register-elements';
+
+/** Application shell: session, routing, operation feedback and dialog focus. */
+export class LibraryLens extends LightDomElement implements WorkspaceHost {
+  static properties = Object.fromEntries(
+    [
+      'session',
+      'page',
+      'loading',
+      'busy',
+      'error',
+      'toast',
+      'mobileNav',
+      'days',
+      'modal',
+      'status',
+    ].map((key) => [key, { state: true }]),
+  );
+  session: Session | null = null;
+  page = 'dashboard';
+  loading = true;
+  busy = false;
+  error = '';
+  toast = '';
+  mobileNav = false;
+  days = '30';
+  modal: ModalName | null = null;
+  status: WorkspaceStatus | null = null;
+  readonly theme = new ThemeController(this);
+  private readonly workspaceService = new WorkspaceService();
+  private readonly people = new PeopleController(this);
+  private readonly preservation = new PreservationController(this);
+  private readonly media = new MediaController(this, this.preservation);
+  private readonly reports = new ReportsController(this, this.people);
+  private readonly cleanup = new CleanupController(this, this.people, this.reports);
+  private readonly dashboard = new DashboardController(this, this.media);
+  private readonly library = new LibraryController(this, this.media, this.preservation);
+  private readonly settings = new SettingsController(this, this.people);
+  private readonly synchronization = new SynchronizationController(this);
+  private readonly confirmation = new ConfirmationController(this);
+  private timer?: number;
+  private toastTimer?: number;
+  private epoch = 0;
+  private revision = 0;
+  private lastFocus: HTMLElement | null = null;
+
+  get admin(): boolean {
+    return this.session?.role === 'admin';
+  }
+  get period(): string {
+    return this.days ? `?days=${this.days}` : '';
+  }
+
+  protected override createRenderRoot(): HTMLElement {
+    this.replaceChildren();
+    return super.createRenderRoot();
+  }
+
+  readonly route = (): void => {
+    const requested = location.hash.slice(1).split('?')[0] || 'dashboard';
+    this.page = navigation.some((item) => item.id === requested && (!item.admin || this.admin))
+      ? requested
+      : 'dashboard';
+    this.mobileNav = false;
+    this.error = '';
+    this.modal = null;
+    if (this.session?.authenticated) void this.loadPage();
+  };
+
+  private readonly expired = (): void => {
+    if (this.session?.authenticated) {
+      this.session = { ...this.session, authenticated: false };
+      this.modal = null;
+      this.error = 'Your session expired. Sign in again.';
+    }
+  };
+
+  private readonly keydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      this.closeModal();
+      this.mobileNav = false;
+    }
+    if (event.key === 'Tab' && this.modal) {
+      const dialog = this.querySelector('[role=dialog]');
+      const focusable = Array.from(
+        dialog?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select, textarea, a[href]',
+        ) || [],
+      ).filter((element) => element.tabIndex >= 0);
+      if (focusable.length && event.shiftKey && document.activeElement === focusable[0]) {
+        event.preventDefault();
+        focusable.at(-1)?.focus();
+      } else if (
+        focusable.length &&
+        !event.shiftKey &&
+        document.activeElement === focusable.at(-1)
+      ) {
+        event.preventDefault();
+        focusable[0]?.focus();
+      }
+    }
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener('hashchange', this.route);
+    window.addEventListener('session-expired', this.expired);
+    window.addEventListener('keydown', this.keydown);
+    void this.initialize();
+    this.timer = window.setInterval(() => {
+      if (this.session?.authenticated && !this.modal && !this.busy) void this.poll();
+    }, 5000);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    clearInterval(this.timer);
+    clearTimeout(this.toastTimer);
+    window.removeEventListener('hashchange', this.route);
+    window.removeEventListener('session-expired', this.expired);
+    window.removeEventListener('keydown', this.keydown);
+  }
+
+  private async initialize(): Promise<void> {
+    try {
+      await this.refreshSession();
+      if (this.session?.authenticated) {
+        this.route();
+        await this.poll();
+      }
+    } catch (error) {
+      this.error = (error as Error).message;
+    } finally {
+      if (!this.session?.authenticated) this.loading = false;
+    }
+  }
+
+  async refreshSession(): Promise<void> {
+    this.session = await this.workspaceService.refreshSession();
+  }
+
+  async authenticate(data: FormData, setup: boolean): Promise<void> {
+    this.session = await this.workspaceService.authenticate(data, setup);
+    this.route();
+  }
+
+  async logout(): Promise<void> {
+    this.session = await this.workspaceService.logout();
+    this.modal = null;
+  }
+
+  async poll(): Promise<void> {
+    try {
+      this.status = await this.workspaceService.readStatus();
+      if (this.page === 'sync' && !this.synchronization.state.refreshing) {
+        await this.synchronization.load();
+      }
+      if (
+        this.page === 'cleanup' &&
+        (this.status?.running || this.cleanup.state.tab === 'batches')
+      ) {
+        await this.cleanup.refreshBatches();
+      }
+    } catch (error) {
+      if (this.session?.authenticated) this.error = (error as Error).message;
+    }
+  }
+
+  async loadPage(): Promise<void> {
+    const epoch = ++this.epoch;
+    this.loading = true;
+    this.error = '';
+    try {
+      switch (this.page) {
+        case 'dashboard':
+          await this.dashboard.load();
+          break;
+        case 'library':
+          await this.library.load();
+          break;
+        case 'people':
+          await this.people.load();
+          break;
+        case 'cleanup':
+          await this.cleanup.load();
+          break;
+        case 'exceptions':
+          await this.preservation.load();
+          break;
+        case 'reports':
+          await this.reports.load();
+          break;
+        case 'settings':
+          await this.settings.load();
+          break;
+        case 'sync':
+          await this.synchronization.load();
+          break;
+      }
+    } catch (error) {
+      if (epoch === this.epoch) this.error = (error as Error).message;
+    } finally {
+      if (epoch === this.epoch) this.loading = false;
+    }
+  }
+
+  changePeriod(days: string): void {
+    this.days = days;
+    this.library.state.libraryPage = 1;
+    void this.loadPage();
+  }
+
+  async run(action: () => Promise<void>, message?: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = '';
+    try {
+      await action();
+      if (message) this.notify(message);
+    } catch (error) {
+      this.error = (error as Error).message;
+    } finally {
+      this.busy = false;
+      if (this.modal) {
+        await this.updateComplete;
+        const dialog = this.querySelector('[role=dialog]');
+        if (dialog && !dialog.contains(document.activeElement)) {
+          dialog
+            .querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select')
+            ?.focus();
+        }
+      }
+    }
+  }
+
+  notify(message: string): void {
+    this.toast = message;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toast = '';
+    }, 4500);
+  }
+
+  async openModal(name: ModalName): Promise<void> {
+    this.lastFocus = document.activeElement as HTMLElement | null;
+    this.modal = name;
+    this.error = '';
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(
+      '[role=dialog] input, [role=dialog] select, [role=dialog] button',
+    )?.focus();
+  }
+
+  closeModal(): void {
+    if (this.busy && this.modal !== 'media') return;
+    this.modal = null;
+    this.error = '';
+    this.lastFocus?.focus();
+  }
+
+  confirm(title: string, description: string, text: string, action: () => Promise<void>): void {
+    Object.assign(this.confirmation.state, {
+      confirmTitle: title,
+      confirmDescription: description,
+      confirmation: '',
+      required: text,
+      confirmAction: action,
+    });
+    void this.openModal('confirmation');
+  }
+
+  override render() {
+    const revision = ++this.revision;
+    if (!this.session)
+      return html`<div class="loading">
+        <span class="spinner"></span>${this.error || 'Opening Library Lens…'}
+      </div>`;
+    if (!this.session.authenticated)
+      return html`<auth-page .workspace=${this} .revision=${revision}></auth-page>`;
+    return html`<div class="shell">
+        <lens-sidebar .workspace=${this} .revision=${revision}></lens-sidebar>
+        <main class="main">
+          <lens-topbar .workspace=${this} .revision=${revision}></lens-topbar>
+          <sync-activity .workspace=${this} .revision=${revision}></sync-activity>
+          <div class="workspace">
+            ${this.error && !this.modal ? html`<div class="error" role="alert">${this.error}<button class="button small ml-3" @click=${() => this.loadPage()}>Try again</button></div>` : nothing}
+            ${this.status?.error && !this.error ? html`<div class="notice">${this.status.error}</div>` : nothing}
+            ${this.loading ? html`<div class="loading"><span class="spinner"></span>Loading your insights…</div>` : this.renderPage(revision)}
+          </div>
+        </main>
+      </div>
+      ${this.modal ? keyed(this.modal, this.renderDialog(revision)) : nothing}
+      ${this.toast ? html`<div class="toast" role="status">${this.toast}</div>` : nothing}`;
+  }
+
+  private renderPage(revision: number) {
+    switch (this.page) {
+      case 'dashboard':
+        return html`<dashboard-page
+          .controller=${this.dashboard}
+          .revision=${revision}
+        ></dashboard-page>`;
+      case 'library':
+        return html`<library-page
+          .controller=${this.library}
+          .revision=${revision}
+        ></library-page>`;
+      case 'people':
+        return html`<people-page .controller=${this.people} .revision=${revision}></people-page>`;
+      case 'cleanup':
+        return html`<cleanup-page
+          .controller=${this.cleanup}
+          .revision=${revision}
+        ></cleanup-page>`;
+      case 'exceptions':
+        return html`<preservation-page
+          .controller=${this.preservation}
+          .revision=${revision}
+        ></preservation-page>`;
+      case 'reports':
+        return html`<reports-page
+          .controller=${this.reports}
+          .revision=${revision}
+        ></reports-page>`;
+      case 'settings':
+        return html`<settings-page
+          .controller=${this.settings}
+          .revision=${revision}
+        ></settings-page>`;
+      case 'sync':
+        return html`<synchronization-page
+          .controller=${this.synchronization}
+          .revision=${revision}
+        ></synchronization-page>`;
+      default:
+        return nothing;
+    }
+  }
+
+  private renderDialog(revision: number) {
+    let heading: string;
+    let content;
+    switch (this.modal) {
+      case 'connection':
+        heading = 'Configure connection';
+        content = html`<connection-form
+          .controller=${this.settings}
+          .revision=${revision}
+        ></connection-form>`;
+        break;
+      case 'person':
+        heading = 'Manage person & accounts';
+        content = html`<person-form
+          .controller=${this.people}
+          .revision=${revision}
+        ></person-form>`;
+        break;
+      case 'account':
+        heading = 'Local account';
+        content = html`<account-form
+          .controller=${this.settings}
+          .revision=${revision}
+        ></account-form>`;
+        break;
+      case 'protection':
+        heading = 'Preserve a title or collection';
+        content = html`<protection-form
+          .controller=${this.preservation}
+          .revision=${revision}
+        ></protection-form>`;
+        break;
+      case 'media':
+        heading = this.media.state.detailMedia?.title || '';
+        content = html`<media-detail
+          .controller=${this.media}
+          .revision=${revision}
+        ></media-detail>`;
+        break;
+      case 'keep':
+        heading = 'Ask to keep this title';
+        content = html`<keep-request-form
+          .controller=${this.reports}
+          .revision=${revision}
+        ></keep-request-form>`;
+        break;
+      default:
+        heading = this.confirmation.state.confirmTitle;
+        content = html`<confirmation-form
+          .controller=${this.confirmation}
+          .revision=${revision}
+        ></confirmation-form>`;
+    }
+    return html`<lens-dialog
+      .workspace=${this}
+      .revision=${revision}
+      .heading=${heading}
+      .content=${content}
+    ></lens-dialog>`;
+  }
+}
+customElements.define('library-lens', LibraryLens);

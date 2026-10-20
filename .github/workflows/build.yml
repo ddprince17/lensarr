@@ -1,0 +1,199 @@
+name: Build, publish and deploy
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Application checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/DavidHome.MediaLibrary.Reporting/Frontend/package-lock.json
+      - name: Lint GitHub Actions
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -color
+      - name: Build frontend and audit dependencies
+        working-directory: src/DavidHome.MediaLibrary.Reporting/Frontend
+        run: |
+          npm ci
+          npm run format:check
+          npm run test:build
+          npm run test:cleanup
+          npm run test:preservation
+          npm run build
+          npm audit --audit-level=high
+      - name: Restore .NET packages and version tool
+        run: |
+          dotnet restore DavidHome.MediaLibrary.Reporting.sln --locked-mode
+          dotnet tool restore
+      - name: Check file organization and formatting
+        run: |
+          python3 scripts/check-file-organization.py
+          dotnet format whitespace DavidHome.MediaLibrary.Reporting.sln --no-restore --verify-no-changes
+      - name: Publish web host
+        run: dotnet publish src/DavidHome.MediaLibrary.Reporting --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
+      - name: Run release, API, browser and versioning tests
+        env:
+          LIBRARY_CHROME_PATH: /usr/bin/google-chrome
+          LIBRARY_WEB_TEST_PUBLISH_PATH: ${{ github.workspace }}/artifacts/publish
+        run: dotnet test DavidHome.MediaLibrary.Reporting.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
+      - name: Validate deployment manifests
+        env:
+          LIBRARY_IMAGE: ghcr.io/example/library-lens:0.0.0-local
+        run: |
+          docker compose config --quiet
+          docker compose -f compose.deploy.yaml config --quiet
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: validation
+          path: |
+            artifacts/tests/
+            artifacts/browser/
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish AMD64 image
+    needs: validate
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Serializes version/tag publication across stable and beta branches.
+    concurrency:
+      group: library-lens-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+      version: ${{ steps.image.outputs.version }}
+      environment: ${{ steps.image.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Calculate GitVersion
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          dotnet tool restore
+          dotnet tool run dotnet-gitversion /config GitVersion.yml /output json > "$RUNNER_TEMP/gitversion.json"
+      - name: Validate version and prepare image tags
+        id: image
+        env:
+          VERSION_FILE: ${{ runner.temp }}/gitversion.json
+        run: python3 scripts/prepare-release.py
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the versioned image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: library-lens:check
+          build-args: |
+            VERSION=${{ steps.image.outputs.version }}
+            REVISION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=Library Lens
+            org.opencontainers.image.version=${{ steps.image.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke-test the image and embedded version
+        env:
+          EXPECTED_VERSION: ${{ steps.image.outputs.version }}
+        run: bash scripts/smoke-container.sh library-lens:check
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the tested image
+        id: push
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          VERSION: ${{ steps.image.outputs.version }}
+          CHANNEL: ${{ steps.image.outputs.channel }}
+        run: |
+          for tag in "$VERSION" "$CHANNEL" "sha-$GITHUB_SHA"; do
+            docker tag library-lens:check "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin))')
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Record the published version in Git
+        env:
+          VERSION: ${{ steps.image.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          printf 'Published `%s:%s` at `%s`.\n' '${{ steps.image.outputs.image }}' "$VERSION" '${{ steps.push.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Docker host
+    needs: publish
+    if: vars.LIBRARY_DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, X64, 'library-lens-${{ needs.publish.outputs.environment }}']
+    environment:
+      name: ${{ needs.publish.outputs.environment }}
+    concurrency:
+      group: library-lens-deploy-${{ needs.publish.outputs.environment }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+          logout: true
+      - name: Deploy the tested digest
+        env:
+          LIBRARY_IMAGE: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
+          EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
+          LIBRARY_DEPLOY_PROJECT: ${{ vars.LIBRARY_DEPLOY_PROJECT }}
+          LIBRARY_DATA_VOLUME: ${{ vars.LIBRARY_DATA_VOLUME }}
+          LIBRARY_PORT: ${{ vars.LIBRARY_PORT }}
+          LIBRARY_SECURE_COOKIES: ${{ vars.LIBRARY_SECURE_COOKIES }}
+          LIBRARY_APPLICATION_URL: ${{ vars.LIBRARY_APPLICATION_URL }}
+          LIBRARY_SYNC_HISTORY_RETENTION_DAYS: ${{ vars.LIBRARY_SYNC_HISTORY_RETENTION_DAYS }}
+          DEPLOY_ENVIRONMENT: ${{ needs.publish.outputs.environment }}
+        run: bash scripts/deploy-container.sh

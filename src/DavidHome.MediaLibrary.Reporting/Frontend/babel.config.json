@@ -1,0 +1,5 @@
+{
+  "assumptions": { "setPublicClassFields": true },
+  "plugins": ["@babel/plugin-transform-class-properties"],
+  "presets": [["@babel/preset-env", { "targets": "defaults" }], "@babel/preset-typescript"]
+}

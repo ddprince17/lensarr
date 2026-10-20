@@ -1,0 +1,74 @@
+const path = require('path');
+const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+
+module.exports = async function verifySyncStatus(page, artifactPath) {
+  await page.getByRole('link', { name: 'Sync status', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Every import, accounted for', exact: true })).toBeVisible();
+  await expect(page.getByText(/Import history is kept for 7 days/)).toBeVisible();
+  await page.getByRole('button', { name: 'View latest import for Plex · Home', exact: true }).click();
+  const detail = page.getByRole('region', { name: 'Import details', exact: true });
+  await expect(detail.getByRole('heading', { name: 'Plex · Home import', exact: true })).toBeVisible();
+  await expect(detail.getByText('Interstellar', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Alex Morgan', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Episodes', { exact: true }).locator('..').getByText('64', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close import details', exact: true }).click();
+  await page.getByLabel('Filter sync outcome', { exact: true }).selectOption('failed');
+  const history = page.getByRole('region', { name: 'Import history', exact: true });
+  await expect(history.getByRole('row')).toHaveCount(2);
+  await history.getByRole('button', { name: /^View import Seerr / }).click();
+  await expect(detail.getByText('Verify the Seerr API key in Settings, then retry the connection.', { exact: true })).toBeVisible();
+  await page.screenshot({ path: path.join(artifactPath, 'sync-failure-guidance.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Close import details', exact: true }).click();
+  await page.getByLabel('Filter sync connection', { exact: true }).selectOption('demo-plex');
+  await expect(page.getByText('No matching imports', { exact: true })).toBeVisible();
+  await page.getByLabel('Filter sync outcome', { exact: true }).selectOption('');
+  await expect(history.getByRole('row')).toHaveCount(2);
+
+  let mode = 'running';
+  const statusRoute = async route => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({ response, json: { ...status, syncRunning: mode === 'running', syncQueued: mode === 'queued',
+      activeConnection: mode === 'running' ? 'Plex · Home' : null, syncFailureCount: mode === 'failed' ? 1 : 0 } });
+  };
+  const overviewRoute = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.running = mode === 'running'; data.queued = mode === 'queued'; data.allConnectionsQueued = mode === 'queued';
+    const connection = data.connections.find(item => item.id === 'demo-plex');
+    if (mode === 'running') connection.lastRun = { ...connection.lastRun, status: 'running', stage: 'reading', finishedAt: null };
+    if (mode === 'failed') connection.lastRun = { ...connection.lastRun, status: 'failed', stage: 'reading', error: 'The provider rejected the credential or its permissions.',
+      remediation: ["Sign in with the Plex server owner's account again, or replace the API token."] };
+    await route.fulfill({ response, json: data });
+  };
+  await page.route('**/api/v1/status', statusRoute);
+  await page.route('**/api/v1/sync?*', overviewRoute);
+  try {
+    await page.reload();
+    await expect(page.locator('sync-activity')).toContainText('Importing Plex · Home…');
+    await expect(page.getByText('Reading provider data', { exact: true })).toBeVisible();
+    await page.screenshot({ path: path.join(artifactPath, 'sync-running-desktop.png'), fullPage: true });
+    mode = 'queued';
+    await page.reload();
+    await expect(page.locator('sync-activity')).toContainText('Import queued…');
+    mode = 'failed';
+    await page.reload();
+    await expect(page.locator('sync-activity')).toContainText('1 connection needs attention');
+    await expect(page.getByText("Sign in with the Plex server owner's account again, or replace the API token.", { exact: true })).toBeVisible();
+    const theme = page.getByLabel('Theme', { exact: true });
+    const previousTheme = await theme.inputValue();
+    await theme.selectOption('dark');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    await page.screenshot({ path: path.join(artifactPath, 'sync-status-dark-mobile.png'), fullPage: true });
+    await theme.selectOption(previousTheme);
+    await page.setViewportSize({ width: 1440, height: 1100 });
+  } finally {
+    await page.unroute('**/api/v1/status', statusRoute);
+    await page.unroute('**/api/v1/sync?*', overviewRoute);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Every import, accounted for', exact: true })).toBeVisible();
+  }
+};

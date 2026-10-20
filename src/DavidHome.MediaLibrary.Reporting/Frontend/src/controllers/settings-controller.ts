@@ -1,0 +1,118 @@
+import type { Audit } from '../models/audit';
+import type { Connection } from '../models/connection';
+import type { LocalAccount } from '../models/local-account';
+import type { Settings } from '../models/settings';
+import type { SettingsState } from '../models/settings-state';
+import type { WorkspaceHost } from '../models/workspace-host';
+import { api } from '../services/api-client';
+import { uid } from '../utils/uid';
+import { titleCase } from '../utils/formatting';
+import { FeatureController } from './feature-controller';
+import type { PeopleController } from './people-controller';
+import { PlexSetupController } from './plex-setup-controller';
+export class SettingsController extends FeatureController<SettingsState> {
+  readonly plexSetup: PlexSetupController;
+  constructor(
+    workspace: WorkspaceHost,
+    readonly people: PeopleController,
+  ) {
+    super(workspace, {
+      settings: null,
+      connections: [],
+      accounts: [],
+      audit: [],
+      formConnection: null,
+      probeLibraries: [],
+      formAccount: null,
+      tab: 'connections',
+    });
+    this.plexSetup = new PlexSetupController(workspace, this);
+  }
+  async load() {
+    [this.state.settings, this.state.connections, this.state.accounts, this.state.audit] =
+      await Promise.all([
+        api<Settings>('/settings'),
+        api<Connection[]>('/connections'),
+        api<LocalAccount[]>('/accounts'),
+        api<Audit[]>('/audit'),
+      ]);
+    await this.people.loadDirectory();
+  }
+  public newConnection() {
+    this.state.formConnection = {
+      id: uid(),
+      kind: 'plex',
+      name: '',
+      baseUrl: '',
+      secret: '',
+      enabled: true,
+      mediaServerConnectionId: null,
+      libraryIds: [],
+      storageRoots: [],
+      historyReliableSince: null,
+      deletionEnabled: false,
+      unmonitorBeforeDelete: false,
+      legacyQueryApiKey: false,
+      importPlaybackReporting: true,
+      historyImportDays: 3650,
+      estimateWatchTime: false,
+    };
+    void this.workspace.openModal('connection');
+  }
+  get defaultConnectionName(): string {
+    const connection = this.state.formConnection;
+    if (!connection) return '';
+    const names = new Set(
+      this.state.connections
+        .filter((other) => other.id !== connection.id)
+        .map((other) => other.name.trim().toLowerCase()),
+    );
+    const platform = titleCase(connection.kind);
+    let name = platform;
+    for (let number = 2; names.has(name.toLowerCase()); number++) {
+      name = `${platform} ${number}`;
+    }
+    return name;
+  }
+  public async saveSettings() {
+    if (this.state.settings) {
+      this.state.settings = await api('/settings', 'PUT', this.state.settings);
+      this.workspace.notify('Workspace preferences saved.');
+    }
+  }
+
+  async testConnection(c: Connection): Promise<void> {
+    const p = await api<{
+      libraries: { id: string; name: string }[];
+      serverIdentity: string;
+    }>(`/connections/${c.id}/probe`, 'POST');
+    this.state.probeLibraries = p.libraries;
+    this.state.formConnection = {
+      ...structuredClone(c),
+      secret: '',
+    };
+    await this.workspace.openModal('connection');
+    this.workspace.notify(`Connected · ${p.libraries.length} libraries discovered.`);
+  }
+  async disableConnection(c: Connection): Promise<void> {
+    await api(`/connections/${c.id}`, 'DELETE');
+    await this.workspace.loadPage();
+  }
+  async syncLibrary(): Promise<void> {
+    await api('/sync', 'POST');
+    await this.workspace.poll();
+  }
+
+  async saveAccount(a: LocalAccount): Promise<void> {
+    await api(`/accounts/${a.id}`, 'PUT', a);
+    this.workspace.modal = null;
+    await this.workspace.loadPage();
+    await this.workspace.refreshSession();
+  }
+
+  async saveConnection(c: Connection): Promise<void> {
+    await api(`/connections/${c.id}`, 'PUT', c);
+    this.workspace.modal = null;
+    await this.workspace.loadPage();
+  }
+}
