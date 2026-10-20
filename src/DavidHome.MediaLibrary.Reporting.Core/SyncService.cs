@@ -227,6 +227,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         var from = snapshot.DetailedHistoryFrom;
         c.DetailedHistoryFrom = from.HasValue ? c.DetailedHistoryFrom.HasValue ?
             (c.DetailedHistoryFrom < from ? c.DetailedHistoryFrom : from) : from : null;
+        c.PlaybackHistoryVersion = snapshot.PlaybackHistoryVersion ?? c.PlaybackHistoryVersion;
         c.ServerIdentity = snapshot.Probe?.ServerIdentity ?? c.ServerIdentity;
         c.Version = snapshot.Probe?.Version ?? c.Version;
         c.LastAttempt = attempt;

@@ -116,7 +116,7 @@ public sealed class JellyfinImportTests
         var before = await fixture.Connector.ReadAsync(fixture.Connection, null, default);
         fixture.ResetCounters = true;
 
-        var after = await fixture.Connector.ReadAsync(fixture.Connection, DateTimeOffset.UtcNow.AddDays(-2), default);
+        var after = await fixture.Connector.ReadAsync(fixture.Connection with { PlaybackHistoryVersion = before.PlaybackHistoryVersion!.Value }, DateTimeOffset.UtcNow.AddDays(-2), default);
 
         CollectionAssert.AreEqual(before.Counters.Select(counter => counter.Id).ToArray(), after.Counters.Select(counter => counter.Id).ToArray());
         Assert.IsTrue(before.Counters.Any(counter => counter.PlayCount > 0));

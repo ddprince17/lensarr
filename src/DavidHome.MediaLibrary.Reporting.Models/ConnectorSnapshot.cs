@@ -23,6 +23,8 @@ public record ConnectorSnapshot
     public bool CatalogComplete { get; init; }
     /// <summary>The beginning of successfully imported authoritative detailed history.</summary>
     public DateTimeOffset? DetailedHistoryFrom { get; init; }
+    /// <summary>The provider history-import revision completed by this snapshot; null leaves the saved revision unchanged.</summary>
+    public int? PlaybackHistoryVersion { get; init; }
     /// <summary>Missing capabilities or incomplete evidence that require administrator review.</summary>
     public string[] Warnings { get; init; } = [];
 }

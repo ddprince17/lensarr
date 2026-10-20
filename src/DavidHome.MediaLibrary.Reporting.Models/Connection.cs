@@ -29,6 +29,8 @@ public record Connection : Entity
     public DateTimeOffset? HistoryReliableSince { get; set; }
     /// <summary>The beginning of successfully imported authoritative detailed history.</summary>
     public DateTimeOffset? DetailedHistoryFrom { get; set; }
+    /// <summary>The last successfully committed provider history-import revision, used for one-time corrective backfills.</summary>
+    public int PlaybackHistoryVersion { get; set; }
     /// <summary>Whether an administrator explicitly enabled deletion through this connection.</summary>
     public bool DeletionEnabled { get; set; }
     /// <summary>Whether associated acquisition monitoring must be disabled before deletion.</summary>

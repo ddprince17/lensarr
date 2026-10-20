@@ -10,6 +10,8 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
 {
     private readonly JellyfinItemReader _items = new(http);
     private const int ImportConcurrency = 4;
+    private const int PlaybackHistoryVersion = 1;
+    private const string PlaybackMediaTypes = "Movie,Episode";
 
     /// <inheritdoc />
     public override ProviderKind Kind => ProviderKind.Jellyfin;
@@ -75,6 +77,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             Events = history.Events,
             CatalogComplete = true,
             DetailedHistoryFrom = history.DetailedFrom,
+            PlaybackHistoryVersion = history.DetailedFrom.HasValue ? PlaybackHistoryVersion : null,
             Warnings = warnings.ToArray()
         };
     }
@@ -126,7 +129,9 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             return ([], null, null);
         }
         var now = DateTimeOffset.UtcNow;
-        var start = since ?? now.AddDays(-c.HistoryImportDays);
+        // Older successful imports used a filter that returned no records. Backfill once before trusting their checkpoint.
+        var checkpoint = c.PlaybackHistoryVersion >= PlaybackHistoryVersion ? since : null;
+        var start = checkpoint ?? now.AddDays(-c.HistoryImportDays);
         var days = Math.Clamp((int)(now - start).TotalDays + 2, 1, c.HistoryImportDays + 2);
         using var activity = await ReadPlaybackActivityAsync(c, days, ct).ConfigureAwait(false);
         if (activity is null)
@@ -154,7 +159,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             {
                 var job = work[index];
                 using var records = await Http.GetAsync(c,
-                    $"user_usage_stats/{E(job.UserId)}/{E(job.Date)}/GetItems?filter=movies,series&timezoneOffset=0", token).ConfigureAwait(false);
+                    $"user_usage_stats/{E(job.UserId)}/{E(job.Date)}/GetItems?filter={PlaybackMediaTypes}&timezoneOffset=0", token).ConfigureAwait(false);
                 if (records.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     throw new ReportingException("Unsupported Playback Reporting items response; the previous history is preserved.", 502);
@@ -168,9 +173,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
     {
         var eventId = row.RequiredId("RowId");
         var rawTime = row.Text("Time");
-        var playedAt = (rawTime.Contains('T') || rawTime.Contains(' ') ? row.Date("Time") :
-            JsonSerializer.SerializeToElement(new { date = date + "T" + rawTime }, ModelJson.Options).Date("date"))
-            ?? throw new ReportingException("Playback Reporting supplied an invalid playback timestamp.", 502);
+        var playedAt = JellyfinPlaybackTimestamp.Parse(date, rawTime);
         return new PlayEvent
         {
             Id = Id(c.Id, "plugin", eventId),
@@ -191,7 +194,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         try
         {
             return await Http.GetAsync(c,
-                $"user_usage_stats/PlayActivity?days={days}&dataType=count&filter=movies,series&timezoneOffset=0", ct).ConfigureAwait(false);
+                $"user_usage_stats/PlayActivity?days={days}&dataType=count&filter={PlaybackMediaTypes}&timezoneOffset=0", ct).ConfigureAwait(false);
         }
         catch (PlatformResponseException ex) when (ex.ProviderStatusCode == HttpStatusCode.NotFound)
         {

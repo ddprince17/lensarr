@@ -21,6 +21,7 @@ internal sealed class JellyfinImportFixture : IDisposable
     public bool OmitTotals { get; init; }
     public bool IncludeOtherLibrary { get; init; }
     public bool ResetCounters { get; set; }
+    public string HistoryTime { get; init; } = "8:00 AM";
     public string[] HistoryDates { get; } = ["2020-01-02", DateTimeOffset.UtcNow.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)];
     public ConcurrentQueue<Uri> Requests { get; } = new();
     public Func<HttpRequestMessage, CancellationToken, Task>? BeforeResponseAsync { get; set; }
@@ -99,6 +100,11 @@ internal sealed class JellyfinImportFixture : IDisposable
                 body = page;
                 break;
             case "user_usage_stats/PlayActivity":
+                if (query.GetValueOrDefault("filter") != "Movie,Episode")
+                {
+                    body = new[] { new { user_id = "labels_user", user_usage = new Dictionary<string, int>() } };
+                    break;
+                }
                 var days = int.Parse(query["days"].ToString(), CultureInfo.InvariantCulture);
                 var dates = HistoryDates.Where(date => DateTimeOffset.Parse(date, CultureInfo.InvariantCulture) >= DateTimeOffset.UtcNow.AddDays(-days).Date).ToArray();
                 body = Enumerable.Range(0, Users).Select(index => new
@@ -112,7 +118,9 @@ internal sealed class JellyfinImportFixture : IDisposable
                 if (path.StartsWith("user_usage_stats/") && path.EndsWith("/GetItems"))
                 {
                     var segments = path.Split('/');
-                    body = new[] { new { RowId = segments[1] + ":" + segments[2], Id = "movie0", Name = "Movie 0", Time = "08:00:00", Duration = "3600" } };
+                    body = query.GetValueOrDefault("filter") == "Movie,Episode"
+                        ? new[] { new { RowId = segments[1] + ":" + segments[2], Id = "movie0", Name = "Movie 0", Time = HistoryTime, Duration = "3600" } }
+                        : Array.Empty<object>();
                 }
                 else if (path == "Items/series0")
                 {
