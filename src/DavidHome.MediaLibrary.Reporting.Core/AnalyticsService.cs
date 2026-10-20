@@ -101,7 +101,8 @@ public sealed class AnalyticsService
         var titleMap = ItemTitleMap(snapshot);
         var userMap = UserPersonMap(snapshot);
         string? PersonFor(PlayEvent e) => userMap.GetValueOrDefault(Identity.For(e.ConnectionId, e.ExternalUserId));
-        var selected = SelectEvents(snapshot).Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
+        var allSelected = SelectEvents(snapshot);
+        var selected = allSelected.Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
             .Where(x => personId is null || PersonFor(x) == personId).ToArray();
         var eventGroups = selected.Where(x => titleMap.ContainsKey(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)))
             .GroupBy(x => titleMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
@@ -110,6 +111,7 @@ public sealed class AnalyticsService
             .GroupBy(x => titleMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
         var connections = snapshot.Connections.ToDictionary(x => x.Id);
         var duration = new SessionWatchTimeCalculator(snapshot);
+        var counterDuration = days is null ? new JellyfinCounterWatchTimeCalculator(snapshot, allSelected) : null;
         var counterGroups = snapshot.Counters.Where(x => titleMap.ContainsKey(Identity.For(x.ConnectionId, x.ExternalItemId)))
             .Where(x => personId is null || userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == personId)
             .GroupBy(x => titleMap[Identity.For(x.ConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
@@ -118,6 +120,7 @@ public sealed class AnalyticsService
             var events = eventGroups.GetValueOrDefault(item.Key, []);
             var allEvents = allEventGroups.GetValueOrDefault(item.Key, []);
             var counters = counterGroups.GetValueOrDefault(item.Key, []);
+            var time = duration.Calculate(events);
             var detailed = events.Where(x => x.Evidence != EvidenceKind.NativeHistory).ToArray();
             var latest = allEvents.Select(x => x.EndedAt ?? (DateTimeOffset?)x.StartedAt).Concat(counters.Select(x => x.LastPlayedAt)).Where(x => x.HasValue).ToArray();
             var reliable = item.Sources.All(x => connections.TryGetValue(x.ConnectionId, out var c) && c.Error is null &&
@@ -128,7 +131,7 @@ public sealed class AnalyticsService
                 Plays = detailed.Count(x => x.ActiveSeconds >= settings.MinimumPlaySeconds),
                 NativeHistoryPlays = events.Count(x => x.Evidence == EvidenceKind.NativeHistory),
                 ProviderPlayCount = days is null && counters.Length > 0 ? counters.Sum(x => x.PlayCount) : null,
-                WatchTime = duration.Calculate(events),
+                WatchTime = counterDuration?.AddTo(time, counters) ?? time,
                 UniqueViewers = events.Select(PersonFor).Concat(counters.Where(x => x.PlayCount > 0 &&
                     (days is null || x.LastPlayedAt >= now.AddDays(-days.Value))).Select(x => userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId))))
                     .Where(x => x is not null).Distinct().Count(),

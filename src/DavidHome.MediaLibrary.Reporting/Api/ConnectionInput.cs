@@ -20,7 +20,7 @@ namespace DavidHome.MediaLibrary.Reporting.Api;
 /// <param name="HistoryImportDays">The configured maximum historical import lookback in days.</param>
 /// <param name="PlexSetupId">An optional, administrator-scoped authorization attempt supplying the Plex credential.</param>
 /// <param name="PlexServerId">The owned Plex server selected during that authorization attempt.</param>
-/// <param name="EstimateWatchTime">Whether to estimate native Plex play duration from exact movie/episode runtime when measured duration is unavailable.</param>
+/// <param name="EstimateWatchTime">Whether exact movie/episode runtimes may estimate Plex native plays or residual all-time Jellyfin counters.</param>
 public record ConnectionInput(
     ProviderKind Kind,
     string? Name,

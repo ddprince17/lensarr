@@ -17,7 +17,7 @@ public sealed class SessionWatchTimeCalculator
         sources = snapshot.Sources.ToDictionary(source => Identity.For(source.ConnectionId, source.ExternalId));
     }
 
-    /// <summary>Retains valid measured seconds and estimates only eligible native Plex plays with a known exact content runtime.</summary>
+    /// <summary>Retains measured seconds and optionally estimates eligible dated Plex/Jellyfin records using their exact item runtime.</summary>
     /// <param name="selected">Deduplicated playback records already restricted to the requested period, person and title.</param>
     /// <returns>Known and estimated hours with their source and coverage, without changing any playback evidence.</returns>
     public WatchTimeMetrics Calculate(IEnumerable<PlayEvent> selected)
@@ -46,8 +46,10 @@ public sealed class SessionWatchTimeCalculator
             }
             // Runtime belongs to this exact movie/episode. A series runtime or another server's copy is never substituted.
             var runtime = ValidRuntime(play.RuntimeSeconds) ? play.RuntimeSeconds : source?.RuntimeSeconds;
-            if (play.ActiveSeconds is null && play.Evidence == EvidenceKind.NativeHistory && play.ConnectionId == server.Id &&
-                server.Kind == ProviderKind.Plex && server.EstimateWatchTime && source?.Kind != MediaKind.Series && ValidRuntime(runtime))
+            var eligible = server.Kind == ProviderKind.Plex && play.Evidence == EvidenceKind.NativeHistory ||
+                server.Kind == ProviderKind.Jellyfin && play.Evidence is EvidenceKind.DetailedSession or EvidenceKind.ObservedSession;
+            if (play.ActiveSeconds is null && eligible && play.ConnectionId == server.Id &&
+                server.EstimateWatchTime && source?.Kind != MediaKind.Series && ValidRuntime(runtime))
             {
                 estimatedSeconds += runtime!.Value;
                 estimatedPlays++;

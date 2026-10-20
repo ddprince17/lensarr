@@ -7,10 +7,14 @@ public sealed record WatchTimeMetrics
     public double? Hours { get; init; }
     /// <summary>The measured or provider-reported portion of the requested-period hours, excluding estimates.</summary>
     public double? KnownHours { get; init; }
-    /// <summary>Full-runtime estimates for native plays without measured duration; null means no estimates were included.</summary>
+    /// <summary>Full-runtime estimates from eligible dated records and all-time counters; null means no estimates were included.</summary>
     public double? EstimatedHours { get; init; }
-    /// <summary>The number of deduplicated native plays contributing runtime estimates.</summary>
+    /// <summary>The number of deduplicated dated plays and residual counter plays contributing runtime estimates.</summary>
     public int EstimatedPlays { get; init; }
+    /// <summary>The all-time Jellyfin counter portion of estimated hours, excluding overlapping dated session records.</summary>
+    public double? CounterEstimatedHours { get; init; }
+    /// <summary>The residual Jellyfin counter plays estimated without assigning fabricated playback dates.</summary>
+    public int CounterEstimatedPlays { get; init; }
     /// <summary>Selected plays with neither valid measured duration nor an applicable runtime estimate.</summary>
     public int MissingDurationPlays { get; init; }
     /// <summary>A readable description of the sources used for the requested-period hours.</summary>

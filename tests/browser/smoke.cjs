@@ -3,6 +3,7 @@ const fs = require('fs');
 const verifyThemes = require('./themes.cjs');
 const verifyPlexSetup = require('./plex-setup.cjs');
 const verifyWatchTimeEstimates = require('./watch-time-estimates.cjs');
+const verifyJellyfinWatchTimeEstimates = require('./jellyfin-watch-time-estimates.cjs');
 const verifySearchSpacing = require('./search-field.cjs');
 const verifyAiModels = require('./ai-models.cjs');
 const verifySyncStatus = require('./sync-status.cjs');
@@ -105,6 +106,7 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
   await verifyAiModels(page, artifactPath);
   await verifyPlexStatistics(page, artifactPath);
   await verifyWatchTimeEstimates(page, artifactPath);
+  await verifyJellyfinWatchTimeEstimates(page, artifactPath);
   await verifySyncStatus(page, artifactPath);
   await verifyArtwork(page, artifactPath);
 

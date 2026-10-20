@@ -309,7 +309,11 @@ public sealed class WatchTimeEstimationTests
         Assert.IsTrue((await fixture.Store.ReadAsync<Connection>("plex"))!.EstimateWatchTime);
         var response = (OkObjectResult)await controller.ListAsync(default);
         Assert.IsTrue(JsonSerializer.SerializeToElement(response.Value, ModelJson.Options)[0].GetProperty("estimateWatchTime").GetBoolean());
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SaveConnectionAsync("jf", input with { Kind = ProviderKind.Jellyfin, EstimateWatchTime = true }, default));
+        await controller.SaveConnectionAsync("jf", input with { Kind = ProviderKind.Jellyfin, EstimateWatchTime = true }, default);
+        Assert.IsTrue((await fixture.Store.ReadAsync<Connection>("jf"))!.EstimateWatchTime);
+        await controller.SaveConnectionAsync("jf", input with { Kind = ProviderKind.Jellyfin }, default);
+        Assert.IsFalse((await fixture.Store.ReadAsync<Connection>("jf"))!.EstimateWatchTime);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SaveConnectionAsync("tautulli", input with { Kind = ProviderKind.Tautulli, EstimateWatchTime = true }, default));
         await controller.SaveConnectionAsync("plex", input, default);
         Assert.IsFalse((await fixture.Store.ReadAsync<Connection>("plex"))!.EstimateWatchTime);
     }

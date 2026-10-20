@@ -15,20 +15,23 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
     /// <param name="connection">The configured Jellyfin server.</param>
     /// <param name="parentId">The library or series whose descendants are required.</param>
     /// <param name="userId">The user whose counters are needed, or null for full catalog metadata.</param>
+    /// <param name="kinds">Item kinds derived from the library collection type or the exact deletion subtree.</param>
     /// <param name="ct">Cancellation requested by the caller or a failed parallel import operation.</param>
     /// <returns>Page-owned rows that callers must consume before advancing the iterator.</returns>
-    internal async IAsyncEnumerable<JsonElement> ReadAsync(Connection connection, string parentId, string? userId,
+    internal async IAsyncEnumerable<JsonElement> ReadAsync(Connection connection, string parentId, string? userId, MediaKind[] kinds,
         [EnumeratorCancellation] CancellationToken ct)
     {
+        var itemTypes = JellyfinMediaTypes.Filter(kinds);
+        if (itemTypes.Length == 0) yield break;
         var pageSize = userId is null ? 250 : 1000;
         var received = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (received < MaximumItems)
         {
-            var path = $"Items?parentId={Uri.EscapeDataString(parentId)}&recursive=true&startIndex={received}&limit={pageSize}&enableTotalRecordCount=true" +
+            var path = $"Items?parentId={Uri.EscapeDataString(parentId)}&recursive=true&startIndex={received}&limit={pageSize}&enableTotalRecordCount=true&includeItemTypes={itemTypes}" +
                 (userId is null
-                    ? "&includeItemTypes=Movie,Series,Episode&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false"
-                    : "&includeItemTypes=Movie,Episode&enableImages=false&enableUserData=true&userId=" + Uri.EscapeDataString(userId));
+                    ? "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false"
+                    : "&enableImages=false&enableUserData=true&userId=" + Uri.EscapeDataString(userId));
             using var page = await _http.GetAsync(connection, path, ct).ConfigureAwait(false);
             var rows = page.RootElement.Get("Items");
             if (rows.ValueKind != JsonValueKind.Array)

@@ -42,6 +42,7 @@ public sealed class JellyfinImportTests
         Assert.IsTrue(zero.HasResumePosition);
         var played = snapshot.Counters.Single(counter => counter.ExternalItemId == "episode2499" && counter.ExternalUserId == "user5");
         Assert.AreEqual(4, played.PlayCount);
+        Assert.AreEqual("user-data-episode2499", played.ProviderItemKey);
         Assert.AreEqual(DateTimeOffset.Parse("2026-10-01T10:00:00Z", CultureInfo.InvariantCulture), played.LastPlayedAt);
         Assert.IsTrue(played.HasResumePosition);
         Assert.AreEqual(Identity.For("jellyfin", "counter", "episode2499", "user5"), played.Id);

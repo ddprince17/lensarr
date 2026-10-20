@@ -11,7 +11,6 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
     private readonly JellyfinItemReader _items = new(http);
     private const int ImportConcurrency = 4;
     private const int PlaybackHistoryVersion = 1;
-    private const string PlaybackMediaTypes = "Movie,Episode";
 
     /// <inheritdoc />
     public override ProviderKind Kind => ProviderKind.Jellyfin;
@@ -23,7 +22,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         var libraries = await Http.GetAsync<JellyfinVirtualFolder?[]>(c, "Library/VirtualFolders", ct).ConfigureAwait(false);
         return new ProbeResult(ProviderJson.RequiredId(info.Id, "Id"), info.Version,
             libraries.Select(x => x ?? throw new ReportingException("Unsupported Jellyfin library entry.", 502))
-                .Where(x => x.CollectionType is "movies" or "tvshows" or "" or null)
+                .Where(x => JellyfinMediaTypes.Catalog(x.CollectionType).Length > 0)
                 .Select(x => new LibraryInfo(Guid.TryParse(x.ItemId, out var id) ? id.ToString("N") :
                     ProviderJson.RequiredId(x.ItemId, "ItemId"), x.Name ?? "", x.CollectionType ?? "")).ToArray(),
             ["Jellyfin counters can be edited and do not establish historical viewing hours."]);
@@ -56,13 +55,13 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         var items = new List<SourceItem>();
         foreach (var library in libraries)
         {
-            await foreach (var row in _items.ReadAsync(c, library.Id, null, ct).ConfigureAwait(false))
+            await foreach (var row in _items.ReadAsync(c, library.Id, null, JellyfinMediaTypes.Catalog(library.Type), ct).ConfigureAwait(false))
             {
                 items.Add(ParseItem(c, library, row));
             }
         }
         var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
-        var history = await ReadPlaybackHistoryAsync(c, since, ct).ConfigureAwait(false);
+        var history = await ReadPlaybackHistoryAsync(c, libraries, since, ct).ConfigureAwait(false);
         var warnings = new List<string>(probe.Warnings);
         if (history.Warning is not null)
         {
@@ -84,14 +83,14 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
 
     private async Task<List<UsageCounter>> ReadCountersAsync(Connection c, LibraryInfo[] libraries, List<ExternalUser> users, CancellationToken ct)
     {
-        var work = libraries.SelectMany(library => users.Select(user => (LibraryId: library.Id, UserId: user.ExternalId))).ToArray();
+        var work = libraries.SelectMany(library => users.Select(user => (Library: library, UserId: user.ExternalId))).ToArray();
         var results = new List<UsageCounter>[work.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, work.Length),
             new ParallelOptions { MaxDegreeOfParallelism = ImportConcurrency, CancellationToken = ct }, async (index, token) =>
             {
                 var job = work[index];
                 var counters = new List<UsageCounter>();
-                await foreach (var row in _items.ReadAsync(c, job.LibraryId, job.UserId, token).ConfigureAwait(false))
+                await foreach (var row in _items.ReadAsync(c, job.Library.Id, job.UserId, JellyfinMediaTypes.Playable(job.Library.Type), token).ConfigureAwait(false))
                 {
                     if (row.Text("Type") is "Movie" or "Episode")
                     {
@@ -113,6 +112,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             Id = Id(c.Id, "counter", externalId, userId),
             ConnectionId = c.Id,
             ExternalItemId = externalId,
+            ProviderItemKey = data.Text("Key") is { Length: > 0 } key ? key : null,
             ExternalUserId = userId,
             PlayCount = data.Int("PlayCount"),
             LastPlayedAt = data.Date("LastPlayedDate"),
@@ -122,9 +122,15 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
     }
 
     private async Task<(List<PlayEvent> Events, DateTimeOffset? DetailedFrom, string? Warning)> ReadPlaybackHistoryAsync(
-        Connection c, DateTimeOffset? since, CancellationToken ct)
+        Connection c, LibraryInfo[] libraries, DateTimeOffset? since, CancellationToken ct)
     {
-        if (!c.ImportPlaybackReporting)
+        var filter = JellyfinMediaTypes.Filter(libraries.SelectMany(library => JellyfinMediaTypes.Playable(library.Type)));
+        // A server can retain movie/episode history after its final supported library has been removed.
+        if (filter.Length == 0 && c.LibraryIds.Length == 0)
+        {
+            filter = JellyfinMediaTypes.Filter(JellyfinMediaTypes.Playable(null));
+        }
+        if (!c.ImportPlaybackReporting || filter.Length == 0)
         {
             return ([], null, null);
         }
@@ -133,7 +139,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         var checkpoint = c.PlaybackHistoryVersion >= PlaybackHistoryVersion ? since : null;
         var start = checkpoint ?? now.AddDays(-c.HistoryImportDays);
         var days = Math.Clamp((int)(now - start).TotalDays + 2, 1, c.HistoryImportDays + 2);
-        using var activity = await ReadPlaybackActivityAsync(c, days, ct).ConfigureAwait(false);
+        using var activity = await ReadPlaybackActivityAsync(c, days, filter, ct).ConfigureAwait(false);
         if (activity is null)
         {
             return ([], null, "Playback Reporting is not installed. Imported counters and future session observations remain available.");
@@ -159,7 +165,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             {
                 var job = work[index];
                 using var records = await Http.GetAsync(c,
-                    $"user_usage_stats/{E(job.UserId)}/{E(job.Date)}/GetItems?filter={PlaybackMediaTypes}&timezoneOffset=0", token).ConfigureAwait(false);
+                    $"user_usage_stats/{E(job.UserId)}/{E(job.Date)}/GetItems?filter={filter}&timezoneOffset=0", token).ConfigureAwait(false);
                 if (records.RootElement.ValueKind != JsonValueKind.Array)
                 {
                     throw new ReportingException("Unsupported Playback Reporting items response; the previous history is preserved.", 502);
@@ -189,12 +195,12 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         };
     }
 
-    private async Task<JsonDocument?> ReadPlaybackActivityAsync(Connection c, int days, CancellationToken ct)
+    private async Task<JsonDocument?> ReadPlaybackActivityAsync(Connection c, int days, string filter, CancellationToken ct)
     {
         try
         {
             return await Http.GetAsync(c,
-                $"user_usage_stats/PlayActivity?days={days}&dataType=count&filter={PlaybackMediaTypes}&timezoneOffset=0", ct).ConfigureAwait(false);
+                $"user_usage_stats/PlayActivity?days={days}&dataType=count&filter={filter}&timezoneOffset=0", ct).ConfigureAwait(false);
         }
         catch (PlatformResponseException ex) when (ex.ProviderStatusCode == HttpStatusCode.NotFound)
         {
@@ -264,7 +270,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
     /// <inheritdoc />
     public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
-        var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Series ? "tvshows" : "movies");
+        var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Movie ? "movies" : "tvshows");
         using var root = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path", ct).ConfigureAwait(false);
         if (root.RootElement.GuidText("Id") != item.ExternalId)
         {
@@ -273,7 +279,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         var items = new List<SourceItem> { ParseItem(c, library, root.RootElement) };
         if (item.Kind == MediaKind.Series)
         {
-            await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, ct).ConfigureAwait(false))
+            await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, [MediaKind.Episode], ct).ConfigureAwait(false))
             {
                 if (row.Text("Type") == "Episode")
                 {
@@ -294,7 +300,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             var userId = user.GuidText("Id");
             if (item.Kind == MediaKind.Series)
             {
-                await foreach (var row in _items.ReadAsync(c, item.ExternalId, userId, ct).ConfigureAwait(false))
+                await foreach (var row in _items.ReadAsync(c, item.ExternalId, userId, [MediaKind.Episode], ct).ConfigureAwait(false))
                 {
                     if (row.Text("Type") is "Movie" or "Episode")
                     {

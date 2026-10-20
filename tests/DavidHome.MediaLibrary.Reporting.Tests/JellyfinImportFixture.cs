@@ -20,6 +20,7 @@ internal sealed class JellyfinImportFixture : IDisposable
     public int ServerPageLimit { get; init; } = int.MaxValue;
     public bool OmitTotals { get; init; }
     public bool IncludeOtherLibrary { get; init; }
+    public string? CollectionType { get; init; } = "";
     public bool ResetCounters { get; set; }
     public string HistoryTime { get; init; } = "8:00 AM";
     public string[] HistoryDates { get; } = ["2020-01-02", DateTimeOffset.UtcNow.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)];
@@ -79,8 +80,8 @@ internal sealed class JellyfinImportFixture : IDisposable
                 body = new { Id = "server", Version = "12.0.0" };
                 break;
             case "Library/VirtualFolders":
-                var libraries = new[] { new { ItemId = "library", Name = "All media", CollectionType = "" } };
-                body = IncludeOtherLibrary ? libraries.Append(new { ItemId = "excluded", Name = "Excluded library", CollectionType = "movies" }).ToArray() : libraries;
+                var libraries = new[] { new { ItemId = "library", Name = "All media", CollectionType } };
+                body = IncludeOtherLibrary ? libraries.Append(new { ItemId = "excluded", Name = "Excluded library", CollectionType = (string?)"movies" }).ToArray() : libraries;
                 break;
             case "Users":
                 body = Enumerable.Range(0, Users).Select(index => new { Id = "user" + index, Name = "Person " + index, PrimaryImageTag = "avatar-" + index }).ToArray();
@@ -100,7 +101,7 @@ internal sealed class JellyfinImportFixture : IDisposable
                 body = page;
                 break;
             case "user_usage_stats/PlayActivity":
-                if (query.GetValueOrDefault("filter") != "Movie,Episode")
+                if (!query.GetValueOrDefault("filter").ToString().Split(',').Any(type => type is "Movie" or "Episode"))
                 {
                     body = new[] { new { user_id = "labels_user", user_usage = new Dictionary<string, int>() } };
                     break;
@@ -118,8 +119,9 @@ internal sealed class JellyfinImportFixture : IDisposable
                 if (path.StartsWith("user_usage_stats/") && path.EndsWith("/GetItems"))
                 {
                     var segments = path.Split('/');
-                    body = query.GetValueOrDefault("filter") == "Movie,Episode"
-                        ? new[] { new { RowId = segments[1] + ":" + segments[2], Id = "movie0", Name = "Movie 0", Time = HistoryTime, Duration = "3600" } }
+                    var types = query.GetValueOrDefault("filter").ToString().Split(',');
+                    body = types.Any(type => type is "Movie" or "Episode")
+                        ? new[] { new { RowId = segments[1] + ":" + segments[2], Id = types.Contains("Movie") ? "movie0" : "episode0", Name = "Playback item", Time = HistoryTime, Duration = "3600" } }
                         : Array.Empty<object>();
                 }
                 else if (path == "Items/series0")
@@ -147,6 +149,7 @@ internal sealed class JellyfinImportFixture : IDisposable
         {
             item["UserData"] = new
             {
+                Key = "user-data-" + id,
                 PlayCount = ResetCounters ? 0 : number % 5,
                 LastPlayedDate = ResetCounters || number % 5 == 0 ? (DateTimeOffset?)null : DateTimeOffset.Parse("2026-10-01T10:00:00Z", CultureInfo.InvariantCulture),
                 PlaybackPositionTicks = ResetCounters ? 0L : number % 3 == 0 ? 10000000L : 0

@@ -1,0 +1,121 @@
+const path = require('path');
+const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+
+module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactPath) {
+  let saved;
+  let previousPeriod;
+  const estimated = { hours: 3, knownHours: 1, estimatedHours: 2, estimatedPlays: 2,
+    counterEstimatedHours: 2, counterEstimatedPlays: 2, missingDurationPlays: 0,
+    source: 'Measured sessions and Jellyfin counter estimates (all time)' };
+  const measured = { hours: 0.5, knownHours: 0.5, estimatedHours: null, estimatedPlays: 0,
+    counterEstimatedHours: null, counterEstimatedPlays: 0, missingDurationPlays: 0,
+    source: 'Measured sessions' };
+  const annotate = (item, time = estimated) => ({ ...item, watchHours: time.hours, watchTime: time });
+  const session = async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), demo: false } });
+  };
+  const connections = async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: [...await response.json(), ...(saved ? [saved] : [])] });
+  };
+  const save = async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const submitted = route.request().postDataJSON();
+    expect(submitted.kind).toBe('jellyfin');
+    expect(submitted.importPlaybackReporting).toBe(false);
+    const { secret, ...connection } = submitted;
+    saved = { ...connection, name: 'Jellyfin estimates fixture', hasSecret: true };
+    await route.fulfill({ json: saved });
+  };
+  const dashboard = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const time = new URL(route.request().url()).searchParams.has('days') ? measured : estimated;
+    await route.fulfill({ response, json: { ...annotate(data, time), measuredSessions: 1,
+      topTitles: data.topTitles.map(item => annotate(item, time)),
+      topPeople: data.topPeople.map(item => annotate(item, time)),
+      timeline: data.timeline.map((day, index) => ({ ...day, hours: index === 0 ? 0.5 : 0,
+        estimatedHours: 0, estimatedPlays: 0 })) } });
+  };
+  const people = async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: (await response.json()).map(item => annotate(item)) });
+  };
+  const library = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, items: data.items.map(item => annotate(item)) } });
+  };
+  const cleanup = async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: (await response.json()).map(candidate => ({ ...candidate,
+      item: annotate(candidate.item) })) });
+  };
+  const routes = [['**/api/v1/auth/session', session], ['**/api/v1/connections', connections],
+    ['**/api/v1/connections/*', save], ['**/api/v1/dashboard*', dashboard],
+    ['**/api/v1/people*', people], ['**/api/v1/library?*', library],
+    ['**/api/v1/library/*/watchers*', people], ['**/api/v1/cleanup/preview', cleanup]];
+  for (const [pattern, handler] of routes) await page.route(pattern, handler);
+  try {
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Add connection', exact: true }).click();
+    await page.getByLabel('Platform', { exact: true }).selectOption('jellyfin');
+    const option = page.getByRole('checkbox', { name: 'Estimate watch hours from all-time play counters', exact: true });
+    await expect(option).not.toBeChecked();
+    await expect(page.getByRole('dialog')).toContainText('No Playback Reporting plugin is required.');
+    await page.getByLabel('Base URL', { exact: true }).fill('http://jellyfin-fixture.test');
+    await page.getByLabel('API token or key', { exact: true }).fill('fixture-only');
+    await page.getByRole('checkbox', { name: 'Import Jellyfin Playback Reporting history', exact: true }).uncheck();
+    await option.check();
+    await page.screenshot({ path: path.join(artifactPath, 'jellyfin-estimates-setting.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Test & save connection', exact: true }).click();
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+    expect(saved.estimateWatchTime).toBe(true);
+    const card = page.locator('.connection-card').filter({ has: page.getByRole('heading', { name: 'Jellyfin estimates fixture', exact: true }) });
+    await card.getByRole('button', { name: 'Configure', exact: true }).click();
+    await expect(option).toBeChecked();
+    await option.uncheck();
+    await page.getByRole('button', { name: 'Test & save connection', exact: true }).click();
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+    expect(saved.estimateWatchTime).toBe(false);
+    await card.getByRole('button', { name: 'Configure', exact: true }).click();
+    await expect(option).not.toBeChecked();
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    const period = page.getByLabel('Reporting period', { exact: true });
+    previousPeriod = await period.inputValue();
+    await period.selectOption('');
+    await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 3 hrs');
+    const details = page.locator('dashboard-page > .watch-time-estimate');
+    await expect(details).toContainText('1 known hrs + 2 estimated hrs');
+    await expect(details).toContainText('2 all-time Jellyfin counter plays; individual dates unavailable.');
+    await expect(page.locator('.chart')).toHaveAttribute('aria-label', /0\.5 measured hours, 0 estimated hours/);
+    await page.screenshot({ path: path.join(artifactPath, 'jellyfin-estimated-watch-hours.png'), fullPage: true });
+
+    await page.getByRole('link', { name: 'People', exact: true }).click();
+    const person = page.locator('.person-card').first();
+    await expect(person.locator('.person-stats')).toContainText('≈ 3');
+    await expect(person.locator('.watch-time-estimate')).toContainText('all-time Jellyfin counter plays');
+    await page.getByRole('link', { name: 'Media library', exact: true }).click();
+    const row = page.locator('library-page tbody tr').first();
+    await expect(row.locator('td').nth(2)).toContainText('≈ 3');
+    await row.locator('.title-cell').click();
+    await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('individual dates unavailable');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    await page.getByRole('link', { name: /Library cleanup/ }).click();
+    await expect(page.locator('cleanup-page tbody tr').first().locator('td').nth(4)).toContainText('≈ 3');
+
+    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    await page.getByLabel('Reporting period', { exact: true }).selectOption('30');
+    await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('0.5 hrs');
+    await expect(page.locator('dashboard-page > .watch-time-estimate')).toHaveCount(0);
+    await page.getByLabel('Reporting period', { exact: true }).selectOption(previousPeriod);
+  } finally {
+    await page.waitForLoadState('networkidle');
+    for (const [pattern, handler] of routes) await page.unroute(pattern, handler);
+    await page.reload();
+  }
+};

@@ -40,8 +40,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
             @change=${(e: Event) => {
               this.controller.plexSetup.cancel();
               update('kind', (e.target as HTMLSelectElement).value);
-              if (this.controller.state.formConnection!.kind !== 'plex')
-                update('estimateWatchTime', false);
+              update('estimateWatchTime', false);
             }}
           >
             ${['plex', 'jellyfin', 'tautulli', 'seerr', 'wizarr', 'radarr', 'sonarr'].map((k) => html`<option value=${k}>${titleCase(k)}</option>`)}
@@ -150,16 +149,29 @@ export class ConnectionForm extends ControllerView<SettingsController> {
       }
       ${['plex', 'jellyfin', 'tautulli'].includes(c.kind) ? html`${field('Confirmed reliable history since', c.historyReliableSince?.slice(0, 10), (v) => update('historyReliableSince', v ? new Date(v + 'T00:00:00Z').toISOString() : null), 'date', 'Optional confirmation of history coverage. Leave blank to evaluate cleanup from imported playback history.')}` : nothing}
       ${
-        c.kind === 'plex'
+        ['plex', 'jellyfin'].includes(c.kind)
           ? html`<h3>Watch-time estimates</h3>
-              ${checkbox('Estimate watch hours from recorded plays', c.estimateWatchTime ?? false, (v) => update('estimateWatchTime', v))}
+              ${checkbox(c.kind === 'plex' ? 'Estimate watch hours from recorded plays' : 'Estimate watch hours from all-time play counters', c.estimateWatchTime ?? false, (v) => update('estimateWatchTime', v))}
               <div class="field-help mb-4">
-                Assumes a full movie or episode viewing for each recorded play without measured
-                duration. Measured sessions take precedence over estimates. When estimates
-                contribute, they remain included and marked ≈ in every reporting period, including
-                All recorded history. Plex-reported totals stay separately labeled. Plays without a
-                known runtime stay unknown. This does not change qualified plays or cleanup
-                decisions.
+                ${
+                  c.kind === 'jellyfin'
+                    ? html`Assumes a full movie or episode viewing for each play in Jellyfin's
+                      counters that is not already represented by a dated session. Counter estimates
+                      appear only in All recorded history, marked ≈, because individual playback
+                      dates are unavailable. Dated sessions without measured duration can also use
+                      their exact runtime in date-filtered views. Measured duration takes
+                      precedence. Unknown runtimes stay unknown. No Playback Reporting plugin is
+                      required. This does not change recorded or qualified plays, daily activity, or
+                      cleanup decisions.`
+                    : html`
+                        Assumes a full movie or episode viewing for each recorded play without
+                        measured duration. Measured sessions take precedence over estimates. When
+                        estimates contribute, they remain included and marked ≈ in every reporting
+                        period, including All recorded history. Plex-reported totals stay separately
+                        labeled. Plays without a known runtime stay unknown. This does not change
+                        qualified plays or cleanup decisions.
+                      `
+                }
               </div>`
           : nothing
       }

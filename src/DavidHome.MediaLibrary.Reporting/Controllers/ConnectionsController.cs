@@ -66,9 +66,9 @@ public sealed class ConnectionsController(
         {
             throw new ReportingException("Invalid connection name, provider, history window or coverage date.");
         }
-        if (input.EstimateWatchTime && input.Kind != ProviderKind.Plex)
+        if (input.EstimateWatchTime && input.Kind is not (ProviderKind.Plex or ProviderKind.Jellyfin))
         {
-            throw new ReportingException("Runtime-based watch-time estimates are supported only for Plex connections.");
+            throw new ReportingException("Runtime-based watch-time estimates are supported only for Plex and Jellyfin connections.");
         }
         foreach (var root in input.StorageRoots)
         {

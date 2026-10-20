@@ -41,7 +41,7 @@ public record Connection : Entity
     public bool ImportPlaybackReporting { get; set; } = true;
     /// <summary>The configured maximum historical import lookback in days.</summary>
     public int HistoryImportDays { get; set; } = 3650;
-    /// <summary>Whether native Plex plays without measured duration may use full movie or episode runtime as an explicitly labeled estimate.</summary>
+    /// <summary>Whether Plex native plays or Jellyfin residual all-time counters may use exact movie/episode runtimes as labeled estimates.</summary>
     public bool EstimateWatchTime { get; set; }
     /// <summary>The completion time of the last successful atomic provider import.</summary>
     public DateTimeOffset? LastSuccessfulSync { get; set; }
