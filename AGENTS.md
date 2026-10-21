@@ -7,3 +7,10 @@
 - Apply these rules to production code and test code. Preserve idiomatic `else if` chains and `using var` declarations.
 - Keep each C# type in its own matching file.
 - Before completing C# changes, run `dotnet format style DavidHome.MediaLibrary.Reporting.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info` followed by `dotnet format whitespace DavidHome.MediaLibrary.Reporting.sln --no-restore`. Verify both commands with `--verify-no-changes` and run the relevant tests.
+
+# Exception handling requirements
+
+- Never silently discard a caught failure. When recovering and continuing, inject `ILogger<T>` where `T` is the handling class and log the exception with useful operation identifiers. Use the exception argument overload, preserving diagnostic causes and stack traces.
+- When propagating a failure, use `throw;` or retain the original exception as `InnerException` in a user-safe wrapper. Let the HTTP or background boundary log it rather than adding redundant catch/log/rethrow blocks.
+- Use `IExceptionDiagnostics` before logging provider failures or failures at application boundaries: exception messages can contain credentials. Its sanitized snapshots retain types, causes, error codes and stack traces without retaining the raw exception graph. Never log only `ex.Message`, `ex.GetType()` or `ex.StackTrace` as a substitute for complete exception evidence.
+- Keep recoverable catches limited to known failures. Broad catches belong at application boundaries or where durable workflow state must record an uncertain irreversible outcome before rethrowing. Expected cancellation and cache-file races may be logged at Debug level.

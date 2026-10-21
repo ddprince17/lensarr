@@ -68,9 +68,9 @@ public sealed class PlexAccountClient(HttpClient client)
             return await response.Content.ReadFromJsonAsync<T>(ResponseOptions, ct).ConfigureAwait(false) ??
                 throw new ReportingException("Plex returned an empty account response.", 502);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            throw new ReportingException("Plex returned an incompatible account response.", 502);
+            throw new ReportingException("Plex returned an incompatible account response.", 502, exception);
         }
     }
 
@@ -80,13 +80,13 @@ public sealed class PlexAccountClient(HttpClient client)
         {
             return await _client.SendAsync(request, ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
-            throw new ReportingException("The Plex account service could not be reached. Try again or use a manual connection.", 502);
+            throw new ReportingException("The Plex account service could not be reached. Try again or use a manual connection.", 502, exception);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!ct.IsCancellationRequested)
         {
-            throw new ReportingException("The Plex account service timed out. Try again.", 504);
+            throw new ReportingException("The Plex account service timed out. Try again.", 504, exception);
         }
     }
 }

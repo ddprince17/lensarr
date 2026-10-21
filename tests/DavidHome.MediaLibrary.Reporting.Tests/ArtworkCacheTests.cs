@@ -18,7 +18,7 @@ public sealed class ArtworkCacheTests
         fixture.Respond = _ => ArtworkFixture.Image(revision is null ? null : "tag");
         var reference = new ArtworkReference("/library/metadata/7/thumb/1720000000", revision);
         var first = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection, reference, default);
-        var restarted = new ArtworkHttpClient(fixture.Http, new PlainSecrets(), new FileArtworkStore(fixture.Path));
+        var restarted = new ArtworkHttpClient(fixture.Http, new PlainSecrets(), new FileArtworkStore(fixture.Path, NullLogger<FileArtworkStore>.Instance), NullLogger<ArtworkHttpClient>.Instance, FakeExceptionDiagnostics.Instance);
         var second = await restarted.UpdateAsync(fixture.Key, fixture.Connection, reference, default);
 
         Assert.IsTrue(first.Downloaded);

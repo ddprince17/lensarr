@@ -80,7 +80,7 @@ public sealed class JellyfinPlaybackHistoryTests
             ActiveSeconds = 3600,
             Evidence = EvidenceKind.DetailedSession
         });
-        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         await sync.RefreshAsync();
         var repaired = await stored.Store.ReadAsync<Connection>("jellyfin");
@@ -125,7 +125,7 @@ public sealed class JellyfinPlaybackHistoryTests
             fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/PlayActivity")
                 ? new HttpResponseMessage(HttpStatusCode.NotFound) : null;
         }
-        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         await sync.RefreshAsync();
         var pending = (await stored.Store.ReadAsync<Connection>("jellyfin"))!;
@@ -161,7 +161,7 @@ public sealed class JellyfinPlaybackHistoryTests
                 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null;
         }
         var store = new FaultingReportingStore(stored.Store) { CommitFailure = storageFailure ? new IOException("storage unavailable") : null };
-        var sync = new SyncService(store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         if (storageFailure)
         {

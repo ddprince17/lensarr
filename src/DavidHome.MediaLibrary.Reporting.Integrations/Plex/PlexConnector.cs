@@ -1,14 +1,20 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
+using DavidHome.MediaLibrary.Reporting.Contracts;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations.Plex;
 
 /// <summary>Imports Plex catalog, native history and live sessions, and verifies API deletion inventories.</summary>
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
 /// <param name="directory">Authenticated Plex account-directory enrichment.</param>
-public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryClient directory) : PlatformConnector(http)
+/// <param name="logger">Reports optional provider failures with their exception details.</param>
+/// <param name="diagnostics">Removes provider credentials before logging.</param>
+public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryClient directory, ILogger<PlexConnector> logger, IExceptionDiagnostics diagnostics) : PlatformConnector(http)
 {
+    private readonly ILogger<PlexConnector> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly PlexUserDirectoryClient _directory = directory ?? throw new ArgumentNullException(nameof(directory));
     /// <inheritdoc />
     public override ProviderKind Kind => ProviderKind.Plex;
@@ -117,6 +123,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         catch (Exception ex) when (ex is ReportingException or HttpRequestException or IOException or JsonException ||
             ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
+            _logger.LogWarning(_diagnostics.Sanitize(ex, c), "Plex watch-time totals could not be refreshed for connection {ConnectionId}.", c.Id);
             // Optional aggregate duration must not discard a usable catalog and play-history import.
             var remediation = ex switch
             {
@@ -140,8 +147,9 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             directory = await _directory.ReadAsync(c, serverIdentity, ct).ConfigureAwait(false);
         }
-        catch (ReportingException)
+        catch (ReportingException exception)
         {
+            _logger.LogWarning(_diagnostics.Sanitize(exception, c), "Plex account identities could not be refreshed for connection {ConnectionId}.", c.Id);
             // Cloud directory enrichment is optional; a PMS catalog/history import remains useful without it.
             warnings.Add("Plex account names and emails could not be refreshed. Sign in with the server owner's account in Settings and check access to plex.tv. Managed or removed profiles may have no email.");
             return;

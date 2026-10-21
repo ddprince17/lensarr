@@ -22,13 +22,13 @@ internal sealed class ArtworkFixture : IDisposable
 
     public ArtworkFixture()
     {
-        Files = new FileArtworkStore(Path);
+        Files = new FileArtworkStore(Path, NullLogger<FileArtworkStore>.Instance);
         Http = new HttpClient(new TestHttpHandler((request, _) =>
         {
             Requests.Enqueue(request.Method + " " + request.RequestUri!.AbsoluteUri);
             return Task.FromResult(Respond(request));
         }));
-        Cache = new ArtworkHttpClient(Http, new PlainSecrets(), Files);
+        Cache = new ArtworkHttpClient(Http, new PlainSecrets(), Files, NullLogger<ArtworkHttpClient>.Instance, FakeExceptionDiagnostics.Instance);
     }
 
     public static HttpResponseMessage Image(string? tag = null, DateTimeOffset? modified = null, byte[]? bytes = null)

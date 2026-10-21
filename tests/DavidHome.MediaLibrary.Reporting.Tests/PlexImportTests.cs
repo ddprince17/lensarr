@@ -36,8 +36,8 @@ public sealed class PlexImportTests
             return PlexImportPayloads.Read(request);
         });
         using var client = new HttpClient(handler, false);
-        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()));
-        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History);
+        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
+        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         await sync.RefreshAsync();
         await sync.RefreshConnectionAsync("plex", "admin", default, fullHistory: true);
@@ -88,8 +88,8 @@ public sealed class PlexImportTests
             return PlexImportPayloads.Read(request);
         });
         using var client = new HttpClient(handler, false);
-        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()));
-        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History);
+        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
+        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
         await sync.RefreshAsync();
         Assert.IsTrue(floors.All(query => query.Contains("viewedAt>=" + connection.LastSuccessfulSync!.Value.AddDays(-2).ToUnixTimeSeconds())));
         var run = (await fixture.Store.ReadAllAsync<SyncRun>()).Single();
@@ -113,8 +113,8 @@ public sealed class PlexImportTests
             Content = new StringContent(request.RequestUri.Host == "plex.tv" ? "private-token" : PlexImportPayloads.Read(request), Encoding.UTF8, "application/json")
         }));
         using var client = new HttpClient(handler, false);
-        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()));
-        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History);
+        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
+        var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [connector], new(false), fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
         await sync.RefreshAsync();
         var snapshot = await fixture.Catalog.ReadAsync();
         Assert.AreEqual(205, snapshot.Events.Length);

@@ -44,7 +44,7 @@ public sealed class DashboardSummaryTests
         {
             ForbiddenReads = [typeof(SourceItem), typeof(UsageCounter), typeof(PlayEvent), typeof(Connection), typeof(ContentIdentity)]
         };
-        var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false));
+        var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false), NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance);
         var summary = await cleanup.SummarizeAsync(snapshot, new(), fixture.Now, default);
         var preview = (await fixture.Cleanup.PreviewAsync(new())).Where(candidate => candidate.Eligible).ToArray();
 
@@ -66,7 +66,7 @@ public sealed class DashboardSummaryTests
         {
             ForbiddenReads = allowed ? [] : [typeof(KeepRequest), typeof(CleanupBatch)]
         };
-        var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false));
+        var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false), NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance);
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
         var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, cleanup)
         {

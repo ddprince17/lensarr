@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
@@ -18,18 +17,9 @@ internal sealed class JellyfinActivityReader(PlatformHttp http)
         var until = DateTimeOffset.UtcNow;
         var from = connection.ActivityHistoryVersion >= HistoryVersion && since.HasValue
             ? since.Value - JellyfinActivityMatcher.MaximumInterval : until.AddDays(-connection.HistoryImportDays);
-        JellyfinActivityLogEntry[][] pages;
-        try
-        {
-            // Some Jellyfin releases use a substring type filter, so the first query can also contain stops.
-            pages = await Task.WhenAll(ReadTypeAsync(connection, "VideoPlayback", from, until, ct),
-                ReadTypeAsync(connection, "VideoPlaybackStopped", from, until, ct)).ConfigureAwait(false);
-        }
-        catch (PlatformResponseException ex) when (ex.ProviderStatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
-        {
-            return new JellyfinActivityHistory([], false,
-                "Native playback activity is unavailable. Use a Jellyfin administrator API key with activity-log access. Previously imported evidence is retained.");
-        }
+        // Some Jellyfin releases use a substring type filter, so the first query can also contain stops.
+        var pages = await Task.WhenAll(ReadTypeAsync(connection, "VideoPlayback", from, until, ct),
+            ReadTypeAsync(connection, "VideoPlaybackStopped", from, until, ct)).ConfigureAwait(false);
         var entries = pages.SelectMany(page => page).GroupBy(entry => entry.Id).Select(group =>
         {
             if (group.Distinct().Count() != 1)

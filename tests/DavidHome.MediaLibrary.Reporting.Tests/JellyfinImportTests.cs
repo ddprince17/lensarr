@@ -167,7 +167,7 @@ public sealed class JellyfinImportTests
         await stored.Store.WriteAsync(new UsageCounter { Id = "previous-counter", ConnectionId = "jellyfin", ExternalItemId = "original", PlayCount = 2 });
         fixture.OverrideResponse = request => !InPhase(request.RequestUri!, phase) ? null :
             new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent("{\"error\":\"incompatible response\"}") };
-        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         await sync.RefreshAsync();
 

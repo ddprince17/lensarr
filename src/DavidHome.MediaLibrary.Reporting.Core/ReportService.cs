@@ -1,6 +1,7 @@
 using System.Text;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
@@ -12,9 +13,13 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <param name="cleanup">Reviewed cleanup state, captured notice rules and audit operations.</param>
 /// <param name="renderer">The host's HTML notice renderer, shared by exports and queued email.</param>
 /// <param name="runtime">Validated public URL override used consistently by exported and queued reports.</param>
+/// <param name="logger">Reports handled operation failures with their original diagnostic evidence.</param>
+/// <param name="diagnostics">Removes saved credentials before logging.</param>
 public sealed class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime)
+    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics)
 {
+    private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -164,11 +169,16 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             catch (Exception ex)
             {
                 // A send may have reached SMTP even when the caller is cancelled or a defect escapes.
+                var expectedFailure = ex is ReportingException or IOException ||
+                    ex is OperationCanceledException && !ct.IsCancellationRequested;
+                if (expectedFailure)
+                {
+                    _logger.LogWarning(await _diagnostics.SanitizeAsync(ex, ct).ConfigureAwait(false),
+                        "SMTP did not confirm report delivery {DeliveryId} for batch {BatchId}; automatic retries are disabled.", delivery.Id, delivery.BatchId);
+                }
                 delivery.Status = DeliveryStatus.Uncertain;
                 delivery.Error = "SMTP did not confirm acceptance. Verify delivery before sending again; automatic retries are disabled.";
                 await _store.WriteAsync(delivery, CancellationToken.None).ConfigureAwait(false);
-                var expectedFailure = ex is ReportingException or IOException ||
-                    ex is OperationCanceledException && !ct.IsCancellationRequested;
                 if (!expectedFailure)
                 {
                     throw;

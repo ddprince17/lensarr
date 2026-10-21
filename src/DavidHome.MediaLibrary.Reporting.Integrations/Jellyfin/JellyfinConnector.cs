@@ -1,13 +1,19 @@
 using System.Net;
 using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
+using DavidHome.MediaLibrary.Reporting.Contracts;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 
 /// <summary>Imports Jellyfin catalog, user counters, live sessions and optional Playback Reporting history.</summary>
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
-public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(http)
+/// <param name="logger">Reports optional provider failures with their exception details.</param>
+/// <param name="diagnostics">Removes provider credentials before logging.</param>
+public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnector> logger, IExceptionDiagnostics diagnostics) : PlatformConnector(http)
 {
+    private readonly ILogger<JellyfinConnector> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly JellyfinItemReader _items = new(http);
     private readonly JellyfinActivityReader _activity = new(http);
     private const int ImportConcurrency = 4;
@@ -65,7 +71,17 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         }
         var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
         var history = await ReadPlaybackHistoryAsync(c, libraries, since, ct).ConfigureAwait(false);
-        var activity = await _activity.ReadAsync(c, since, items, ct).ConfigureAwait(false);
+        JellyfinActivityHistory activity;
+        try
+        {
+            activity = await _activity.ReadAsync(c, since, items, ct).ConfigureAwait(false);
+        }
+        catch (PlatformResponseException exception) when (exception.ProviderStatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+        {
+            _logger.LogWarning(_diagnostics.Sanitize(exception, c), "Jellyfin native playback activity is unavailable for connection {ConnectionId}.", c.Id);
+            activity = new JellyfinActivityHistory([], false,
+                "Native playback activity is unavailable. Use a Jellyfin administrator API key with activity-log access. Previously imported evidence is retained.");
+        }
         var warnings = new List<string>(probe.Warnings);
         warnings.Add(activity.Warning);
         if (history.Warning is not null)
@@ -210,6 +226,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         }
         catch (PlatformResponseException ex) when (ex.ProviderStatusCode == HttpStatusCode.NotFound)
         {
+            _logger.LogInformation(_diagnostics.Sanitize(ex, c), "Playback Reporting is unavailable for Jellyfin connection {ConnectionId}; native activity and counters remain available.", c.Id);
             return null;
         }
     }

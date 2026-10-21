@@ -1,13 +1,16 @@
 using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 
 /// <summary>Stores bounded image bytes and validation metadata beneath the application's data directory.</summary>
 /// <param name="path">The private artwork-cache directory inside persistent application data.</param>
-public sealed class FileArtworkStore(string path) : IArtworkFiles
+/// <param name="logger">Reports corrupt cache metadata and concurrent cache-file removal.</param>
+public sealed class FileArtworkStore(string path, ILogger<FileArtworkStore> logger) : IArtworkFiles
 {
+    private readonly ILogger<FileArtworkStore> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly string _path = Path.GetFullPath(path ?? throw new ArgumentNullException(nameof(path)));
 
     /// <inheritdoc />
@@ -23,12 +26,14 @@ public sealed class FileArtworkStore(string path) : IArtworkFiles
             await using var input = new FileStream(Location(key, "json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return await JsonSerializer.DeserializeAsync<ArtworkCacheEntry>(input, ModelJson.Options, ct).ConfigureAwait(false);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            _logger.LogWarning(exception, "Artwork metadata for {ArtworkKey} is invalid; the image will be refreshed.", key);
             return null;
         }
-        catch (FileNotFoundException)
+        catch (FileNotFoundException exception)
         {
+            _logger.LogDebug(exception, "Artwork cache file for {ArtworkKey} was removed while it was being read.", key);
             return null;
         }
     }
@@ -65,8 +70,9 @@ public sealed class FileArtworkStore(string path) : IArtworkFiles
             return (entry, new FileStream(Location(key, "image"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan));
         }
-        catch (FileNotFoundException)
+        catch (FileNotFoundException exception)
         {
+            _logger.LogDebug(exception, "Artwork cache file for {ArtworkKey} was removed while it was being read.", key);
             return null;
         }
     }

@@ -71,7 +71,7 @@ internal sealed class JellyfinImportFixture : IDisposable
                 Interlocked.Decrement(ref _active);
             }
         }));
-        Connector = new JellyfinConnector(new PlatformHttp(Client, new PlainSecrets()));
+        Connector = new JellyfinConnector(new PlatformHttp(Client, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance);
     }
 
     private HttpResponseMessage Respond(HttpRequestMessage request)

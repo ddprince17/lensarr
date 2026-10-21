@@ -1,5 +1,6 @@
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
@@ -11,10 +12,14 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <param name="runtime">Immutable flags identifying an isolated demo or production runtime.</param>
 /// <param name="status">Shared synchronization activity visible across service scopes.</param>
 /// <param name="history">Bounded import diagnostic history and retention.</param>
+/// <param name="logger">Reports recoverable live-observation failures.</param>
+/// <param name="diagnostics">Removes provider credentials before logging.</param>
 /// <param name="artwork">Optional image import when a persistent artwork cache is configured.</param>
 public sealed class SyncService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IEnumerable<IPlatformConnector> connectors, ReportingRuntime runtime, SyncStatus status, SyncHistoryService history, ArtworkSyncService? artwork = null)
+    IEnumerable<IPlatformConnector> connectors, ReportingRuntime runtime, SyncStatus status, SyncHistoryService history, ILogger<SyncService> logger, IExceptionDiagnostics diagnostics, ArtworkSyncService? artwork = null)
 {
+    private readonly ILogger<SyncService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -339,6 +344,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             }
             catch (Exception ex) when (ProviderOperations.IsExpectedFailure(ex, ct))
             {
+                _logger.LogWarning(_diagnostics.Sanitize(ex, c), "Live playback sampling failed for connection {ConnectionId}; active sessions are preserved.", c.Id);
                 // An unavailable server must not finalize all of its active sessions.
                 continue;
             }

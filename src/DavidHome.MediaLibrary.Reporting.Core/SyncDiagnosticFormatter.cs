@@ -1,11 +1,8 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
@@ -16,37 +13,8 @@ internal static partial class SyncDiagnosticFormatter
     internal const int MaximumLength = 16_384;
     private const int MaximumExceptions = 6;
 
-    internal static string Format(Exception exception, Connection connection, ISecretProtector protector)
+    internal static string Format(Exception exception, List<string> credentials, bool readable = true, Action<Exception>? diagnosticFailure = null)
     {
-        var credentials = new List<string>();
-        var readable = true;
-        foreach (var ciphertext in new[] { connection.SecretCiphertext, connection.PlexAccountSecretCiphertext })
-        {
-            if (string.IsNullOrEmpty(ciphertext))
-            {
-                continue;
-            }
-
-            credentials.Add(ciphertext);
-            try
-            {
-                var plaintext = protector.Unprotect(ciphertext);
-                if (!string.IsNullOrEmpty(plaintext))
-                {
-                    credentials.Add(plaintext);
-                    credentials.Add(JsonEncodedText.Encode(plaintext).ToString());
-                    credentials.Add(Uri.EscapeDataString(plaintext));
-                    credentials.Add(System.Net.WebUtility.UrlEncode(plaintext));
-                    credentials.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(plaintext)));
-                }
-            }
-            catch (CryptographicException)
-            {
-                // Without the key ring, omit messages rather than risk exposing an unknown credential.
-                readable = false;
-            }
-        }
-
         var output = new StringBuilder();
         var pending = new Queue<Exception>();
         var visited = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
@@ -65,7 +33,7 @@ internal static partial class SyncDiagnosticFormatter
             }
 
             output.AppendLine(current.GetType().FullName);
-            output.AppendLine(readable ? Sanitize(current.Message, credentials) : "Message omitted because saved credentials could not be checked.");
+            output.AppendLine(readable ? Sanitize(current.Message, credentials, diagnosticFailure) : "Message omitted because saved credentials could not be checked.");
             output.AppendLine($"HResult: 0x{current.HResult:X8}");
             if (current is ProviderHttpException provider)
             {
@@ -89,7 +57,7 @@ internal static partial class SyncDiagnosticFormatter
             var trace = new StackTrace(current, false).ToString();
             if (!string.IsNullOrWhiteSpace(trace))
             {
-                output.AppendLine("Stack trace:").AppendLine(Sanitize(trace, credentials));
+                output.AppendLine("Stack trace:").AppendLine(readable ? Sanitize(trace, credentials, diagnosticFailure) : trace);
             }
 
             if (current is AggregateException aggregate)
@@ -122,7 +90,7 @@ internal static partial class SyncDiagnosticFormatter
         return output.ToString().TrimEnd();
     }
 
-    private static string Sanitize(string value, List<string> credentials)
+    private static string Sanitize(string value, List<string> credentials, Action<Exception>? diagnosticFailure)
     {
         // Do not truncate input before scrubbing: a partial credential could otherwise survive.
         if (value.Length > 8192)
@@ -151,8 +119,9 @@ internal static partial class SyncDiagnosticFormatter
             value = Credential().Replace(value, "$1[redacted]");
             return Controls().Replace(value, "");
         }
-        catch (RegexMatchTimeoutException)
+        catch (RegexMatchTimeoutException error)
         {
+            diagnosticFailure?.Invoke(error);
             return "[Text omitted because credential redaction could not finish.]";
         }
     }

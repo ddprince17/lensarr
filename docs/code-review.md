@@ -23,6 +23,10 @@ Reviewed the installed [dotnet-best-practices](../.agents/skills/dotnet-best-pra
 
 Auto-properties containing only `get;`, `set;` or `init;` may be inline, including accessors with access modifiers. Accessors containing code remain expanded. The formatter preserves inline blocks so auto-properties retain this layout; `CSharpReadabilityTests` enforces that this exception does not also permit inline control-flow bodies or accessors with logic. The check uses the C# parser shipped with the installed SDK and adds no application dependency.
 
+Handled failures must log their complete exception evidence using the handling class's injected `ILogger<T>`. A catch that propagates the failure must preserve it with `throw;` or a wrapper's `InnerException`. HTTP failures are handled by `UseExceptionHandler` and `ApiExceptionHandler`, which logs explicitly because .NET 10 suppresses default diagnostics for handled exceptions. Responses keep safe error messages and a trace identifier; technical details stay in logs.
+
+Provider and application-boundary logs pass a sanitized snapshot from `IExceptionDiagnostics` as the logger's exception argument. The snapshot includes original types, messages, inner causes, HTTP/socket codes and stack traces, while redacting saved provider, AI and SMTP credentials. It does not retain the original exception graph, which a logging provider could otherwise serialize without redaction. Failed credential lookup or decryption is itself logged; messages are omitted in that case while types and stack frames remain available. Expected cancellation and cache-file races use Debug; missing optional integrations use Information; recoverable failures use Warning; unexpected application-boundary failures use Error.
+
 The review also checked parameterized SQLite access, complete-snapshot commits, source precedence, authorization/CSRF, credential redaction, report escaping, bounded network calls, notice/deletion recovery, keyboard focus, modal behavior and responsive browser workflows. Existing checks continue to cover these boundaries.
 
 ## Applying the skills to this project

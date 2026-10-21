@@ -177,7 +177,7 @@ public sealed class ConnectorTests
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var snapshot = await new JellyfinConnector(http).ReadAsync(new()
+        var snapshot = await new JellyfinConnector(http, NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance).ReadAsync(new()
         {
             Id = "j",
             Kind = ProviderKind.Jellyfin,
@@ -201,7 +201,7 @@ public sealed class ConnectorTests
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => new JellyfinConnector(http).ReadAsync(new()
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => new JellyfinConnector(http, NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance).ReadAsync(new()
         {
             Id = "j",
             Kind = ProviderKind.Jellyfin,
@@ -234,7 +234,7 @@ public sealed class ConnectorTests
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var read = new JellyfinConnector(http).ReadAsync(new()
+        var read = new JellyfinConnector(http, NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance).ReadAsync(new()
         {
             Id = "j",
             Kind = ProviderKind.Jellyfin,

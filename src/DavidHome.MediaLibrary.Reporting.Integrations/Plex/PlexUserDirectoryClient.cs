@@ -34,9 +34,9 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
             owner = await ownerResponse.Content.ReadFromJsonAsync<PlexAccountProfile>(ResponseOptions, ct).ConfigureAwait(false) ??
                 throw new ReportingException("Plex returned an empty account profile.", 502);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            throw new ReportingException("Plex returned an incompatible account profile.", 502);
+            throw new ReportingException("Plex returned an incompatible account profile.", 502, exception);
         }
         if (owner.Id <= 0)
         {
@@ -49,9 +49,9 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         {
             resources = await resourcesResponse.Content.ReadFromJsonAsync<PlexResource[]>(ResponseOptions, ct).ConfigureAwait(false) ?? [];
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            throw new ReportingException("Plex returned an incompatible server directory.", 502);
+            throw new ReportingException("Plex returned an incompatible server directory.", 502, exception);
         }
         if (!resources.Any(resource => resource is not null && resource.Owned && resource.ClientIdentifier == serverIdentity &&
             resource.Provides.Split(',').Any(capability => capability.Trim() == "server")))
@@ -103,9 +103,9 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         {
             return await XDocument.LoadAsync(reader, LoadOptions.None, ct).ConfigureAwait(false);
         }
-        catch (XmlException)
+        catch (XmlException exception)
         {
-            throw new ReportingException("Plex returned an incompatible user directory.", 502);
+            throw new ReportingException("Plex returned an incompatible user directory.", 502, exception);
         }
     }
 
@@ -126,13 +126,13 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         {
             response = await _client.SendAsync(request, ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception)
         {
-            throw new ReportingException("The Plex account directory could not be reached.", 502);
+            throw new ReportingException("The Plex account directory could not be reached.", 502, exception);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!ct.IsCancellationRequested)
         {
-            throw new ReportingException("The Plex account directory timed out.", 504);
+            throw new ReportingException("The Plex account directory timed out.", 504, exception);
         }
         if (response.IsSuccessStatusCode)
         {

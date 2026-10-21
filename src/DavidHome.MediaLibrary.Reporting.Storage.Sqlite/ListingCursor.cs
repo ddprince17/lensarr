@@ -51,7 +51,7 @@ internal sealed class ListingCursor
         }
         catch (Exception exception) when (exception is FormatException or JsonException or ArgumentException)
         {
-            throw new ReportingException("This page link is invalid or expired. Start again from the first page.", 400);
+            throw new ReportingException("This page link is invalid or expired. Start again from the first page.", 400, exception);
         }
     }
 

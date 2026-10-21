@@ -173,7 +173,7 @@ public sealed class HttpClientTests
         using var client = new HttpClient(handler, disposeHandler: false);
         var transport = new PlatformHttp(client, new PlainSecrets());
 
-        var result = await new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets())).ProbeAsync(Connection(ProviderKind.Plex, "plex"), default);
+        var result = await new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance).ProbeAsync(Connection(ProviderKind.Plex, "plex"), default);
 
         Assert.AreEqual("pms", result.ServerIdentity);
         Assert.AreEqual("2", result.Libraries.Single().Id);
@@ -188,7 +188,7 @@ public sealed class HttpClientTests
         using var client = new HttpClient(handler, disposeHandler: false);
         var transport = new PlatformHttp(client, new PlainSecrets());
 
-        var result = await new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets())).ProbeAsync(Connection(ProviderKind.Plex, "plex"), default);
+        var result = await new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance).ProbeAsync(Connection(ProviderKind.Plex, "plex"), default);
 
         Assert.AreEqual(0, result.Libraries.Length);
     }
@@ -209,8 +209,8 @@ public sealed class HttpClientTests
         var transport = new PlatformHttp(client, new PlainSecrets());
         IPlatformConnector connector = kind switch
         {
-            ProviderKind.Plex => new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets())),
-            ProviderKind.Jellyfin => new JellyfinConnector(transport),
+            ProviderKind.Plex => new PlexConnector(transport, new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance),
+            ProviderKind.Jellyfin => new JellyfinConnector(transport, NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance),
             ProviderKind.Wizarr => new WizarrConnector(transport),
             ProviderKind.Tautulli => new TautulliConnector(transport),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
@@ -381,6 +381,8 @@ public sealed class HttpClientTests
         services.AddSingleton(new ReportingRuntime(false));
         services.AddSingleton<SyncStatus>();
         services.AddSingleton(fixture.History);
+        services.AddSingleton<IExceptionDiagnostics>(fixture.Diagnostics);
+        services.AddLogging();
         services.AddScoped<SyncService>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await using var first = provider.CreateAsyncScope();

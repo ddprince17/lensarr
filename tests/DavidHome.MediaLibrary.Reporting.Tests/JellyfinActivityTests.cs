@@ -167,7 +167,7 @@ public sealed class JellyfinActivityTests
         });
         var entries = new List<JsonElement> { Entry(1, "VideoPlayback", Started) };
         fixture.OverrideResponse = request => ActivityPage(request, entries);
-        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
         await sync.RefreshAsync();
         var before = (await stored.Store.ReadAllAsync<PlayEvent>()).Single();
         Assert.IsNull(before.ActivityEstimatedSeconds);
@@ -228,7 +228,7 @@ public sealed class JellyfinActivityTests
         await stored.Store.WriteAsync(connection);
         fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/Entries")
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) } : null;
-        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
+        var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
         await sync.RefreshAsync();
         Assert.AreEqual(original.Id, (await stored.Store.ReadAllAsync<SourceItem>()).Single().Id);
         Assert.AreEqual(0, (await stored.Store.ReadAllAsync<PlayEvent>()).Length);

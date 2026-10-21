@@ -47,7 +47,7 @@ public sealed class ArtworkProviderTests
             };
         });
         using var http = new HttpClient(handler);
-        var connector = new PlexConnector(new PlatformHttp(http, new PlainSecrets()), new PlexUserDirectoryClient(http, new PlainSecrets()));
+        var connector = new PlexConnector(new PlatformHttp(http, new PlainSecrets()), new PlexUserDirectoryClient(http, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
         var snapshot = await connector.ReadAsync(new()
         {
             Id = "p",
@@ -72,7 +72,7 @@ public sealed class ArtworkProviderTests
             _ => throw new InvalidOperationException("Unexpected provider request")
         });
         using var http = new HttpClient(handler);
-        var snapshot = await new JellyfinConnector(new PlatformHttp(http, new PlainSecrets())).ReadAsync(
+        var snapshot = await new JellyfinConnector(new PlatformHttp(http, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance).ReadAsync(
             new()
             {
                 Id = "j",

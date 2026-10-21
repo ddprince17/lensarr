@@ -1,5 +1,6 @@
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
@@ -10,9 +11,13 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <param name="sync">Complete provider synchronization and live session sampling.</param>
 /// <param name="gate">The shared gate that serializes operations affecting cleanup decisions.</param>
 /// <param name="runtime">Immutable flags identifying an isolated demo or production runtime.</param>
+/// <param name="logger">Reports handled operation failures with their original diagnostic evidence.</param>
+/// <param name="diagnostics">Removes saved credentials before logging.</param>
 public sealed class CleanupService(IReportingStore store, CatalogService catalog, AnalyticsService analytics,
-    SyncService sync, OperationGate gate, ReportingRuntime runtime)
+    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics)
 {
+    private readonly ILogger<CleanupService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly AnalyticsService _analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
@@ -317,6 +322,11 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 }
                 catch (Exception ex)
                 {
+                    if (ex is ReportingException)
+                    {
+                        _logger.LogWarning(await _diagnostics.SanitizeAsync(ex, ct).ConfigureAwait(false),
+                            "Cleanup target {ItemKey} in batch {BatchId} could not be deleted.", target.ItemKey, batch.Id);
+                    }
                     // Record ambiguous irreversible outcomes, then propagate defects and caller cancellation.
                     target.Status = target.AttemptedAt is not null ? TargetStatus.Uncertain :
                         ex is ReportingException ? TargetStatus.Skipped : TargetStatus.Failed;

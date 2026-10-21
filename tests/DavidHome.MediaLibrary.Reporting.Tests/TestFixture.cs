@@ -26,6 +26,11 @@ internal sealed class TestFixture : IAsyncDisposable
     public SyncStatus SyncStatus { get; } = new();
     public SqliteSyncHistoryStore HistoryStore { get; }
     public SyncHistoryService History { get; }
+    public ExceptionDiagnostics Diagnostics { get; }
+    internal RecordingLogger<ExceptionDiagnostics> DiagnosticsLogger { get; } = new();
+    internal RecordingLogger<SyncService> SamplingLogger { get; } = new();
+    internal RecordingLogger<ReportService> ReportLogger { get; } = new();
+    internal RecordingLogger<CleanupService> CleanupLogger { get; } = new();
     internal RecordingLogger<SyncHistoryService> SyncLogger { get; } = new();
     public CleanupService Cleanup { get; }
     public ReportService Reports { get; }
@@ -44,12 +49,13 @@ internal sealed class TestFixture : IAsyncDisposable
         Catalog = new CatalogService(Store);
         var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
-        History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, new PlainSecrets());
-        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli], runtime, SyncStatus, History);
-        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime);
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime);
+        Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
+        History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
+        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli], runtime, SyncStatus, History, SamplingLogger, Diagnostics);
+        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics);
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
-            new PlainSecrets(), TimeProvider.System, [Plex]);
+            new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
     }
 
     public async Task InitializeAsync()

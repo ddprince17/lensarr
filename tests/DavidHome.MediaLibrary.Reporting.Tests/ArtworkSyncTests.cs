@@ -27,7 +27,7 @@ public sealed class ArtworkSyncTests
             Users = [new() { Id = Identity.For("plex", "42"), ConnectionId = "plex", ExternalId = "42", Name = "Invited person", Avatar = new("avatar") }]
         };
         var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [fixture.Plex], new(false),
-            fixture.SyncStatus, fixture.History, new ArtworkSyncService(images.Cache));
+            fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance, new ArtworkSyncService(images.Cache, NullLogger<ArtworkSyncService>.Instance, FakeExceptionDiagnostics.Instance));
         // The image client intentionally uses this configured provider origin, including HTTP for a private server.
         await sync.RefreshAsync();
         await sync.RefreshAsync();
@@ -102,7 +102,7 @@ public sealed class ArtworkSyncTests
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         fixture.Plex.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [fixture.Movie("plex") with { Poster = new("poster", "one") }] };
         var sync = new SyncService(fixture.Store, fixture.Catalog, fixture.Gate, [fixture.Plex], new(false),
-            fixture.SyncStatus, fixture.History, new ArtworkSyncService(images.Cache));
+            fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance, new ArtworkSyncService(images.Cache, NullLogger<ArtworkSyncService>.Instance, FakeExceptionDiagnostics.Instance));
         await sync.RefreshAsync();
         var before = (await fixture.Catalog.ReadAsync()).Titles.Single().Sources.Single().PosterImage;
         images.Respond = _ => throw new HttpRequestException("unavailable");
@@ -119,7 +119,7 @@ public sealed class ArtworkSyncTests
     public async Task ImageProgrammingErrorsAndCallerCancellationPropagate()
     {
         using var images = new ArtworkFixture();
-        var service = new ArtworkSyncService(images.Cache);
+        var service = new ArtworkSyncService(images.Cache, NullLogger<ArtworkSyncService>.Instance, FakeExceptionDiagnostics.Instance);
         var item = new SourceItem { Id = "movie", Poster = new("poster"), Kind = MediaKind.Movie };
         images.Respond = _ => throw new InvalidOperationException("defect");
         await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => service.ImportAsync(images.Connection, [item], [], default));

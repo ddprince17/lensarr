@@ -211,7 +211,7 @@ public sealed class PlexSetupTests
     }
 
     private static PlexSetupService Service(HttpClient client, IMemoryCache cache, TimeProvider clock, FakeConnector connector) =>
-        new(new PlexAccountClient(client), new PlexSetupSessions(cache, clock), new PlainSecrets(), clock, [connector]);
+        new(new PlexAccountClient(client), new PlexSetupSessions(cache, clock), new PlainSecrets(), clock, [connector], NullLogger<PlexSetupService>.Instance, FakeExceptionDiagnostics.Instance);
     private static ResponseHandler AuthorizedHandler() => new(request => request.RequestUri!.AbsolutePath.EndsWith("resources", StringComparison.Ordinal) ? Resources : AuthorizedPin);
     private static HttpClient AccountClient(HttpMessageHandler handler) => new(handler, disposeHandler: false) { BaseAddress = new Uri("https://plex.tv/api/v2/") };
     private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };

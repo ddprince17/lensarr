@@ -1,3 +1,4 @@
+using DavidHome.MediaLibrary.Reporting.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -15,6 +16,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<OperationGate>();
         services.AddSingleton<SyncStatus>();
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IExceptionDiagnostics, ExceptionDiagnostics>();
         services.AddSingleton<SyncHistoryService>();
         services.AddSingleton<CatalogService>();
         services.AddSingleton<AnalyticsService>();

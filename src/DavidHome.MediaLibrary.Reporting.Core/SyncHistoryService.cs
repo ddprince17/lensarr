@@ -11,16 +11,16 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <param name="runtime">Validated runtime retention and demo configuration.</param>
 /// <param name="clock">The clock used for run timestamps and expiration.</param>
 /// <param name="logger">Credential-safe diagnostic persistence logging.</param>
-/// <param name="secrets">Decrypts configured credentials solely to remove them from diagnostics.</param>
+/// <param name="diagnostics">Creates credential-safe exception details.</param>
 public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore queries, ReportingRuntime runtime, TimeProvider clock,
-    ILogger<SyncHistoryService> logger, ISecretProtector secrets)
+    ILogger<SyncHistoryService> logger, IExceptionDiagnostics diagnostics)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ISyncHistoryStore _queries = queries ?? throw new ArgumentNullException(nameof(queries));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     private readonly TimeProvider _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     private readonly ILogger<SyncHistoryService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-    private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
 
     /// <summary>The oldest queue timestamp visible within the configured diagnostic retention window.</summary>
     public DateTimeOffset Cutoff => _clock.GetUtcNow().AddDays(-_runtime.SyncHistoryRetentionDays);
@@ -93,10 +93,10 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
 
     internal void CaptureException(Connection connection, SyncRun run, Exception exception)
     {
-        run.TechnicalDetails = SyncDiagnosticFormatter.Format(exception, connection, _secrets);
-        // Logging the original exception would bypass credential redaction in its Message/ToString().
-        _logger.LogWarning("Import {SyncRunId} for {Provider} failed at {SyncStage} ({ErrorCode}). {TechnicalDetails}",
-            run.Id, run.Kind, run.Stage, run.ErrorCode, run.TechnicalDetails);
+        var diagnostic = _diagnostics.Sanitize(exception, connection);
+        run.TechnicalDetails = diagnostic.Message;
+        _logger.LogWarning(diagnostic, "Import {SyncRunId} for {Provider} failed at {SyncStage} ({ErrorCode}).",
+            run.Id, run.Kind, run.Stage, run.ErrorCode);
     }
 
     internal async Task FinishBatchAsync(SyncRun[] runs, bool completed, bool cancelled)
@@ -115,7 +115,7 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
             catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException or OperationCanceledException)
             {
                 // Preserve the import failure already propagating. Startup recovery handles an unfinished record.
-                _logger.LogWarning("Interrupted import status could not be saved ({ExceptionType}).", ex.GetType().Name);
+                _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false), "Interrupted import {SyncRunId} status could not be saved; startup recovery will retry.", run.Id);
             }
         }
     }

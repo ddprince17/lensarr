@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Integrations;
 
@@ -11,8 +12,13 @@ namespace DavidHome.MediaLibrary.Reporting.Integrations;
 /// <param name="http">The typed HTTP client, configured without automatic redirects or cookies.</param>
 /// <param name="secrets">Protected provider credentials, sent only to the configured provider origin.</param>
 /// <param name="files">Persistent image bytes and validation metadata.</param>
-public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets, IArtworkFiles files) : IArtworkCache
+/// <param name="logger">Reports optional provider failures with their exception details.</param>
+/// <param name="diagnostics">Removes provider credentials before logging.</param>
+public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets, IArtworkFiles files,
+    ILogger<ArtworkHttpClient> logger, IExceptionDiagnostics diagnostics) : IArtworkCache
 {
+    private readonly ILogger<ArtworkHttpClient> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
     private readonly IArtworkFiles _files = files ?? throw new ArgumentNullException(nameof(files));
@@ -40,6 +46,7 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
         catch (Exception error) when (error is HttpRequestException or ProviderHttpException or ReportingException ||
             error is OperationCanceledException && !ct.IsCancellationRequested)
         {
+            _logger.LogWarning(_diagnostics.Sanitize(error, connection), "Artwork {ArtworkKey} could not be refreshed for connection {ConnectionId}; cached artwork is retained.", key, connection.Id);
             return (cached?.Image, false, "Some artwork could not be refreshed; cached images and initials remain available.");
         }
     }

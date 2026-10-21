@@ -38,7 +38,7 @@ public sealed class ExceptionBoundaryTests
         fixture.Plex.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [original with { Title = "Changed" }] };
         var failure = new IOException("Storage unavailable");
         var store = new FaultingReportingStore(fixture.Store) { CommitFailure = failure };
-        var sync = new SyncService(store, new CatalogService(store), fixture.Gate, [fixture.Plex], new(false), new(), fixture.History);
+        var sync = new SyncService(store, new CatalogService(store), fixture.Gate, [fixture.Plex], new(false), new(), fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 
         var actual = await Assert.ThrowsExceptionAsync<IOException>(() => sync.RefreshAsync());
 
@@ -102,6 +102,8 @@ public sealed class ExceptionBoundaryTests
         else
         {
             await fixture.Sync.SampleAsync(default);
+            StringAssert.Contains(fixture.SamplingLogger.Messages.Single(), "plex");
+            StringAssert.Contains(fixture.SamplingLogger.Exceptions.Single()!.ToString(), "Server unavailable");
         }
 
         Assert.AreEqual(120d, (await fixture.Store.ReadAsync<SessionSample>("active"))!.ActiveSeconds);
@@ -152,8 +154,8 @@ public sealed class ExceptionBoundaryTests
         var store = new FaultingReportingStore(fixture.Store) { CommitFailure = failure, FailureOnCommit = 3 };
         var catalog = new CatalogService(store);
         var runtime = new ReportingRuntime(false);
-        var sync = new SyncService(store, catalog, fixture.Gate, [fixture.Plex], runtime, new(), fixture.History);
-        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime);
+        var sync = new SyncService(store, catalog, fixture.Gate, [fixture.Plex], runtime, new(), fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
+        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime, NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance);
 
         var actual = await Assert.ThrowsExceptionAsync<IOException>(() => cleanup.ExecuteAsync(batch.Id, "admin", default));
 

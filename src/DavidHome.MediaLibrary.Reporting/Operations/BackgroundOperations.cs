@@ -10,9 +10,11 @@ namespace DavidHome.MediaLibrary.Reporting.Operations;
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="scopes">Creates fresh service scopes for deferred work and periodic provider operations.</param>
 /// <param name="logger">Structured, credential-safe operation logging.</param>
-public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger)
+/// <param name="diagnostics">Removes saved credentials before logging background failures.</param>
+public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger, IExceptionDiagnostics diagnostics)
     : BackgroundService
 {
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IServiceScopeFactory _scopes = scopes ?? throw new ArgumentNullException(nameof(scopes));
     private readonly ILogger<BackgroundOperations> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -69,15 +71,16 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
                 }
                 await scope.ServiceProvider.GetRequiredService<ReportService>().SendQueuedAsync(stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
             {
+                _logger.LogDebug(await _diagnostics.SanitizeAsync(exception), "Background worker stopped during application shutdown.");
                 break;
             }
             catch (Exception ex)
             {
                 // Isolate a failed work item at the host boundary without replaying it.
                 LastError = ex is ReportingException ? ex.Message : "A background operation failed. Inspect connection health and audit records.";
-                _logger.LogWarning("Background operation failed ({ExceptionType}). {StackTrace}", ex.GetType().Name, ex.StackTrace);
+                _logger.LogError(await _diagnostics.SanitizeAsync(ex), "Background operation failed.");
             }
             finally
             {
@@ -87,8 +90,9 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
             {
                 await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
             {
+                _logger.LogDebug(await _diagnostics.SanitizeAsync(exception), "Background worker stopped during application shutdown.");
                 break;
             }
         }

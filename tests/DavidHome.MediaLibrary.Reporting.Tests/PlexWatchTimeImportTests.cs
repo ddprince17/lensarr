@@ -249,8 +249,8 @@ public sealed class PlexWatchTimeImportTests
         }
     }
 
-    private static PlexConnector Connector(HttpClient client) => new(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()));
+    private static PlexConnector Connector(HttpClient client) => new(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()), NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
 
     private static SyncService Sync(TestFixture fixture, HttpClient client) => new(fixture.Store, fixture.Catalog, fixture.Gate,
-        [Connector(client)], new(false), fixture.SyncStatus, fixture.History);
+        [Connector(client)], new(false), fixture.SyncStatus, fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
 }

@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Using Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/DavidHome.MediaLibrary.Reporting/DavidHome.MediaLibrary.Reporting.csproj" />
   </ItemGroup>
   <ItemGroup>

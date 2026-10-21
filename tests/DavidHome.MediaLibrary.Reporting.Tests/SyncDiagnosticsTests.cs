@@ -39,8 +39,11 @@ public sealed class SyncDiagnosticsTests
         Assert.IsFalse(details.Contains("/RiderProjects/", StringComparison.Ordinal));
         var logged = fixture.SyncLogger.Messages.Single();
         StringAssert.Contains(logged, run.Id);
-        StringAssert.Contains(logged, details);
-        Assert.IsTrue(fixture.SyncLogger.Exceptions.All(exception => exception is null), "Raw exception objects would bypass redaction in logging providers.");
+        var diagnostic = fixture.SyncLogger.Exceptions.Single()!;
+        Assert.AreNotSame(fixture.Jellyfin.ReadFailure, diagnostic);
+        StringAssert.Contains(diagnostic.ToString(), details);
+        Assert.IsNull(diagnostic.InnerException, "A sanitized snapshot must not retain the raw exception graph.");
+        logged += diagnostic.ToString();
         foreach (var sensitive in new[] { token, JsonEncodedText.Encode(token).ToString(), owner, Uri.EscapeDataString(token), WebUtility.UrlEncode(token), "unknown-key-value", "url-user", "url-password", "fragment-data" })
         {
             Assert.IsFalse(details.Contains(sensitive, StringComparison.Ordinal), sensitive);
@@ -69,7 +72,7 @@ public sealed class SyncDiagnosticsTests
         var run = (await fixture.Store.ReadAllAsync<SyncRun>()).Single();
         StringAssert.Contains(run.TechnicalDetails!, expected);
         Assert.IsFalse(run.TechnicalDetails!.Contains(sensitive, StringComparison.Ordinal));
-        Assert.IsFalse(string.Join('\n', fixture.SyncLogger.Messages).Contains(sensitive, StringComparison.Ordinal));
+        Assert.IsFalse(string.Join('\n', fixture.SyncLogger.Messages.Concat(fixture.SyncLogger.Exceptions.Select(exception => exception?.ToString()))).Contains(sensitive, StringComparison.Ordinal));
     }
 
     [TestMethod]

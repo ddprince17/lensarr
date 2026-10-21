@@ -171,6 +171,7 @@ public sealed class CleanupAndReportsTests
         Assert.AreEqual(TargetStatus.Uncertain, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => f.Cleanup.ExecuteAsync(batch.Id, "admin", default));
         Assert.AreEqual(1, f.Plex.Deletes);
+        StringAssert.Contains(f.CleanupLogger.Exceptions.Single()!.ToString(), "connection dropped after request");
         var blocked = (await f.Cleanup.PreviewAsync(new()
         {
             IncludeNeverPlayed = true
@@ -270,6 +271,8 @@ public sealed class CleanupAndReportsTests
         await f.Reports.SendQueuedAsync(default);
         await f.Reports.SendQueuedAsync(default);
         Assert.AreEqual(1, f.Sender.Calls);
+        StringAssert.Contains(f.ReportLogger.Messages.Single(), "delivery");
+        Assert.IsNotNull(f.ReportLogger.Exceptions.Single());
         Assert.AreEqual(DeliveryStatus.Uncertain, (await f.Store.ReadAsync<ReportDelivery>("delivery"))!.Status);
         Assert.IsNull((await f.Store.ReadAsync<CleanupBatch>("batch"))!.NoticesCompletedAt);
     }

@@ -1,13 +1,18 @@
 using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
 /// <summary>Imports optional posters and avatars with bounded concurrency without making artwork a prerequisite for library sync.</summary>
 /// <param name="cache">The conditional provider image cache.</param>
-public sealed class ArtworkSyncService(IArtworkCache cache)
+/// <param name="logger">Reports optional provider failures with their exception details.</param>
+/// <param name="diagnostics">Removes provider credentials before logging.</param>
+public sealed class ArtworkSyncService(IArtworkCache cache, ILogger<ArtworkSyncService> logger, IExceptionDiagnostics diagnostics)
 {
+    private readonly ILogger<ArtworkSyncService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly IArtworkCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
 
     /// <summary>Updates image references while preserving cached images after expected optional failures.</summary>
@@ -51,6 +56,7 @@ public sealed class ArtworkSyncService(IArtworkCache cache)
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ReportingException or HttpRequestException ||
                 error is OperationCanceledException && !token.IsCancellationRequested)
             {
+                _logger.LogWarning(_diagnostics.Sanitize(error, connection), "Artwork {ArtworkKey} could not be imported for connection {ConnectionId}; the previous image is retained.", entry.Key, connection.Id);
                 entry.Apply(entry.Fallback);
                 Interlocked.Increment(ref failed);
             }

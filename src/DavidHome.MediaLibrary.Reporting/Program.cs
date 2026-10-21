@@ -5,6 +5,7 @@ using DavidHome.MediaLibrary.Reporting.AI.OpenAI;
 using DavidHome.MediaLibrary.Reporting.Configuration;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Core;
+using DavidHome.MediaLibrary.Reporting.Diagnostics;
 using DavidHome.MediaLibrary.Reporting.Integrations;
 using DavidHome.MediaLibrary.Reporting.Models;
 using DavidHome.MediaLibrary.Reporting.Notifications.Email;
@@ -38,7 +39,8 @@ builder.Services.AddSingleton<ISecretProtector, SecretProtector>();
 builder.Services.AddSqliteReportingStorage(Path.Combine(dataPath, demo ? "demo.db" : "reporting.db"));
 builder.Services.AddMediaLibraryReportingCore();
 builder.Services.AddMediaPlatformIntegrations();
-builder.Services.AddSingleton<IArtworkFiles>(new FileArtworkStore(Path.Combine(dataPath, "artwork")));
+builder.Services.AddSingleton<IArtworkFiles>(services => new FileArtworkStore(Path.Combine(dataPath, "artwork"),
+    services.GetRequiredService<ILogger<FileArtworkStore>>()));
 builder.Services.AddScoped<ArtworkSyncService>();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<PlexSetupSessions>();
@@ -61,6 +63,7 @@ builder.Services.AddControllersWithViews().AddJsonOptions(o =>
     }));
 builder.Services.AddScoped<IReportRenderer, RazorReportRenderer>();
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddApiVersioning(o =>
 {
     o.ApiVersionReader = new UrlSegmentApiVersionReader();
@@ -102,67 +105,26 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 app.Use(async (context, next) =>
 {
-    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-    context.Response.Headers["Referrer-Policy"] = "same-origin";
-    context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-    if (context.Request.Path.StartsWithSegments("/api"))
+    context.Response.OnStarting(() =>
     {
-        context.Response.Headers.CacheControl = "no-store";
-    }
-    else if (!app.Environment.IsDevelopment() && context.Request.Path.StartsWithSegments("/dist") &&
-        Path.GetExtension(context.Request.Path.Value) is ".js" or ".css")
-    {
-        // Webpack hashes bundle filenames; apply their cache policy after static asset headers.
-        context.Response.OnStarting(() =>
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Referrer-Policy"] = "same-origin";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        if (context.Request.Path.StartsWithSegments("/api"))
         {
-            if (context.Response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status304NotModified)
-            {
-                context.Response.Headers.CacheControl = "public,max-age=31536000,immutable";
-            }
-            return Task.CompletedTask;
-        });
-    }
-    try
-    {
-        await next(context);
-    }
-    catch (AntiforgeryValidationException)
-    {
-        context.Response.StatusCode = 400;
-        await context.Response.WriteAsJsonAsync(new
+            context.Response.Headers.CacheControl = "no-store";
+        }
+        else if (!app.Environment.IsDevelopment() && context.Request.Path.StartsWithSegments("/dist") &&
+            Path.GetExtension(context.Request.Path.Value) is ".js" or ".css" &&
+            context.Response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status304NotModified)
         {
-            error = "Security token expired. Refresh the page and try again."
-        });
-    }
-    catch (ReportingException ex)
-    {
-        context.Response.StatusCode = ex.StatusCode;
-        await context.Response.WriteAsJsonAsync(new
-        {
-            error = ex.Message
-        });
-    }
-    catch (BadHttpRequestException ex)
-    {
-        context.Response.StatusCode = ex.StatusCode;
-        await context.Response.WriteAsJsonAsync(new
-        {
-            error = "The request has invalid or missing fields."
-        });
-    }
-    catch (Exception ex) when (!context.Response.HasStarted && ex is not OperationCanceledException)
-    {
-        // The HTTP boundary reports a safe 500; inner workflows must not hide unexpected failures.
-        app.Logger.LogError("Request failed ({ExceptionType}), trace {TraceId}. {StackTrace}",
-            ex.GetType().Name, context.TraceIdentifier, ex.StackTrace);
-        context.Response.StatusCode = 500;
-        await context.Response.WriteAsJsonAsync(new
-        {
-            error = "The operation failed. Check configuration and connection health.",
-            traceId = context.TraceIdentifier
-        });
-    }
+            context.Response.Headers.CacheControl = "public,max-age=31536000,immutable";
+        }
+        return Task.CompletedTask;
+    });
+    await next(context);
 });
+app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();

@@ -10,9 +10,13 @@ namespace DavidHome.MediaLibrary.Reporting.PlexSetup;
 /// <param name="secrets">The application secret protector for credentials retained during setup.</param>
 /// <param name="clock">The clock used to enforce authorization deadlines.</param>
 /// <param name="connectors">The scoped provider connectors used to verify discovered server addresses.</param>
+/// <param name="logger">Reports unsuccessful advertised-address probes.</param>
+/// <param name="diagnostics">Removes temporary Plex credentials before logging.</param>
 public sealed class PlexSetupService(PlexAccountClient client, PlexSetupSessions sessions, ISecretProtector secrets, TimeProvider clock,
-    IEnumerable<IPlatformConnector> connectors)
+    IEnumerable<IPlatformConnector> connectors, ILogger<PlexSetupService> logger, IExceptionDiagnostics diagnostics)
 {
+    private readonly ILogger<PlexSetupService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
     private readonly PlexAccountClient _client = client ?? throw new ArgumentNullException(nameof(client));
     private readonly PlexSetupSessions _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
@@ -132,28 +136,26 @@ public sealed class PlexSetupService(PlexAccountClient client, PlexSetupSessions
             }
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             attempt.CancelAfter(TimeSpan.FromSeconds(5));
+            var connection = new Connection
+            {
+                Id = session.ConnectionId,
+                Kind = ProviderKind.Plex,
+                BaseUrl = address.Uri,
+                SecretCiphertext = server.SecretCiphertext,
+                PlexAccountSecretCiphertext = session.AccountTokenCiphertext,
+                ServerIdentity = server.Id
+            };
             ProbeResult probe;
             try
             {
-                probe = await _plex.ProbeAsync(new Connection
-                {
-                    Id = session.ConnectionId,
-                    Kind = ProviderKind.Plex,
-                    BaseUrl = address.Uri,
-                    SecretCiphertext = server.SecretCiphertext,
-                    ServerIdentity = server.Id
-                }, attempt.Token);
+                probe = await _plex.ProbeAsync(connection, attempt.Token);
             }
-            catch (HttpRequestException)
+            catch (Exception exception) when (exception is HttpRequestException or ReportingException ||
+                exception is OperationCanceledException && !ct.IsCancellationRequested)
             {
-                continue;
-            }
-            catch (ReportingException)
-            {
-                continue;
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
+                _logger.LogInformation(_diagnostics.Sanitize(exception, connection),
+                    "Advertised Plex address {AddressKind} could not be reached for connection {ConnectionId}; trying the next address.",
+                    address.Relay ? "relay" : address.Local ? "local" : "remote", connection.Id);
                 continue;
             }
             if (probe.ServerIdentity == server.Id)

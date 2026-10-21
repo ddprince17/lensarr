@@ -55,7 +55,7 @@ public sealed class JellyfinAuthenticationTests
             });
         });
         using var client = new HttpClient(handler, disposeHandler: false);
-        var connector = new JellyfinConnector(new PlatformHttp(client, new PlainSecrets()));
+        var connector = new JellyfinConnector(new PlatformHttp(client, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance);
         var connection = new Connection
         {
             Id = "jellyfin",
@@ -122,7 +122,7 @@ public sealed class JellyfinAuthenticationTests
             });
         });
         using var client = new HttpClient(handler, disposeHandler: false);
-        var connector = new JellyfinConnector(new PlatformHttp(client, new PlainSecrets()));
+        var connector = new JellyfinConnector(new PlatformHttp(client, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance);
         var connection = new Connection { Kind = ProviderKind.Jellyfin, BaseUrl = "https://jellyfin.test", SecretCiphertext = "private-key" };
 
         var error = await Assert.ThrowsExceptionAsync<PlatformResponseException>(() => connector.ProbeAsync(connection, default));
