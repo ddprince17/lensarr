@@ -181,13 +181,12 @@ public sealed class PersonAccountTests
     {
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        await fixture.Store.WriteManyAsync(new[]
-        {
+        await fixture.Store.WriteManyAsync([
             new Person { Id = "original", Name = "Reviewed owner", Email = "owner@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] },
             new Person { Id = "destination", Name = "Destination" }
-        });
+        ]);
         var user = new ExternalUser { Id = "account", ConnectionId = "plex", ExternalId = "42", PersonId = "original", Name = "Source viewer", Email = "source@example.test" };
-        await fixture.Store.WriteManyAsync(new[] { user, user with { Id = "other-account", ExternalId = "43" } });
+        await fixture.Store.WriteManyAsync([user, user with { Id = "other-account", ExternalId = "43" }]);
         await fixture.Store.WriteAsync(new PlayEvent { Id = "event", ConnectionId = "plex", MediaServerConnectionId = "plex", ExternalUserId = "42", ExternalItemId = "movie", ExternalEventId = "event", StartedAt = fixture.Now });
     }
 }

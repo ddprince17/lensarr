@@ -79,7 +79,7 @@ public sealed class PreservationController(
             Id = id,
             Name = input.Name,
             ItemKey = input.ItemKeys.Length == 0 ? input.ItemKey : null,
-            ItemKeys = input.ItemKeys.Length > 0 ? selected.Select(title => title.Key).ToArray() : [],
+            ItemKeys = input.ItemKeys.Length > 0 ? [.. selected.Select(title => title.Key)] : [],
             Rule = input.Rule,
             ExpiresAt = input.ExpiresAt,
             Prompt = input.Prompt,

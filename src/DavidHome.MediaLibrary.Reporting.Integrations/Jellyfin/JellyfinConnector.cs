@@ -22,10 +22,12 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         var info = await Http.GetAsync<JellyfinSystemInfo>(c, "System/Info", ct).ConfigureAwait(false);
         var libraries = await Http.GetAsync<JellyfinVirtualFolder?[]>(c, "Library/VirtualFolders", ct).ConfigureAwait(false);
         return new ProbeResult(ProviderJson.RequiredId(info.Id, "Id"), info.Version,
-            libraries.Select(x => x ?? throw new ReportingException("Unsupported Jellyfin library entry.", 502))
-                .Where(x => JellyfinMediaTypes.Catalog(x.CollectionType).Length > 0)
-                .Select(x => new LibraryInfo(Guid.TryParse(x.ItemId, out var id) ? id.ToString("N") :
-                    ProviderJson.RequiredId(x.ItemId, "ItemId"), x.Name ?? "", x.CollectionType ?? "")).ToArray(),
+            [
+                .. libraries.Select(x => x ?? throw new ReportingException("Unsupported Jellyfin library entry.", 502))
+                    .Where(x => JellyfinMediaTypes.Catalog(x.CollectionType).Length > 0)
+                    .Select(x => new LibraryInfo(Guid.TryParse(x.ItemId, out var id) ? id.ToString("N") : ProviderJson.RequiredId(x.ItemId, "ItemId"), x.Name ?? "",
+                        x.CollectionType ?? ""))
+            ],
             ["Jellyfin counters can be edited and do not establish historical viewing hours."]);
     }
 
@@ -81,7 +83,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             DetailedHistoryFrom = history.DetailedFrom,
             PlaybackHistoryVersion = history.DetailedFrom.HasValue ? PlaybackHistoryVersion : null,
             ActivityHistoryVersion = activity.Imported ? JellyfinActivityReader.HistoryVersion : null,
-            Warnings = warnings.ToArray()
+            Warnings = [.. warnings]
         };
     }
 
@@ -104,7 +106,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
                 results[index] = counters;
             }).ConfigureAwait(false);
         // Keep the original library/user order even when independent requests finish out of order.
-        return results.SelectMany(rows => rows).ToList();
+        return [.. results.SelectMany(rows => rows)];
     }
 
     private static UsageCounter ParseCounter(Connection c, string userId, JsonElement row)
@@ -174,9 +176,9 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
                 {
                     throw new ReportingException("Unsupported Playback Reporting items response; the previous history is preserved.", 502);
                 }
-                results[index] = records.RootElement.Elements().Select(row => ParsePlayEvent(c, job.UserId, job.Date, row)).ToList();
+                results[index] = [.. records.RootElement.Elements().Select(row => ParsePlayEvent(c, job.UserId, job.Date, row))];
             }).ConfigureAwait(false);
-        return (results.SelectMany(rows => rows).ToList(), now.AddDays(-days), null);
+        return ([.. results.SelectMany(rows => rows)], now.AddDays(-days), null);
     }
 
     private static PlayEvent ParsePlayEvent(Connection c, string userId, string date, JsonElement row)
@@ -257,15 +259,18 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
     public override async Task<PlaybackObservation[]> ObserveAsync(Connection c, CancellationToken ct)
     {
         using var sessions = await Http.GetAsync(c, "Sessions", ct).ConfigureAwait(false);
-        return sessions.RootElement.Elements().Where(x => x.Get("NowPlayingItem").Text("Type") is "Movie" or "Episode")
-            .Select(x => new PlaybackObservation(x.RequiredId("Id"), x.Get("NowPlayingItem").GuidText("Id"), x.GuidText("UserId"),
-                x.Get("PlayState").Number("PositionTicks") / 10_000_000 ?? 0, x.Get("PlayState").Bool("IsPaused"),
-                x.Get("NowPlayingItem").Number("RunTimeTicks") > 0 ? 100 * x.Get("PlayState").Number("PositionTicks") / x.Get("NowPlayingItem").Number("RunTimeTicks") : null)).ToArray();
+        return
+        [
+            .. sessions.RootElement.Elements().Where(x => x.Get("NowPlayingItem").Text("Type") is "Movie" or "Episode")
+                .Select(x => new PlaybackObservation(x.RequiredId("Id"), x.Get("NowPlayingItem").GuidText("Id"), x.GuidText("UserId"),
+                    x.Get("PlayState").Number("PositionTicks") / 10_000_000 ?? 0, x.Get("PlayState").Bool("IsPaused"),
+                    x.Get("NowPlayingItem").Number("RunTimeTicks") > 0 ? 100 * x.Get("PlayState").Number("PositionTicks") / x.Get("NowPlayingItem").Number("RunTimeTicks") : null))
+        ];
     }
 
     /// <inheritdoc />
     public override async Task<ActivePlayback[]> ActiveAsync(Connection c, CancellationToken ct) =>
-        (await ObserveAsync(c, ct).ConfigureAwait(false)).Select(x => new ActivePlayback(c.Id, x.ExternalItemId, x.ExternalUserId)).ToArray();
+        [.. (await ObserveAsync(c, ct).ConfigureAwait(false)).Select(x => new ActivePlayback(c.Id, x.ExternalItemId, x.ExternalUserId))];
 
     /// <inheritdoc />
     public override Task DeleteAsync(Connection c, SourceItem item, CancellationToken ct) =>
@@ -291,7 +296,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
                 }
             }
         }
-        return items.ToArray();
+        return [.. items];
     }
 
     /// <inheritdoc />

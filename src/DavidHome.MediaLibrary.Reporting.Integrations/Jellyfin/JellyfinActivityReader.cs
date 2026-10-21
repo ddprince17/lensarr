@@ -62,7 +62,7 @@ internal sealed class JellyfinActivityReader(PlatformHttp http)
             {
                 if (page.TotalRecordCount > received)
                     throw new ReportingException("Jellyfin returned an incomplete activity page; the previous history is preserved.", 502);
-                return result.ToArray();
+                return [.. result];
             }
             received += page.Items.Length;
             if (received > MaximumEntries)
@@ -77,7 +77,7 @@ internal sealed class JellyfinActivityReader(PlatformHttp http)
                 // Do not trust substring filters or servers that ignore the requested date bounds.
                 if (entry.Type == type && entry.Date >= from && entry.Date <= until) result.Add(entry);
             }
-            if (page.TotalRecordCount.HasValue && received >= page.TotalRecordCount) return result.ToArray();
+            if (page.TotalRecordCount.HasValue && received >= page.TotalRecordCount) return [.. result];
         }
         throw new ReportingException("Jellyfin activity pagination exceeded the supported import size.", 502);
     }

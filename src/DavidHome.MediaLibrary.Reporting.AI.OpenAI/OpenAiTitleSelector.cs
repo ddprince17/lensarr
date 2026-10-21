@@ -25,9 +25,9 @@ public sealed class OpenAiTitleSelector(HttpClient client, ISecretProtector secr
         await Parallel.ForEachAsync(Enumerable.Range(0, batches.Length), new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct },
             async (index, token) => results[index] = await SelectBatchAsync(prompt, batches[index], settings, batches.Length > 1, token).ConfigureAwait(false)).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return new TitleSelectionDraft(results.SelectMany(result => result.Selections).DistinctBy(selection => selection.ItemKey).ToArray(),
+        return new TitleSelectionDraft([.. results.SelectMany(result => result.Selections).DistinctBy(selection => selection.ItemKey)],
             string.Join("\n", results.Select(result => result.Explanation).Distinct()).Trim(),
-            results.SelectMany(result => result.UnresolvedTerms).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            [.. results.SelectMany(result => result.UnresolvedTerms).Distinct(StringComparer.OrdinalIgnoreCase)]);
     }
 
     private async Task<TitleSelectionDraft> SelectBatchAsync(string prompt, TitleSelectionCandidate[] candidates, AppSettings settings, bool multipleBatches, CancellationToken ct)
@@ -77,7 +77,7 @@ public sealed class OpenAiTitleSelector(HttpClient client, ISecretProtector secr
                 string.IsNullOrWhiteSpace(choice.Reason) || choice.Reason.Length > 600) ||
             result.Selections.DistinctBy(choice => choice.CandidateIndex).Count() != result.Selections.Length)
             throw new ReportingException("OpenAI returned an invalid title selection. No exception was saved.", 502);
-        return new(result.Selections.Select(choice => new TitleSelection(candidates[choice.CandidateIndex].Key, choice.Reason.Trim())).ToArray(),
+        return new([.. result.Selections.Select(choice => new TitleSelection(candidates[choice.CandidateIndex].Key, choice.Reason.Trim()))],
             result.Explanation.Trim(), result.UnresolvedTerms);
     }
 
@@ -91,13 +91,13 @@ public sealed class OpenAiTitleSelector(HttpClient client, ISecretProtector secr
             var size = JsonSerializer.Serialize(CatalogEntry(candidate, 0), ModelJson.Options).Length + 8;
             if (current.Count > 0 && (current.Count >= BatchSize || characters + size > 80000))
             {
-                batches.Add(current.ToArray()); current.Clear(); characters = 0;
+                batches.Add([.. current]); current.Clear(); characters = 0;
             }
             current.Add(candidate);
             characters += size;
         }
-        if (current.Count > 0) batches.Add(current.ToArray());
-        return batches.ToArray();
+        if (current.Count > 0) batches.Add([.. current]);
+        return [.. batches];
     }
 
     private static object CatalogEntry(TitleSelectionCandidate candidate, int index) => new
@@ -113,5 +113,5 @@ public sealed class OpenAiTitleSelector(HttpClient client, ISecretProtector secr
     };
 
     private static string Text(string value) => value.Length > 400 ? value[..400] : value;
-    private static string[] Values(string[] values) => values.Take(24).Select(Text).ToArray();
+    private static string[] Values(string[] values) => [.. values.Take(24).Select(Text)];
 }

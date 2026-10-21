@@ -87,7 +87,8 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteManyAsync(new[] { fixture.Connection("plex") with { SecretCiphertext = "private-request-and-token" }, fixture.Connection("jellyfin", ProviderKind.Jellyfin) });
+        await fixture.Store.WriteManyAsync([fixture.Connection("plex") with { SecretCiphertext = "private-request-and-token" }, fixture.Connection("jellyfin", ProviderKind.Jellyfin)
+        ]);
         fixture.Plex.ReadFailure = new HttpRequestException("private-request-and-token");
         fixture.Jellyfin.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [fixture.Movie("jellyfin")] };
 
@@ -106,7 +107,7 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteManyAsync(new[] { fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin) });
+        await fixture.Store.WriteManyAsync([fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin)]);
         using var cancellation = new CancellationTokenSource();
         fixture.Plex.Read = ct => { cancellation.Cancel(); return Task.FromCanceled<ConnectorSnapshot>(ct); };
 
@@ -124,7 +125,7 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteManyAsync(new[] { fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin) });
+        await fixture.Store.WriteManyAsync([fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin)]);
         fixture.Plex.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [fixture.Movie("plex")] };
         fixture.Jellyfin.ReadFailure = new InvalidOperationException("The other connection must not be read.");
 
@@ -165,10 +166,18 @@ public sealed class SyncHistoryTests
         fixture.Plex.Snapshot = new ConnectorSnapshot
         {
             CatalogComplete = true,
-            Items = Enumerable.Range(1, 105).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
-            { Title = new string('t', 250) + index }).ToList(),
-            Users = Enumerable.Range(1, 105).Select(index => new ExternalUser
-            { Id = "user-" + index, ConnectionId = "plex", ExternalId = index.ToString(), Name = "Person " + index }).ToList()
+            Items =
+            [
+                .. Enumerable.Range(1, 105).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
+                {
+                    Title = new string('t', 250) + index
+                })
+            ],
+            Users =
+            [
+                .. Enumerable.Range(1, 105).Select(index => new ExternalUser
+                    { Id = "user-" + index, ConnectionId = "plex", ExternalId = index.ToString(), Name = "Person " + index })
+            ]
         };
 
         await fixture.Sync.RefreshAsync();

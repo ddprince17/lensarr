@@ -10,7 +10,7 @@ internal static class ReportingVocabulary
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = connection.BeginTransaction(deferred: true);
         var genres = await ValuesAsync("genres").ConfigureAwait(false);
         var tags = await ValuesAsync("tags").ConfigureAwait(false);
         var collections = await ValuesAsync("collections").ConfigureAwait(false);
@@ -36,7 +36,7 @@ internal static class ReportingVocabulary
             // Field names are supplied exclusively by the allowlist of calls above.
             var values = await ReportingDb.KeysAsync(connection, transaction,
                 $"SELECT DISTINCT a.value FROM reporting_titles t,json_each(t.json,'$.{field}') a ORDER BY a.value", ct).ConfigureAwait(false);
-            return values.Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+            return [.. values.Distinct(StringComparer.OrdinalIgnoreCase).Order()];
         }
     }
 }

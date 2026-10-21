@@ -18,12 +18,15 @@ public sealed class PreservationTitleTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        await fixture.SeedAsync(Enumerable.Range(1, 130).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
-        {
-            Title = "Catalog " + index.ToString("D3"),
-            Year = 2000 + index,
-            Files = [new($"/movies/{index}/movie.mkv", 1000)]
-        }).Append(fixture.Movie("plex", "series", "series") with { Title = "A TV series", Kind = MediaKind.Series }).ToArray());
+        await fixture.SeedAsync([
+            .. Enumerable.Range(1, 130).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
+            {
+                Title = "Catalog " + index.ToString("D3"),
+                Year = 2000 + index,
+                Files = [new($"/movies/{index}/movie.mkv", 1000)]
+            }),
+            fixture.Movie("plex", "series", "series") with { Title = "A TV series", Kind = MediaKind.Series }
+        ]);
         var metadataStore = new FaultingReportingStore(fixture.Store)
         { ForbiddenReads = [typeof(PlayEvent), typeof(UsageCounter), typeof(Person), typeof(ExternalUser), typeof(MediaRequest), typeof(Protection), typeof(ServerWatchTime)] };
         var controller = new PreservationTitlesController(new CatalogService(metadataStore), fixture.Store, new(false), new FakeTitleSelector(), fixture.Queries);
@@ -55,8 +58,12 @@ public sealed class PreservationTitleTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        await fixture.SeedAsync(Enumerable.Range(1, 3).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
-        { Files = [new($"/movies/{index}/movie.mkv", 1000)] }).ToArray());
+        await fixture.SeedAsync([
+            .. Enumerable.Range(1, 3).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
+            {
+                Files = [new($"/movies/{index}/movie.mkv", 1000)]
+            })
+        ]);
         using var http = new HttpClient(new ResponseHandler(_ => throw new InvalidOperationException("No AI call expected")));
         var controller = Rules(fixture, http);
         var titles = (await fixture.Catalog.ReadAsync()).Titles;
@@ -135,7 +142,7 @@ public sealed class PreservationTitleTests
         var key = (await fixture.Catalog.ReadAsync()).Titles.Single().Key;
         using var http = new HttpClient(new ResponseHandler(_ => "{}"));
         var input = new ProtectionInput("Invalid", null, scenario == "mixed" ? new() { Genres = ["Drama"] } : null, null, null)
-        { ItemKeys = scenario switch { "empty" => [], "mixed" => [key], "unknown" => ["invented-key"], "blank" => [" "], _ => Enumerable.Repeat(key, 5001).ToArray() } };
+        { ItemKeys = scenario switch { "empty" => [], "mixed" => [key], "unknown" => ["invented-key"], "blank" => [" "], _ => [.. Enumerable.Repeat(key, 5001)] } };
         await Assert.ThrowsExceptionAsync<ReportingException>(() => Rules(fixture, http).SaveProtectionAsync("invalid", input, default));
         Assert.IsNull(await fixture.Store.ReadAsync<Protection>("invalid"));
     }
@@ -146,7 +153,7 @@ public sealed class PreservationTitleTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        await fixture.SeedAsync(Enumerable.Range(1, 135).Select(index => fixture.Movie("plex", index.ToString(), index.ToString())).ToArray());
+        await fixture.SeedAsync([.. Enumerable.Range(1, 135).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()))]);
         var title = (await fixture.Catalog.ReadAsync()).Titles.Last();
         var selector = new FakeTitleSelector { Draft = new([new(title.Key, "Imported family metadata")], "Review these titles", []) };
         var controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(false), selector, fixture.Queries);

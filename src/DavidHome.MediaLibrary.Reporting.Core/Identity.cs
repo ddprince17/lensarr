@@ -69,19 +69,22 @@ public static class Identity
                 }
             }
         }
-        return titles.GroupBy(x => Root(x.Id)).Select(group =>
-        {
-            var sourceIds = group.Select(x => x.Id).Order().ToArray();
-            var previous = existing.Where(x => x.SourceItemIds.Intersect(sourceIds).Any())
-                .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToArray();
-            return new ContentIdentity
+        return
+        [
+            .. titles.GroupBy(x => Root(x.Id)).Select(group =>
             {
-                Id = previous.FirstOrDefault()?.Id ?? For("content", sourceIds[0]),
-                Kind = group.First().Kind,
-                SourceItemIds = sourceIds,
-                Aliases = previous.SelectMany(x => x.Aliases.Append(x.Id)).Distinct().ToArray(),
-                CreatedAt = previous.FirstOrDefault()?.CreatedAt ?? now
-            };
-        }).ToArray();
+                var sourceIds = group.Select(x => x.Id).Order().ToArray();
+                var previous = existing.Where(x => x.SourceItemIds.Intersect(sourceIds).Any())
+                    .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToArray();
+                return new ContentIdentity
+                {
+                    Id = previous.FirstOrDefault()?.Id ?? For("content", sourceIds[0]),
+                    Kind = group.First().Kind,
+                    SourceItemIds = sourceIds,
+                    Aliases = [.. previous.SelectMany(x => x.Aliases.Append(x.Id)).Distinct()],
+                    CreatedAt = previous.FirstOrDefault()?.CreatedAt ?? now
+                };
+            })
+        ];
     }
 }

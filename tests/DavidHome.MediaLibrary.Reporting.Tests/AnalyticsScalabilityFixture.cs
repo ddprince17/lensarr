@@ -29,8 +29,8 @@ internal static class AnalyticsScalabilityFixture
             Key = "title-" + title,
             Title = "Movie " + title,
             Kind = MediaKind.Movie,
-            Sources = sources.Skip(title * 2).Take(2).ToArray(),
-            Leaves = sources.Skip(title * 2).Take(2).ToArray()
+            Sources = [.. sources.Skip(title * 2).Take(2)],
+            Leaves = [.. sources.Skip(title * 2).Take(2)]
         }).ToArray();
         var users = Enumerable.Range(0, people).SelectMany(person => connections.Select(connection => new ExternalUser
         {
@@ -63,7 +63,7 @@ internal static class AnalyticsScalabilityFixture
             Evidence = EvidenceKind.NativeHistory
         }).ToArray();
         return new LibrarySnapshot(connections, sources, catalog, users,
-            Enumerable.Range(0, people).Select(person => new Person { Id = "person-" + person, Name = "Viewer " + person }).ToArray(),
-            events, counters, [], [], catalog.Select(title => new ContentIdentity { Id = title.Key, SourceItemIds = title.Sources.Select(source => source.Id).ToArray() }).ToArray());
+            [.. Enumerable.Range(0, people).Select(person => new Person { Id = "person-" + person, Name = "Viewer " + person })],
+            events, counters, [], [], [.. catalog.Select(title => new ContentIdentity { Id = title.Key, SourceItemIds = [.. title.Sources.Select(source => source.Id)] })]);
     }
 }

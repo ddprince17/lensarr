@@ -269,11 +269,17 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                 Requests = snapshot.Requests.DistinctBy(request => request.Id).Count(),
                 CommunitySnapshots = snapshot.Community is null ? 0 : 1
             },
-            Titles = uniqueItems.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series).OrderBy(item => item.Title, StringComparer.OrdinalIgnoreCase)
-                .Take(100).Select(item => new SyncedTitle(item.Id, item.Title[..Math.Min(200, item.Title.Length)], item.Kind, !oldItems.ContainsKey(item.Id))).ToArray(),
-            People = users.Values.DistinctBy(user => user.PersonId).OrderBy(user => user.Name, StringComparer.OrdinalIgnoreCase).Take(100)
-                .Select(user => new SyncedPerson(user.PersonId!, user.Name[..Math.Min(200, user.Name.Length)], newPeople.Contains(user.PersonId!))).ToArray(),
-            Warnings = c.Warnings.Take(20).Select(warning => warning[..Math.Min(500, warning.Length)]).ToArray()
+            Titles =
+            [
+                .. uniqueItems.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series).OrderBy(item => item.Title, StringComparer.OrdinalIgnoreCase)
+                    .Take(100).Select(item => new SyncedTitle(item.Id, item.Title[..Math.Min(200, item.Title.Length)], item.Kind, !oldItems.ContainsKey(item.Id)))
+            ],
+            People =
+            [
+                .. users.Values.DistinctBy(user => user.PersonId).OrderBy(user => user.Name, StringComparer.OrdinalIgnoreCase).Take(100)
+                    .Select(user => new SyncedPerson(user.PersonId!, user.Name[..Math.Min(200, user.Name.Length)], newPeople.Contains(user.PersonId!)))
+            ],
+            Warnings = [.. c.Warnings.Take(20).Select(warning => warning[..Math.Min(500, warning.Length)])]
         };
         await _history.StageAsync(run, SyncRunStage.Saving, ct).ConfigureAwait(false);
         changes.Add(ModelJson.Change(completed));

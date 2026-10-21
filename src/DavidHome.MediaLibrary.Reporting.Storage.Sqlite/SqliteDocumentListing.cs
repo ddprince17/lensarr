@@ -36,7 +36,7 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, cancellationToken).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         var json = typeof(T) == typeof(ReportDelivery) ? "json_remove(json,'$.html','$.subject')" : "json";
         command.CommandText = $"""
             SELECT {json} AS document,{cursor.Columns} FROM documents WHERE type='{typeof(T).Name}' AND {cursor.Predicate(command)}

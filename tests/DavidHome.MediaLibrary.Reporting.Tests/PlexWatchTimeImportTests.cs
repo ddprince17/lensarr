@@ -33,7 +33,7 @@ public sealed class PlexWatchTimeImportTests
         Assert.AreEqual(205, time.EstimatedPlays);
         Assert.IsNull(time.KnownHours);
         Assert.AreEqual(0, fixture.Analytics.Titles(snapshot, new(), fixture.Now).Single().Plays);
-        var disabled = snapshot with { Connections = snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false }).ToArray() };
+        var disabled = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
         Assert.IsNull(WatchTimeService.Calculate(disabled, AnalyticsService.SelectEvents(disabled), fixture.Now).Hours);
     }
 

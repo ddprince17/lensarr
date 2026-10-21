@@ -65,7 +65,7 @@ public sealed class ArtworkSyncTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         var image = (await images.Cache.UpdateAsync(images.Key, images.Connection, new("avatar"), default)).Image!;
-        await fixture.Store.WriteManyAsync(new[] { new Person { Id = "own", Name = "Viewer" }, new Person { Id = "other", Name = "Other" } });
+        await fixture.Store.WriteManyAsync([new Person { Id = "own", Name = "Viewer" }, new Person { Id = "other", Name = "Other" }]);
         await fixture.Store.WriteAsync(new ExternalUser { Id = "user", ConnectionId = "plex", PersonId = "other", AvatarImage = image });
         await fixture.Store.WriteAsync(new LocalAccount { Id = "login", PersonId = "own" });
         var context = new DefaultHttpContext

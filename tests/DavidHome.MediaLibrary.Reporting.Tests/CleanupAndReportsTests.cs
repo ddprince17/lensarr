@@ -173,17 +173,19 @@ public sealed class CleanupAndReportsTests
     public async Task ReportsMatchTypedRequestsAndDoNotLeakOtherLibraries()
     {
         await using var f = new TestFixture(); await f.InitializeAsync();
-        await f.Store.WriteManyAsync(new[] { f.Connection("plex"), f.Connection("seerr", ProviderKind.Seerr) });
+        await f.Store.WriteManyAsync([f.Connection("plex"), f.Connection("seerr", ProviderKind.Seerr)]);
         var requested = f.Movie("plex", "1"); var other = f.Movie("plex", "2", "456") with { Title = "Other film", Files = [new("/movies/other/file.mkv", 500)] };
         var privateItem = f.Movie("plex", "3", "789") with { LibraryId = "private", Title = "Private film", Files = [new("/movies/private/file.mkv", 500)] };
         await f.SeedAsync(requested, other, privateItem);
         var person = new Person { Id = "p", Name = "Person", LibraryAccessConfirmed = true, AllowedLibraryIds = ["plex:movies"] };
         await f.Store.WriteAsync(person);
         await f.Store.WriteAsync(new ExternalUser { Id = "request-user", ConnectionId = "seerr", ExternalId = "7", PersonId = person.Id });
-        await f.Store.WriteManyAsync(new[] { new MediaRequest { Id = "movie-request", ConnectionId = "seerr", ExternalUserId = "7", Kind = MediaKind.Movie, TmdbId = "123" },
-            new MediaRequest { Id = "wrong-kind", ConnectionId = "seerr", ExternalUserId = "7", Kind = MediaKind.Series, TmdbId = "456" } });
+        await f.Store.WriteManyAsync([
+            new MediaRequest { Id = "movie-request", ConnectionId = "seerr", ExternalUserId = "7", Kind = MediaKind.Movie, TmdbId = "123" },
+            new MediaRequest { Id = "wrong-kind", ConnectionId = "seerr", ExternalUserId = "7", Kind = MediaKind.Series, TmdbId = "456" }
+        ]);
         var snapshot = await f.Catalog.ReadAsync();
-        var batch = new CleanupBatch { Targets = snapshot.Titles.Select(x => new CleanupTarget { ItemKey = x.Key, Title = x.Title }).ToList() };
+        var batch = new CleanupBatch { Targets = [.. snapshot.Titles.Select(x => new CleanupTarget { ItemKey = x.Key, Title = x.Title })] };
         var report = ReportService.Build(batch, person, snapshot);
         Assert.AreEqual(1, report.Requested.Length); Assert.AreEqual("A film", report.Requested[0].Title);
         Assert.AreEqual(1, report.Other.Length); Assert.AreEqual("Other film", report.Other[0].Title);

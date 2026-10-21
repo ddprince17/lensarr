@@ -45,7 +45,7 @@ public sealed class RazorReportRenderer(
         var httpContext = new DefaultHttpContext { RequestServices = _services, RequestAborted = cancellationToken };
         var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
         var data = new ViewDataDictionary<RemovalNoticeViewModel>(_metadata, new ModelStateDictionary()) { Model = model };
-        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        await using var writer = new StringWriter(CultureInfo.InvariantCulture);
         var context = new ViewContext(actionContext, result.View, data,
             new TempDataDictionary(httpContext, _tempData), writer, new HtmlHelperOptions());
         await result.View.RenderAsync(context).ConfigureAwait(false);

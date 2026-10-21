@@ -15,8 +15,8 @@ public sealed class PersonImportTests
         await fixture.SeedAsync(fixture.Movie("plex"));
         var owner = new ExternalUser { Id = Identity.For("plex", "1"), ConnectionId = "plex", ExternalId = "1", PersonId = "owner", Name = "Owner", ProviderAccountId = "100" };
         var oldStub = new ExternalUser { Id = Identity.For("plex", "100"), ConnectionId = "plex", ExternalId = "100", PersonId = "old-stub", Name = "Account 100" };
-        await fixture.Store.WriteManyAsync(new[] { owner, oldStub });
-        await fixture.Store.WriteManyAsync(new[] { new Person { Id = "owner", Name = "Owner" }, new Person { Id = "old-stub", Name = "Account 100" } });
+        await fixture.Store.WriteManyAsync([owner, oldStub]);
+        await fixture.Store.WriteManyAsync([new Person { Id = "owner", Name = "Owner" }, new Person { Id = "old-stub", Name = "Account 100" }]);
         var native = new PlayEvent
         {
             Id = "native",
@@ -28,8 +28,10 @@ public sealed class PersonImportTests
             ExternalEventId = "native",
             Evidence = EvidenceKind.NativeHistory
         };
-        await fixture.Store.WriteManyAsync(new[] { native, native with { Id = "observed", ExternalEventId = "observed", ExternalUserId = "100",
-            Evidence = EvidenceKind.ObservedSession, ActiveSeconds = 180, StartedAt = fixture.Now.AddMinutes(-3), EndedAt = fixture.Now } });
+        await fixture.Store.WriteManyAsync([
+            native, native with { Id = "observed", ExternalEventId = "observed", ExternalUserId = "100",
+            Evidence = EvidenceKind.ObservedSession, ActiveSeconds = 180, StartedAt = fixture.Now.AddMinutes(-3), EndedAt = fixture.Now }
+        ]);
         var snapshot = await fixture.Catalog.ReadAsync();
         var people = fixture.Analytics.People(snapshot, new(), fixture.Now);
         Assert.AreEqual(1, people.Length);
@@ -53,14 +55,13 @@ public sealed class PersonImportTests
         var edited = original with { Id = Identity.For("plex", "42"), ExternalId = "42", PersonId = "edited", Name = "Old source name", Email = "old@example.test" };
         var cleared = original with { Id = Identity.For("plex", "43"), ExternalId = "43", PersonId = "cleared", Name = "Kids" };
         var automatic = original with { Id = Identity.For("plex", "44"), ExternalId = "44", PersonId = "automatic", Name = "Old display name" };
-        await fixture.Store.WriteManyAsync(new[] { original, edited, cleared, automatic });
-        await fixture.Store.WriteManyAsync(new[]
-        {
+        await fixture.Store.WriteManyAsync([original, edited, cleared, automatic]);
+        await fixture.Store.WriteManyAsync([
             new Person { Id = "blank", Name = "" },
             new Person { Id = "edited", Name = "Reviewed display name", Email = "reviewed@example.test", NameOverridden = true, EmailOverridden = true },
             new Person { Id = "cleared", Name = "Kids", EmailOverridden = true },
             new Person { Id = "automatic", Name = "Old display name" }
-        });
+        ]);
         fixture.Plex.Snapshot = new ConnectorSnapshot
         {
             Users = [original with { Name = "Owner", Email = "owner@example.test" },
@@ -90,10 +91,14 @@ public sealed class PersonImportTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         var user = new ExternalUser { Id = Identity.For("plex", "88"), ConnectionId = "plex", ExternalId = "88", Name = "Plex account 88", PersonId = "historical", IdentityResolved = false };
-        await fixture.Store.WriteManyAsync(new[] { user, user with { Id = Identity.For("plex", "99"), ExternalId = "99", PersonId = "empty", Name = "Plex account 99" },
-            user with { Id = Identity.For("plex", "55"), ExternalId = "55", PersonId = "reviewed", Name = "" } });
-        await fixture.Store.WriteManyAsync(new[] { new Person { Id = "historical", Name = "" }, new Person { Id = "empty", Name = "" },
-            new Person { Id = "reviewed", Name = "Reviewed inactive profile", NameOverridden = true } });
+        await fixture.Store.WriteManyAsync([
+            user, user with { Id = Identity.For("plex", "99"), ExternalId = "99", PersonId = "empty", Name = "Plex account 99" },
+            user with { Id = Identity.For("plex", "55"), ExternalId = "55", PersonId = "reviewed", Name = "" }
+        ]);
+        await fixture.Store.WriteManyAsync([
+            new Person { Id = "historical", Name = "" }, new Person { Id = "empty", Name = "" },
+            new Person { Id = "reviewed", Name = "Reviewed inactive profile", NameOverridden = true }
+        ]);
         await fixture.Store.WriteAsync(new PlayEvent
         {
             Id = "history",

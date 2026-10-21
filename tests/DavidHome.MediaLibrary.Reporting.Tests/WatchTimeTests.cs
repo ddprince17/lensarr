@@ -29,12 +29,16 @@ public sealed class WatchTimeTests
         var recent = WatchTimeService.Calculate(snapshot, events, DateTimeOffset.UtcNow, 30);
         Assert.AreEqual(1.5d, recent.Hours);
         Assert.AreEqual(3d, recent.PlexAllTimeHours, "Separately labeled server totals can still be shown alongside a recent-period view.");
-        var restricted = snapshot with { Connections = snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["movies"] } : connection).ToArray() };
+        var restricted = snapshot with { Connections =
+            [.. snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["movies"] } : connection)]
+        };
         var filtered = WatchTimeService.Calculate(restricted, events, DateTimeOffset.UtcNow);
         Assert.AreEqual(1.5d, filtered.Hours);
         Assert.AreEqual("Measured sessions", filtered.Source);
         Assert.AreEqual(3d, filtered.PlexAllTimeHours);
-        var otherLibrary = snapshot with { Connections = snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["another-library"] } : connection).ToArray() };
+        var otherLibrary = snapshot with { Connections =
+            [.. snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["another-library"] } : connection)]
+        };
         Assert.AreEqual(0.5d, WatchTimeService.Calculate(otherLibrary, events, DateTimeOffset.UtcNow).Hours,
             "A selected library cannot receive measured hours from another Plex library.");
     }

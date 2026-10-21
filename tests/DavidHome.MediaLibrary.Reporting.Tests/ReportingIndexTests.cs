@@ -48,15 +48,14 @@ public sealed class ReportingIndexTests
         { MediaServerConnectionId = "plex", DetailedHistoryFrom = now.AddDays(-365), LastSuccessfulSync = now };
         var account = seed.Users[0] with { Id = "tautulli-user", ConnectionId = tautulli.Id };
         var rich = seed.Events[0] with { Id = "rich", ConnectionId = tautulli.Id, ExternalEventId = "rich", SessionGroupId = "group", Evidence = EvidenceKind.DetailedSession, ActiveSeconds = 180 };
-        var events = seed.Events.Concat(new[]
-        {
+        var events = seed.Events.Concat([
             rich,
             rich with { Id = "rich-split", ExternalEventId = "split", ActiveSeconds = 240 },
             seed.Events[0] with { Id = "observed-covered", ExternalEventId = "observed", Evidence = EvidenceKind.ObservedSession, ActiveSeconds = 200 },
             seed.Events[0] with { Id = "native-old", ExternalEventId = "old", StartedAt = now.AddDays(-400), EndedAt = null },
             seed.Events[1] with { Id = "jellyfin-measured", ExternalEventId = "measured", Evidence = EvidenceKind.DetailedSession, ActiveSeconds = 120 },
             seed.Events[1] with { Id = "jellyfin-unknown", ExternalEventId = "unknown", StartedAt = now.AddDays(-8), EndedAt = null, ActivityEstimatedSeconds = null }
-        }).ToArray();
+        ]).ToArray();
         await SeedAsync(fixture, seed with { Connections = [.. seed.Connections, tautulli], Users = [.. seed.Users, account], Events = events });
         var snapshot = await fixture.Catalog.ReadAsync();
         var expected = AnalyticsService.SelectEvents(snapshot).Select(play => play.Id).Order().ToArray();
@@ -135,13 +134,13 @@ public sealed class ReportingIndexTests
         await using (var connection = new SqliteConnection($"Data Source={fixture.DatabasePath}"))
         {
             await connection.OpenAsync();
-            using var schema = connection.CreateCommand();
+            await using var schema = connection.CreateCommand();
             schema.CommandText = "CREATE TABLE documents(type TEXT,id TEXT,json TEXT,updated_at TEXT,PRIMARY KEY(type,id)); PRAGMA user_version=1;";
             await schema.ExecuteNonQueryAsync();
-            using var transaction = connection.BeginTransaction();
+            await using var transaction = connection.BeginTransaction();
             foreach (var change in changes)
             {
-                using var command = connection.CreateCommand(); command.Transaction = transaction;
+                await using var command = connection.CreateCommand(); command.Transaction = transaction;
                 command.CommandText = "INSERT INTO documents VALUES($type,$id,$json,$at)";
                 command.Parameters.AddWithValue("$type", change.Type); command.Parameters.AddWithValue("$id", change.Id);
                 command.Parameters.AddWithValue("$json", change.Json); command.Parameters.AddWithValue("$at", "original");
@@ -154,7 +153,7 @@ public sealed class ReportingIndexTests
         await fixture.Store.InitializeAsync(); // Restart is idempotent.
         await using var check = new SqliteConnection($"Data Source={fixture.DatabasePath}");
         await check.OpenAsync();
-        using var query = check.CreateCommand(); query.CommandText = "SELECT count(*) FROM documents WHERE updated_at='original'";
+        await using var query = check.CreateCommand(); query.CommandText = "SELECT count(*) FROM documents WHERE updated_at='original'";
         Assert.AreEqual(changes.Length, Convert.ToInt32(await query.ExecuteScalarAsync()));
     }
 

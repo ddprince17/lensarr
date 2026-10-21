@@ -123,7 +123,7 @@ public sealed class OpenAiTitleSelectorTests
         using var handler = new TestHttpHandler(async (_, ct) => { started.TrySetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, ct); return Response(new { }); });
         using var http = new HttpClient(handler);
         using var cancellation = new CancellationTokenSource();
-        var work = new OpenAiTitleSelector(http, new PlainSecrets()).SelectAsync("Keep family movies", Enumerable.Range(0, 405).Select(Candidate).ToArray(), Settings(), cancellation.Token);
+        var work = new OpenAiTitleSelector(http, new PlainSecrets()).SelectAsync("Keep family movies", [.. Enumerable.Range(0, 405).Select(Candidate)], Settings(), cancellation.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         try { await work; Assert.Fail("The AI operation must be cancelled."); }

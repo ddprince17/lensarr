@@ -36,7 +36,7 @@ internal sealed class CleanupHistoryEvaluator(Connection[] connections, AppSetti
                 warnings.Add($"History coverage is unconfirmed for {server.Name} across this inactivity window; eligibility uses imported playback history");
             }
         }
-        return (reasons.ToArray(), warnings.ToArray());
+        return ([.. reasons], [.. warnings]);
     }
 
     private bool IsHealthy(Connection connection) => connection.Enabled && connection.Error is null &&

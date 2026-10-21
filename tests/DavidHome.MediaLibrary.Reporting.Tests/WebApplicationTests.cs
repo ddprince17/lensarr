@@ -151,7 +151,8 @@ public sealed class WebApplicationTests
                 {
                     Assert.IsTrue(bytes.Length < original.Length);
                 }
-                using Stream decoder = encoding == "br"
+
+                await using Stream decoder = encoding == "br"
                     ? new BrotliStream(new MemoryStream(bytes), CompressionMode.Decompress)
                     : new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
                 using var decoded = new MemoryStream();

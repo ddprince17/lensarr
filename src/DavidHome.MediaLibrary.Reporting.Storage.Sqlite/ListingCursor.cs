@@ -54,7 +54,7 @@ internal sealed class ListingCursor
     }
 
     internal string Encode(object[] boundary) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new ListingPosition(AsOf, filter,
-        boundary.Select(value => JsonSerializer.SerializeToElement(value)).ToArray()), ModelJson.Options));
+        [.. boundary.Select(value => JsonSerializer.SerializeToElement(value))]), ModelJson.Options));
 
     internal void AddPeriod(SqliteCommand command, ListingRequest request)
     {
@@ -66,6 +66,6 @@ internal sealed class ListingCursor
         command.Parameters.AddWithValue("$limit", request.PageSize + 1);
     }
 
-    internal object[] Boundary(SqliteDataReader reader) => Enumerable.Range(0, order.Length).Select(index => reader["seek" + index]).ToArray();
+    internal object[] Boundary(SqliteDataReader reader) => [.. Enumerable.Range(0, order.Length).Select(index => reader["seek" + index])];
     internal string Columns => string.Join(',', order.Select((column, index) => column.Sql + " AS seek" + index));
 }

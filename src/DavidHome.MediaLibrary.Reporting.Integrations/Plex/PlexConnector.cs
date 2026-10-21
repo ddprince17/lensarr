@@ -23,9 +23,11 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         var directories = sections.Directory ?? (sections.Size == 0 ? [] :
             throw new ReportingException("Unsupported Plex library response.", 502));
         return new ProbeResult(ProviderJson.RequiredId(container.MachineIdentifier, "machineIdentifier"), container.Version,
-            directories.Select(x => x ?? throw new ReportingException("Unsupported Plex library entry.", 502))
-                .Where(x => x.Type is "movie" or "show")
-                .Select(x => new LibraryInfo(ProviderJson.RequiredId(x.Key, "key"), x.Title ?? "", x.Type!)).ToArray(),
+            [
+                .. directories.Select(x => x ?? throw new ReportingException("Unsupported Plex library entry.", 502))
+                    .Where(x => x.Type is "movie" or "show")
+                    .Select(x => new LibraryInfo(ProviderJson.RequiredId(x.Key, "key"), x.Title ?? "", x.Type!))
+            ],
             []);
     }
 
@@ -92,7 +94,9 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         }).ToList();
         await EnrichUsersAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
         var watchTime = await ReadWatchTimeAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
-        return new ConnectorSnapshot { Probe = probe, Items = items, Users = users.Values.ToList(), Events = events, WatchTime = watchTime, CatalogComplete = true, Warnings = warnings.ToArray() };
+        return new ConnectorSnapshot { Probe = probe, Items = items, Users = [.. users.Values], Events = events, WatchTime = watchTime, CatalogComplete = true, Warnings =
+            [.. warnings]
+        };
     }
 
     private async Task<ServerWatchTime?> ReadWatchTimeAsync(Connection c, string serverIdentity,
@@ -169,7 +173,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             var batch = container.Array("Metadata");
             if (batch.Length == 0)
             {
-                return rows.ToArray();
+                return [.. rows];
             }
             var pageIdentity = batch[0].Text("historyKey", batch[0].Text("ratingKey"));
             if (!seen.Add(pageIdentity))
@@ -179,7 +183,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             rows.AddRange(batch.Select(x => x.Clone()));
             if (batch.Length < 200 || (container.Int("totalSize") > 0 && rows.Count >= container.Int("totalSize")))
             {
-                return rows.ToArray();
+                return [.. rows];
             }
         }
         throw new ReportingException("Plex pagination exceeded the supported import size.", 502);
@@ -225,8 +229,11 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             SourceAddedAt = row.Date("addedAt"),
             RuntimeSeconds = row.Number("duration") / 1000,
             Poster = PosterReference(row.Text("thumb")),
-            Files = row.Array("Media").SelectMany(x => x.Array("Part")).Where(x => x.Text("file").Length > 0)
-                .Select(x => new MediaFile(x.Text("file"), x.Number("size") is double size ? (long)size : null, row.Text("editionTitle"))).ToList()
+            Files =
+            [
+                .. row.Array("Media").SelectMany(x => x.Array("Part")).Where(x => x.Text("file").Length > 0)
+                    .Select(x => new MediaFile(x.Text("file"), x.Number("size") is double size ? (long)size : null, row.Text("editionTitle")))
+            ]
         };
     }
 
@@ -240,16 +247,19 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
     public override async Task<PlaybackObservation[]> ObserveAsync(Connection c, CancellationToken ct)
     {
         using var doc = await Http.GetAsync(c, "status/sessions", ct).ConfigureAwait(false);
-        return doc.RootElement.Get("MediaContainer").Array("Metadata").Where(x => x.Text("type") is "movie" or "episode")
-            .Select(x => new PlaybackObservation(x.Get("Session").Text("id", x.Text("sessionKey")),
-                x.RequiredId("ratingKey"), x.Get("User").RequiredId("id"), x.Number("viewOffset") / 1000 ?? 0,
-                x.Get("Player").Text("state") != "playing",
-                x.Number("duration") > 0 ? 100 * x.Number("viewOffset") / x.Number("duration") : null)).ToArray();
+        return
+        [
+            .. doc.RootElement.Get("MediaContainer").Array("Metadata").Where(x => x.Text("type") is "movie" or "episode")
+                .Select(x => new PlaybackObservation(x.Get("Session").Text("id", x.Text("sessionKey")),
+                    x.RequiredId("ratingKey"), x.Get("User").RequiredId("id"), x.Number("viewOffset") / 1000 ?? 0,
+                    x.Get("Player").Text("state") != "playing",
+                    x.Number("duration") > 0 ? 100 * x.Number("viewOffset") / x.Number("duration") : null))
+        ];
     }
 
     /// <inheritdoc />
     public override async Task<ActivePlayback[]> ActiveAsync(Connection c, CancellationToken ct) =>
-        (await ObserveAsync(c, ct).ConfigureAwait(false)).Select(x => new ActivePlayback(c.Id, x.ExternalItemId, x.ExternalUserId)).ToArray();
+        [.. (await ObserveAsync(c, ct).ConfigureAwait(false)).Select(x => new ActivePlayback(c.Id, x.ExternalItemId, x.ExternalUserId))];
 
     /// <inheritdoc />
     public override Task DeleteAsync(Connection c, SourceItem item, CancellationToken ct) =>
@@ -266,7 +276,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             throw new ReportingException("Plex could not verify the original item before deletion.", 409);
         }
-        return root.Concat(leaves).Select(x => ParseItem(c, library, x)).ToArray();
+        return [.. root.Concat(leaves).Select(x => ParseItem(c, library, x))];
     }
 
     /// <inheritdoc />
@@ -276,17 +286,20 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         var rows = await PagedAsync(c, "status/sessions/history/all?sort=viewedAt:asc&viewedAt%3E=" + since, ct).ConfigureAwait(false);
         return new ConnectorSnapshot
         {
-            Events = rows.Where(x => x.Text("type") is "movie" or "episode").Select(x => new PlayEvent
-            {
-                Id = Id(c.Id, "history", x.RequiredId("historyKey")),
-                ConnectionId = c.Id,
-                MediaServerConnectionId = c.Id,
-                ExternalEventId = x.RequiredId("historyKey"),
-                ExternalItemId = x.RequiredId("ratingKey"),
-                ExternalUserId = x.RequiredId("accountID"),
-                Evidence = EvidenceKind.NativeHistory,
-                StartedAt = x.Date("viewedAt") ?? throw new ReportingException("Plex supplied an invalid playback date.", 502)
-            }).ToList()
+            Events =
+            [
+                .. rows.Where(x => x.Text("type") is "movie" or "episode").Select(x => new PlayEvent
+                {
+                    Id = Id(c.Id, "history", x.RequiredId("historyKey")),
+                    ConnectionId = c.Id,
+                    MediaServerConnectionId = c.Id,
+                    ExternalEventId = x.RequiredId("historyKey"),
+                    ExternalItemId = x.RequiredId("ratingKey"),
+                    ExternalUserId = x.RequiredId("accountID"),
+                    Evidence = EvidenceKind.NativeHistory,
+                    StartedAt = x.Date("viewedAt") ?? throw new ReportingException("Plex supplied an invalid playback date.", 502)
+                })
+            ]
         };
     }
 

@@ -79,13 +79,16 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var pending = keepRequests.Where(x => x.Status == "pending").Select(x => x.ItemKey).ToHashSet();
         var duplicatedAssets = snapshot.Titles.SelectMany(x => x.AssetKeys.Select(a => (a, x.Key)))
             .GroupBy(x => x.a).Where(x => x.Select(y => y.Key).Distinct().Count() > 1).Select(x => x.Key).ToHashSet();
-        return _analytics.Titles(snapshot, settings, now).Where(x => policy.Kinds.Contains(x.Item.Kind))
-            .Where(x => policy.LibraryIds.Length == 0 || x.Item.LibraryIds.Intersect(policy.LibraryIds).Any())
-            .Select(metric =>
-            {
-                return Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keepRequests, now,
-                    duplicatedAssets, uncertainKeys);
-            }).OrderBy(x => x.Metrics.LastPlayedAt).ThenByDescending(x => x.Metrics.Item.EstimatedBytes).ToArray();
+        return
+        [
+            .. _analytics.Titles(snapshot, settings, now).Where(x => policy.Kinds.Contains(x.Item.Kind))
+                .Where(x => policy.LibraryIds.Length == 0 || x.Item.LibraryIds.Intersect(policy.LibraryIds).Any())
+                .Select(metric =>
+                {
+                    return Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keepRequests, now,
+                        duplicatedAssets, uncertainKeys);
+                }).OrderBy(x => x.Metrics.LastPlayedAt).ThenByDescending(x => x.Metrics.Item.EstimatedBytes)
+        ];
     }
 
 
@@ -168,7 +171,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             reasons.Add("Size is unknown or below the policy minimum");
         }
-        return new CleanupCandidate(metric, reasons.Count == 0, reasons.ToArray()) { Warnings = historyAssessment.Warnings };
+        return new CleanupCandidate(metric, reasons.Count == 0, [.. reasons]) { Warnings = historyAssessment.Warnings };
     }
 
     private static Dictionary<string, HashSet<string>> SourceAssetSets(CatalogTitle item, Dictionary<string, Connection> connections) =>
@@ -205,16 +208,19 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             CreatedAt = DateTimeOffset.UtcNow,
             CreatedBy = actor,
             Revision = 1,
-            Targets = selected.Select(x => new CleanupTarget
-            {
-                ItemKey = x.Metrics.Item.Key,
-                Title = x.Metrics.Item.Title,
-                Fingerprint = x.Metrics.Item.Fingerprint,
-                SourceItemIds = x.Metrics.Item.Sources.Select(s => s.Id).ToArray(),
-                AssetKeys = x.Metrics.Item.AssetKeys,
-                EstimatedBytes = x.Metrics.Item.EstimatedBytes,
-                Reason = x.Metrics.LastPlayedAt is DateTimeOffset played ? "Last played " + played.ToString("yyyy-MM-dd") : "No recorded plays in imported history"
-            }).ToList()
+            Targets =
+            [
+                .. selected.Select(x => new CleanupTarget
+                {
+                    ItemKey = x.Metrics.Item.Key,
+                    Title = x.Metrics.Item.Title,
+                    Fingerprint = x.Metrics.Item.Fingerprint,
+                    SourceItemIds = [.. x.Metrics.Item.Sources.Select(s => s.Id)],
+                    AssetKeys = x.Metrics.Item.AssetKeys,
+                    EstimatedBytes = x.Metrics.Item.EstimatedBytes,
+                    Reason = x.Metrics.LastPlayedAt is DateTimeOffset played ? "Last played " + played.ToString("yyyy-MM-dd") : "No recorded plays in imported history"
+                })
+            ]
         };
         await _store.WriteAsync(batch, ct).ConfigureAwait(false);
         await AuditAsync(actor, "batch.created", batch.Id, ct).ConfigureAwait(false);
@@ -249,8 +255,11 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         batch.Status = BatchStatus.Approved;
         batch.NoticeDays = settings.NoticeDays;
         batch.DeleteAfter = batch.ApprovedAt.Value.AddDays(settings.NoticeDays);
-        batch.NoticeRecipientIds = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false))
-            .Where(x => x.MergedIntoId is null && x.ReportEnabled && x.LibraryAccessConfirmed).Select(x => x.Id).ToArray();
+        batch.NoticeRecipientIds =
+        [
+            .. (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false))
+            .Where(x => x.MergedIntoId is null && x.ReportEnabled && x.LibraryAccessConfirmed).Select(x => x.Id)
+        ];
         if (!settings.RequireNotices)
         {
             batch.NoticesCompletedAt = batch.ApprovedAt;
@@ -433,7 +442,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 var adapter = _sync.Adapter(c);
                 await ProviderOperations.ExecuteAsync(() => adapter.DeleteAsync(c, owner, ct), ct).ConfigureAwait(false);
             }
-            target.DeletedSourceItemIds = target.DeletedSourceItemIds.Append(owner.Id).ToArray();
+            target.DeletedSourceItemIds = [.. target.DeletedSourceItemIds, owner.Id];
             await _store.WriteAsync(batch, ct).ConfigureAwait(false);
         }
         target.Status = TargetStatus.Deleted;
@@ -461,7 +470,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     }
 
     private async Task<HashSet<string>> UncertainKeysAsync(CancellationToken ct) =>
-        (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).SelectMany(x => x.Targets).Where(x => x.Status == TargetStatus.Uncertain).Select(x => x.ItemKey).ToHashSet();
+        [.. (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).SelectMany(x => x.Targets).Where(x => x.Status == TargetStatus.Uncertain).Select(x => x.ItemKey)];
 
     /// <summary>Records an administrator&apos;s independently verified outcome without automatically retrying deletion.</summary>
     /// <param name="batchId">The cleanup plan containing the title or recipient notice.</param>

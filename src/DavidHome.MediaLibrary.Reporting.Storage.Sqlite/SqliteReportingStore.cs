@@ -33,14 +33,15 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var version = connection.CreateCommand();
+        await using var version = connection.CreateCommand();
         version.CommandText = "PRAGMA user_version";
         var schemaVersion = Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         if (schemaVersion > 2)
         {
             throw new InvalidOperationException("This database belongs to a newer application version.");
         }
-        using var command = connection.CreateCommand();
+
+        await using var command = connection.CreateCommand();
         command.CommandText = """
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
@@ -58,9 +59,9 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
 
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction();
+        await using var transaction = connection.BeginTransaction();
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
-        using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");
+        await using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");
         if (await indexed.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
         {
             _logger?.LogInformation("Preparing reporting indexes. Existing playback history is processed in partitions before the application accepts requests.");
@@ -75,7 +76,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     public async Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.CommandText = "SELECT json FROM documents WHERE type=$type ORDER BY id";
         command.Parameters.AddWithValue("$type", typeof(T).Name);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -84,7 +85,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         {
             result.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), ModelJson.Options)!);
         }
-        return result.ToArray();
+        return [.. result];
     }
 
     /// <inheritdoc />
@@ -113,11 +114,11 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-            using var transaction = connection.BeginTransaction();
+            await using var transaction = connection.BeginTransaction();
             var projection = new ReportingChanges();
             foreach (var change in changes)
             {
-                using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
+                await using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
                     ("$type", change.Type), ("$id", change.Id));
                 var before = await prior.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
                 if (before == change.Json) continue;
@@ -140,7 +141,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-            using var transaction = connection.BeginTransaction();
+            await using var transaction = connection.BeginTransaction();
             var existing = await ReadDocumentAsync<T>(connection, transaction, id, cancellationToken).ConfigureAwait(false);
             var updated = mutation(existing);
             if (updated is not null && updated.Id != id)
@@ -181,7 +182,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     private static async Task<T?> ReadDocumentAsync<T>(SqliteConnection connection, SqliteTransaction? transaction,
         string id, CancellationToken cancellationToken) where T : Entity
     {
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "SELECT json FROM documents WHERE type=$type AND id=$id";
         command.Parameters.AddWithValue("$type", typeof(T).Name);
@@ -193,7 +194,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     private static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
         StoredChange change, CancellationToken cancellationToken)
     {
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = change.Json is null
             ? "DELETE FROM documents WHERE type=$type AND id=$id"

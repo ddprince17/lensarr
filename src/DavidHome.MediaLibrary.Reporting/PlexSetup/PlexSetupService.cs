@@ -77,22 +77,27 @@ public sealed class PlexSetupService(PlexAccountClient client, PlexSetupSessions
                     session.AccountTokenCiphertext = _secrets.Protect(pin.AuthToken);
                 }
                 var resources = await _client.GetResourcesAsync(session.ClientIdentifier, _secrets.Unprotect(session.AccountTokenCiphertext), ct);
-                session.Servers = resources
-                    .Where(resource => resource is not null && resource.Owned &&
-                        resource.Provides.Split(',').Any(capability => capability.Trim().Equals("server", StringComparison.OrdinalIgnoreCase)) &&
-                        !string.IsNullOrWhiteSpace(resource.AccessToken) && !string.IsNullOrWhiteSpace(resource.ClientIdentifier))
-                    .DistinctBy(resource => resource.ClientIdentifier, StringComparer.Ordinal)
-                    .Select(resource => new PlexSetupServer(resource.ClientIdentifier, resource.Name, _secrets.Protect(resource.AccessToken!),
-                        resource.Connections.Where(address => address is not null && ValidAddress(address.Uri))
-                            .Select(address => address with { Uri = address.Uri.TrimEnd('/') })
-                            .OrderBy(address => address.Relay).ThenByDescending(address => address.Local)
-                            .ThenByDescending(address => address.Uri.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
-                            .DistinctBy(address => address.Uri, StringComparer.OrdinalIgnoreCase).ToArray()))
-                    .Where(server => server.Connections.Length > 0).OrderBy(server => server.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+                session.Servers =
+                [
+                    .. resources
+                        .Where(resource => resource is not null && resource.Owned &&
+                                           resource.Provides.Split(',').Any(capability => capability.Trim().Equals("server", StringComparison.OrdinalIgnoreCase)) &&
+                                           !string.IsNullOrWhiteSpace(resource.AccessToken) && !string.IsNullOrWhiteSpace(resource.ClientIdentifier))
+                        .DistinctBy(resource => resource.ClientIdentifier, StringComparer.Ordinal)
+                        .Select(resource => new PlexSetupServer(resource.ClientIdentifier, resource.Name, _secrets.Protect(resource.AccessToken!),
+                        [
+                            .. resource.Connections.Where(address => address is not null && ValidAddress(address.Uri))
+                                .Select(address => address with { Uri = address.Uri.TrimEnd('/') })
+                                .OrderBy(address => address.Relay).ThenByDescending(address => address.Local)
+                                .ThenByDescending(address => address.Uri.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
+                                .DistinctBy(address => address.Uri, StringComparer.OrdinalIgnoreCase)
+                        ]))
+                        .Where(server => server.Connections.Length > 0).OrderBy(server => server.Name, StringComparer.OrdinalIgnoreCase)
+                ];
             }
             _sessions.Get(owner, id); // Expiry or cancellation during an upstream call must still take effect.
             return new PlexSetupStatus("ready", session.ExpiresAt,
-                session.Servers.Select(server => new PlexServerChoice(server.Id, server.Name, server.Connections)).ToArray());
+                [.. session.Servers.Select(server => new PlexServerChoice(server.Id, server.Name, server.Connections))]);
         }
         finally
         {

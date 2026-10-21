@@ -13,11 +13,11 @@ internal static class ReportingReports
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = connection.BeginTransaction(deferred: true);
         var batch = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
             "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Cleanup batch not found.", 404);
-        using var command = ReportingDb.Command(connection, transaction, "");
+        await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = $"""
             SELECT *,{cursor.Columns} FROM reporting_people WHERE {cursor.Predicate(command)}
             AND ($person IS NULL AND json_extract(json,'$.reportEnabled')=1 OR id=$person)
@@ -47,6 +47,6 @@ internal static class ReportingReports
             """, ct, ("$people", personKeys), ("$titles", titleKeys)).ConfigureAwait(false);
         var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction, "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);
         var snapshot = new LibrarySnapshot(connections, [], titles, accounts, people.Items, [], [], requests, [], []);
-        return new(people.Items.Select(person => ReportService.Build(batch, person, snapshot)).ToArray(), people.HasMore, people.NextCursor, request.PageSize);
+        return new([.. people.Items.Select(person => ReportService.Build(batch, person, snapshot))], people.HasMore, people.NextCursor, request.PageSize);
     }
 }

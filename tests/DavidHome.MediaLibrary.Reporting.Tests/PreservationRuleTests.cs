@@ -70,7 +70,7 @@ public sealed class PreservationRuleTests
     [TestMethod]
     public void RulesHaveBoundedDepthAndSizeAndCannotMixOldAndNewRepresentations()
     {
-        var maximum = new MetadataRule { Expression = Group("all", Enumerable.Range(0, 99).Select(_ => Value("genre", "Anime")).ToArray()) };
+        var maximum = new MetadataRule { Expression = Group("all", [.. Enumerable.Range(0, 99).Select(_ => Value("genre", "Anime"))]) };
         ProtectionService.Validate(maximum, Vocabulary);
         var over = maximum with { Expression = maximum.Expression! with { Conditions = [.. maximum.Expression.Conditions, Value("tag", "Kids")] } };
         Assert.ThrowsException<ReportingException>(() => ProtectionService.Validate(over, Vocabulary));

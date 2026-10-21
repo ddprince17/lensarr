@@ -15,7 +15,7 @@ internal static class JellyfinMediaTypes
     };
 
     /// <summary>Excludes series containers from counters and playback while retaining individual movie and episode kinds.</summary>
-    internal static MediaKind[] Playable(string? collectionType) => Catalog(collectionType).Where(kind => kind != MediaKind.Series).ToArray();
+    internal static MediaKind[] Playable(string? collectionType) => [.. Catalog(collectionType).Where(kind => kind != MediaKind.Series)];
 
     /// <summary>Serializes supported BaseItemKind names in a stable order for the provider's comma-delimited query parameters.</summary>
     internal static string Filter(IEnumerable<MediaKind> kinds) => string.Join(',', kinds.Distinct().Order());

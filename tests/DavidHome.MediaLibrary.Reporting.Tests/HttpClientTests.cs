@@ -101,7 +101,7 @@ public sealed class HttpClientTests
     [TestMethod]
     public async Task CancellingAResponseBodyReadDisposesTheStreamAndLeavesTheClientUsable()
     {
-        using var stream = new BlockingReadStream();
+        await using var stream = new BlockingReadStream();
         var requests = 0;
         using var handler = new TestHttpHandler((request, ct) => Task.FromResult(++requests == 1
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) }

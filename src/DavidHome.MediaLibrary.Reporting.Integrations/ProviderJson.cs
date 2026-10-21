@@ -78,16 +78,19 @@ public static class ProviderJson
     /// <param name="e">The provider JSON object or array to inspect.</param>
     /// <param name="name">A display name or optional provider JSON property name.</param>
     /// <returns>Array elements, or an empty array when the property is absent or not an array.</returns>
-    public static JsonElement[] Array(this JsonElement e, string name) => e.Get(name).ValueKind == JsonValueKind.Array ? e.Get(name).EnumerateArray().ToArray() : [];
+    public static JsonElement[] Array(this JsonElement e, string name) => e.Get(name).ValueKind == JsonValueKind.Array ? [.. e.Get(name).EnumerateArray()] : [];
     /// <summary>Reads elements from a provider JSON array.</summary>
     /// <param name="e">The provider JSON object or array to inspect.</param>
     /// <returns>Reads elements from a provider JSON array.</returns>
-    public static JsonElement[] Elements(this JsonElement e) => e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().ToArray() : [];
+    public static JsonElement[] Elements(this JsonElement e) => e.ValueKind == JsonValueKind.Array ? [.. e.EnumerateArray()] : [];
     /// <summary>Reads nonempty string or named metadata values from an optional provider array.</summary>
     /// <param name="e">The provider JSON object or array to inspect.</param>
     /// <param name="name">A display name or optional provider JSON property name.</param>
     /// <returns>Reads nonempty string or named metadata values from an optional provider array.</returns>
-    public static string[] Strings(this JsonElement e, string name) => e.Array(name).Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()! : x.Text("tag", x.Text("name"))).Where(x => x.Length > 0).ToArray();
+    public static string[] Strings(this JsonElement e, string name) =>
+    [
+        .. e.Array(name).Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()! : x.Text("tag", x.Text("name"))).Where(x => x.Length > 0)
+    ];
     /// <summary>Reads a source timestamp in supported UTC epoch or date formats.</summary>
     /// <param name="e">The provider JSON object or array to inspect.</param>
     /// <param name="name">A display name or optional provider JSON property name.</param>

@@ -13,7 +13,7 @@ internal static class ReportingSyncHistory
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"""
             SELECT json_remove(json,'$.titles','$.people','$.technicalDetails') summary,{cursor.Columns} FROM documents WHERE type='SyncRun'
               AND julianday(json_extract(json,'$.queuedAt')) >= $after AND {cursor.Predicate(command)}

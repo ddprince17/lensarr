@@ -115,7 +115,7 @@ public sealed class ConnectionsController(
             if (backfill) c.ActivityHistoryVersion = 0;
             if (backfill || !c.ImportPlaybackReporting && input.ImportPlaybackReporting) c.PlaybackHistoryVersion = 0;
         }
-        c.LibraryIds = input.LibraryIds.Distinct().ToArray();
+        c.LibraryIds = [.. input.LibraryIds.Distinct()];
         c.StorageRoots = input.StorageRoots;
         c.HistoryReliableSince = input.HistoryReliableSince;
         c.DeletionEnabled = input.DeletionEnabled && c.Kind is ProviderKind.Plex or ProviderKind.Jellyfin;

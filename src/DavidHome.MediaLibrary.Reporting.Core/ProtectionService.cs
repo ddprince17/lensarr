@@ -47,16 +47,21 @@ public static class ProtectionService
     /// <param name="now">The current evaluation or observation timestamp.</param>
     /// <returns>Names of currently applicable preservation exceptions.</returns>
     public static string[] Reasons(CatalogTitle item, IEnumerable<Protection> protections, DateTimeOffset now) =>
-        protections.Where(x => x.ExpiresAt is null || x.ExpiresAt > now)
+    [
+        .. protections.Where(x => x.ExpiresAt is null || x.ExpiresAt > now)
             .Where(x => x.ItemKey == item.Key || x.ItemKey is not null && item.Aliases.Contains(x.ItemKey) ||
-                (x.ItemKeys ?? []).Any(key => key == item.Key || item.Aliases.Contains(key)) ||
-                x.Rule is not null && Matches(x.Rule, item)).Select(x => x.Name).ToArray();
+                        (x.ItemKeys ?? []).Any(key => key == item.Key || item.Aliases.Contains(key)) ||
+                        x.Rule is not null && Matches(x.Rule, item)).Select(x => x.Name)
+    ];
 
     /// <summary>Combines legacy single-title exceptions with explicit grouped title selections.</summary>
     /// <param name="protection">The saved preservation entry.</param>
     /// <returns>Distinct explicit title keys, including any legacy key.</returns>
-    public static string[] ItemKeys(Protection protection) => (protection.ItemKeys ?? [])
-        .Concat(protection.ItemKey is null ? [] : [protection.ItemKey]).Distinct().ToArray();
+    public static string[] ItemKeys(Protection protection) =>
+    [
+        .. (protection.ItemKeys ?? [])
+        .Concat(protection.ItemKey is null ? [] : [protection.ItemKey]).Distinct()
+    ];
 
     /// <summary>Extracts supported local metadata values for rule editing and AI interpretation.</summary>
     /// <param name="titles">Logical catalog titles supplying the supported metadata vocabulary.</param>
@@ -74,7 +79,7 @@ public static class ProtectionService
             LibraryNames = libraries.ToDictionary(source => source.ConnectionId + ":" + source.LibraryId,
                 source => duplicateNames.Contains(source.LibraryName) ? source.LibraryName + " · " + servers.GetValueOrDefault(source.ConnectionId, source.ConnectionId) : source.LibraryName)
         };
-        string[] All(Func<CatalogTitle, string[]> selector) => all.SelectMany(selector).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+        string[] All(Func<CatalogTitle, string[]> selector) => [.. all.SelectMany(selector).Distinct(StringComparer.OrdinalIgnoreCase).Order()];
     }
 
     /// <summary>Rejects empty rules, unsupported operators and values absent from the local vocabulary.</summary>

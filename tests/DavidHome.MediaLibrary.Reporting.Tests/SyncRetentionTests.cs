@@ -27,10 +27,9 @@ public sealed class SyncRetentionTests
         await using var fixture = new TestFixture(clock, days);
         await fixture.InitializeAsync();
         var cutoff = clock.Now.AddDays(-days);
-        await fixture.Store.WriteManyAsync(new[]
-        {
+        await fixture.Store.WriteManyAsync([
             Run("expired", "plex", cutoff.AddSeconds(-1)), Run("boundary", "plex", cutoff), Run("recent", "plex", cutoff.AddDays(1))
-        });
+        ]);
         await fixture.Store.WriteAsync(fixture.Movie("plex"));
         await fixture.Store.WriteAsync(new Person { Id = "person", Name = "Person" });
         await fixture.Store.WriteAsync(new PlayEvent { Id = "old-play", StartedAt = cutoff.AddYears(-2) });
@@ -51,12 +50,11 @@ public sealed class SyncRetentionTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         var now = DateTimeOffset.UtcNow;
-        await fixture.Store.WriteManyAsync(new[]
-        {
+        await fixture.Store.WriteManyAsync([
             Run("old", "plex", now.AddDays(-40)), Run("one", "plex", now.AddMinutes(-4)),
             Run("two", "jellyfin", now.AddMinutes(-3)), Run("three", "plex", now.AddMinutes(-2)) with { Status = SyncRunStatus.Failed },
             Run("four", "jellyfin", now.AddMinutes(-1))
-        });
+        ]);
 
         var page = await fixture.HistoryStore.ReadPageAsync(null, null, 2, 2, fixture.History.Cutoff, default);
         Assert.AreEqual(4, page.Total);
@@ -76,11 +74,10 @@ public sealed class SyncRetentionTests
         await fixture.InitializeAsync();
         var connection = fixture.Connection("plex");
         await fixture.Store.WriteAsync(connection);
-        await fixture.Store.WriteManyAsync(new[]
-        {
+        await fixture.Store.WriteManyAsync([
             Run("queued", "plex", fixture.Now) with { Status = SyncRunStatus.Queued, Stage = SyncRunStage.Queued },
             Run("running", "plex", fixture.Now) with { Status = SyncRunStatus.Running, Stage = SyncRunStage.Saving }
-        });
+        ]);
 
         await fixture.History.RecoverAsync(default);
 

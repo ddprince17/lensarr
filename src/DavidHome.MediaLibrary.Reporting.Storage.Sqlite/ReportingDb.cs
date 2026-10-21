@@ -24,29 +24,29 @@ internal static class ReportingDb
     internal static async Task ExecuteAsync(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        using var command = Command(connection, transaction, sql, parameters);
+        await using var command = Command(connection, transaction, sql, parameters);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     internal static async Task<T[]> ReadAsync<T>(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        using var command = Command(connection, transaction, sql, parameters);
+        await using var command = Command(connection, transaction, sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var rows = new List<T>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
             rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), ModelJson.Options)!);
-        return rows.ToArray();
+        return [.. rows];
     }
 
     internal static async Task<string[]> KeysAsync(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        using var command = Command(connection, transaction, sql, parameters);
+        await using var command = Command(connection, transaction, sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var rows = new List<string>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(reader.GetString(0));
-        return rows.ToArray();
+        return [.. rows];
     }
 
     internal static double Date(DateTimeOffset value) => value.ToUnixTimeMilliseconds() / 86400000.0 + 2440587.5;

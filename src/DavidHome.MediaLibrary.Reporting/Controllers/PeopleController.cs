@@ -102,7 +102,7 @@ public sealed class PeopleController(
         person.Email = string.IsNullOrWhiteSpace(input.Email) ? null : input.Email.Trim();
         person.NameOverridden = true;
         person.EmailOverridden = true;
-        person.AllowedLibraryIds = input.AllowedLibraryIds.Distinct().ToArray();
+        person.AllowedLibraryIds = [.. input.AllowedLibraryIds.Distinct()];
         person.ReportEnabled = input.ReportEnabled;
         person.LibraryAccessConfirmed = input.LibraryAccessConfirmed;
         await store.WriteAsync(person, ct);

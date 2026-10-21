@@ -22,7 +22,7 @@ public sealed class SyncStatus
     public bool AllConnectionsQueued => queued.Values.Contains("");
 
     /// <summary>The individual connections with queued import requests.</summary>
-    public string[] QueuedConnectionIds => queued.Values.Where(id => id.Length > 0).Distinct().ToArray();
+    public string[] QueuedConnectionIds => [.. queued.Values.Where(id => id.Length > 0).Distinct()];
 
     /// <summary>Tracks a queued import immediately, before the background worker starts it.</summary>
     /// <param name="connectionId">An individual connection identifier, or null for all enabled connections.</param>

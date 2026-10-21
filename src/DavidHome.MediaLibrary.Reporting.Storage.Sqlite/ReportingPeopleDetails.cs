@@ -38,19 +38,20 @@ internal static class ReportingPeopleDetails
                 WatchTime = scoped.WatchTime,
                 LastSuccessfulSync = server.LastSuccessfulSync,
                 NeedsAttention = server.Error is not null,
-                EvidenceProviders = providers.Select(kind => Enum.Parse<ProviderKind>(kind, true)).Order().ToArray()
+                EvidenceProviders = [.. providers.Select(kind => Enum.Parse<ProviderKind>(kind, true)).Order()]
             });
         }
-        using var command = ReportingDb.Command(connection, null, """
-            SELECT a.connection,count(*) FROM documents r JOIN reporting_accounts a ON a.connection=json_extract(r.json,'$.connectionId')
-              AND a.external=json_extract(r.json,'$.externalUserId') JOIN documents c ON c.type='Connection' AND c.id=a.connection
-            WHERE r.type='MediaRequest' AND a.person=$person AND json_extract(c.json,'$.enabled')=1 GROUP BY a.connection
-            """, ("$person", personId));
+
+        await using var command = ReportingDb.Command(connection, null, """
+                                                                        SELECT a.connection,count(*) FROM documents r JOIN reporting_accounts a ON a.connection=json_extract(r.json,'$.connectionId')
+                                                                          AND a.external=json_extract(r.json,'$.externalUserId') JOIN documents c ON c.type='Connection' AND c.id=a.connection
+                                                                        WHERE r.type='MediaRequest' AND a.person=$person AND json_extract(c.json,'$.enabled')=1 GROUP BY a.connection
+                                                                        """, ("$person", personId));
         var requests = new Dictionary<string, int>();
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false)) requests.Add(reader.GetString(0), reader.GetInt32(1));
         }
-        return new(person, history, sources.ToArray(), requests);
+        return new(person, history, [.. sources], requests);
     }
 }

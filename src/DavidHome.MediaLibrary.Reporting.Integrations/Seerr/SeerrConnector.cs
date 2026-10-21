@@ -64,7 +64,7 @@ public sealed class SeerrConnector(PlatformHttp http) : PlatformConnector(http)
                     Status = row.Text("status"),
                     RequestedAt = row.Date("createdAt"),
                     Is4K = row.Bool("is4k"),
-                    Seasons = row.Array("seasons").Select(x => x.ValueKind == System.Text.Json.JsonValueKind.Number ? x.GetInt32() : x.Int("seasonNumber")).Distinct().ToArray()
+                    Seasons = [.. row.Array("seasons").Select(x => x.ValueKind == System.Text.Json.JsonValueKind.Number ? x.GetInt32() : x.Int("seasonNumber")).Distinct()]
                 });
             }
             if (rows.Length < 100 || skip + rows.Length >= page.RootElement.Get("pageInfo").Int("results", int.MaxValue))
@@ -72,7 +72,7 @@ public sealed class SeerrConnector(PlatformHttp http) : PlatformConnector(http)
                 break;
             }
         }
-        return new ConnectorSnapshot { Probe = await ProbeAsync(c, ct).ConfigureAwait(false), Requests = requests, Users = users.Values.ToList() };
+        return new ConnectorSnapshot { Probe = await ProbeAsync(c, ct).ConfigureAwait(false), Requests = requests, Users = [.. users.Values] };
     }
 
     private static string NormalizeGuid(string raw) => Guid.TryParse(raw, out var id) ? id.ToString("N") : raw;

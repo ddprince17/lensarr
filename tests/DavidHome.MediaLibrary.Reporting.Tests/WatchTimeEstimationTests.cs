@@ -108,7 +108,7 @@ public sealed class WatchTimeEstimationTests
         Assert.AreEqual(2.5d, allPeople.Single().WatchHours);
         Assert.AreEqual(2, allPeople.Single().WatchTime.EstimatedPlays);
 
-        var disabled = snapshot with { Connections = snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false }).ToArray() };
+        var disabled = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
         var reported = WatchTimeService.Calculate(disabled, selected, Now);
         Assert.AreEqual(3d, reported.Hours);
         Assert.AreEqual(3d, reported.KnownHours);
@@ -129,7 +129,7 @@ public sealed class WatchTimeEstimationTests
         };
         if (measured)
         {
-            snapshot = snapshot with { Events = snapshot.Events.Select(play => play with { ActiveSeconds = 900 }).ToArray() };
+            snapshot = snapshot with { Events = [.. snapshot.Events.Select(play => play with { ActiveSeconds = 900 })] };
         }
         var time = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
         Assert.AreEqual(3d, time.Hours);
@@ -206,7 +206,7 @@ public sealed class WatchTimeEstimationTests
             StartedAt = fixture.Now.AddDays(-2),
             Evidence = EvidenceKind.NativeHistory
         };
-        await fixture.Store.WriteManyAsync(new[] { play, play with { Id = "old", ExternalEventId = "old", StartedAt = fixture.Now.AddDays(-400) } });
+        await fixture.Store.WriteManyAsync([play, play with { Id = "old", ExternalEventId = "old", StartedAt = fixture.Now.AddDays(-400) }]);
         await fixture.Store.WriteAsync(new ServerWatchTime
         {
             Id = "stats",
@@ -269,8 +269,8 @@ public sealed class WatchTimeEstimationTests
         var snapshot = Enable(Snapshot());
         snapshot = snapshot with
         {
-            Sources = snapshot.Sources.Select(source => source with { RuntimeSeconds = runtime }).ToArray(),
-            Events = snapshot.Events.Select(play => play with { RuntimeSeconds = runtime }).ToArray(),
+            Sources = [.. snapshot.Sources.Select(source => source with { RuntimeSeconds = runtime })],
+            Events = [.. snapshot.Events.Select(play => play with { RuntimeSeconds = runtime })],
             Counters = [new() { Id = "counter", ConnectionId = "plex", ExternalItemId = "movie", ExternalUserId = "1", PlayCount = 500 }]
         };
         var time = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
@@ -339,7 +339,7 @@ public sealed class WatchTimeEstimationTests
             Evidence = EvidenceKind.NativeHistory
         });
         var snapshot = await fixture.Catalog.ReadAsync();
-        var off = snapshot with { Connections = snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false }).ToArray() };
+        var off = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
         foreach (var maximum in new[] { 0, 1 })
         {
             var policy = new CleanupPolicy { MaximumPlays = maximum };
@@ -364,7 +364,9 @@ public sealed class WatchTimeEstimationTests
         Assert.AreEqual(1, viewer.GetProperty("watchTime").GetProperty("estimatedPlays").GetInt32());
     }
 
-    private static LibrarySnapshot Enable(LibrarySnapshot snapshot) => snapshot with { Connections = snapshot.Connections.Select(connection => connection with { EstimateWatchTime = true }).ToArray() };
+    private static LibrarySnapshot Enable(LibrarySnapshot snapshot) => snapshot with { Connections =
+        [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = true })]
+    };
 
     private static LibrarySnapshot Snapshot()
     {

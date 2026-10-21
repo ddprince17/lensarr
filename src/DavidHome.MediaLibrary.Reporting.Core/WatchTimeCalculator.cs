@@ -17,9 +17,12 @@ internal sealed class WatchTimeCalculator
         connections = snapshot.Connections.Where(connection => connection.Enabled).ToDictionary(connection => connection.Id);
         this.people = people ?? AnalyticsService.AccountPersonMap(snapshot);
         calculator = new SessionWatchTimeCalculator(snapshot);
-        snapshots = snapshot.WatchTimes.Where(total => connections.TryGetValue(total.ConnectionId, out var connection) &&
-            connection.Kind == ProviderKind.Plex && connection.ServerIdentity == total.ServerIdentity)
-            .GroupBy(total => total.ConnectionId).Select(group => group.OrderByDescending(total => total.ObservedAt).First()).ToArray();
+        snapshots =
+        [
+            .. snapshot.WatchTimes.Where(total => connections.TryGetValue(total.ConnectionId, out var connection) &&
+                                                  connection.Kind == ProviderKind.Plex && connection.ServerIdentity == total.ServerIdentity)
+                .GroupBy(total => total.ConnectionId).Select(group => group.OrderByDescending(total => total.ObservedAt).First())
+        ];
     }
 
     internal WatchTimeMetrics Calculate(PlayEvent[] selected, DateTimeOffset now, int? days = null, string? personId = null, string? mediaServerId = null)
@@ -32,8 +35,12 @@ internal sealed class WatchTimeCalculator
             (mediaServerId is null || play.MediaServerConnectionId == mediaServerId) &&
             (days is null || play.StartedAt >= now.AddDays(-days.Value)) &&
             (personId is null || people.GetValueOrDefault((play.ConnectionId, play.ExternalUserId)) == personId)).ToArray();
-        HashSet<string> estimatedServers = days is null ? scopedEvents.GroupBy(play => play.MediaServerConnectionId)
-            .Where(group => calculator.Calculate(group).EstimatedPlays > 0).Select(group => group.Key).ToHashSet() : [];
+        HashSet<string> estimatedServers = days is null ?
+            [
+                .. scopedEvents.GroupBy(play => play.MediaServerConnectionId)
+                    .Where(group => calculator.Calculate(group).EstimatedPlays > 0).Select(group => group.Key)
+            ]
+            : [];
         // An opted-in estimate stays primary; unscoped Plex totals remain a separate comparison.
         var applicable = days is null ? totals.Where(total => connections[total.Snapshot.ConnectionId].LibraryIds.Length == 0 &&
             !estimatedServers.Contains(total.Snapshot.ConnectionId)).ToArray() : [];

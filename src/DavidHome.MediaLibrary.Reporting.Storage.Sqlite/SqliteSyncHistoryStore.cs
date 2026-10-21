@@ -36,11 +36,11 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         const string filter = "type='SyncRun' AND julianday(json_extract(json, '$.queuedAt')) >= julianday($after) " +
             "AND ($connection IS NULL OR json_extract(json, '$.connectionId')=$connection) " +
             "AND ($status IS NULL OR json_extract(json, '$.status')=$status)";
-        using var count = connection.CreateCommand();
+        await using var count = connection.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM documents WHERE " + filter;
         Parameters(count, connectionId, status, notBefore);
         var total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.CommandText = "SELECT json_remove(json,'$.technicalDetails') FROM documents WHERE " + filter +
             " ORDER BY json_extract(json, '$.queuedAt') DESC, id DESC LIMIT $limit OFFSET $offset";
         Parameters(command, connectionId, status, notBefore);
@@ -55,7 +55,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT json_remove(json,'$.technicalDetails') FROM (
                 SELECT json, ROW_NUMBER() OVER (
@@ -75,7 +75,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.CommandText = "SELECT json FROM documents WHERE type='SyncRun' AND json_extract(json, '$.status') IN ('queued','running')";
         return await ReadAsync(command, ct).ConfigureAwait(false);
     }
@@ -86,7 +86,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = connection.CreateCommand();
+        await using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM documents WHERE type='SyncRun' AND julianday(json_extract(json, '$.queuedAt')) < julianday($before)";
         command.Parameters.AddWithValue("$before", before.ToString("O", CultureInfo.InvariantCulture));
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -107,6 +107,6 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         {
             results.Add(JsonSerializer.Deserialize<SyncRun>(reader.GetString(0), ModelJson.Options)!);
         }
-        return results.ToArray();
+        return [.. results];
     }
 }

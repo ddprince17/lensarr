@@ -26,7 +26,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
         var order = TitleOrder(request.Sort);
         var cursor = new ListingCursor(request, "titles", order);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = connection.BeginTransaction(deferred: true);
         var page = await TitlesPageAsync(connection, transaction, request, cursor, cancellationToken).ConfigureAwait(false);
         return page;
     }
@@ -46,8 +46,8 @@ public sealed class SqliteReportingQueries : IReportingQueries
             throw new ReportingException("Choose a valid activity and platform filter.");
         var cursor = new ListingCursor(request, "people:" + authorizedPersonId, order);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction(deferred: true);
-        using var command = ReportingDb.Command(connection, transaction, "");
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = "WITH " + (authorizedPersonId is null ? ReportingSql.Period : ReportingSql.ScopedPeriod(" AND person=$person")) + ReportingSql.People + $"""
             SELECT *,{cursor.Columns} FROM metrics WHERE {cursor.Predicate(command)}
             AND ($person IS NULL OR id=$person) AND ($search='' OR instr(search,$search)>0)
@@ -74,7 +74,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
         var enriched = new List<PersonMetrics>();
         foreach (var person in page.Items)
             enriched.Add(await EnrichPersonAsync(connection, transaction, person, request, cursor, cancellationToken).ConfigureAwait(false));
-        return page with { Items = enriched.ToArray() };
+        return page with { Items = [.. enriched] };
     }
 
     /// <inheritdoc />
@@ -82,7 +82,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
     {
         var cursor = new ListingCursor(request, "activity:" + personId, [new("started", true), new("id")]);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"""
             SELECT e.*,e.started AS seek0,e.id AS seek1,
               s.json source,t.json title_json,json_extract(c.json,'$.kind') provider,json_extract(m.json,'$.kind') media_server
@@ -120,7 +120,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
     {
         var cursor = new ListingCursor(request, "title-picker", [new("name"), new("coalesce(year,-1)"), new("id")]);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         var terms = (request.Search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var search = new List<string>();
         for (var index = 0; index < terms.Length; index++)
@@ -155,13 +155,13 @@ public sealed class SqliteReportingQueries : IReportingQueries
     public async Task<bool> CanReadArtworkAsync(string key, string? personId, bool administrator, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, """
-            SELECT EXISTS(SELECT 1 FROM reporting_posters WHERE key=$key) OR EXISTS(
-              SELECT 1 FROM documents u JOIN reporting_accounts a ON a.account=u.id
-              JOIN documents c ON c.type='Connection' AND c.id=a.connection
-              WHERE u.type='ExternalUser' AND json_extract(u.json,'$.avatarImage.key')=$key
-                AND json_extract(c.json,'$.enabled')=1 AND ($admin OR a.person=$person))
-            """, ("$key", key), ("$person", personId), ("$admin", administrator));
+        await using var command = ReportingDb.Command(connection, null, """
+                                                                        SELECT EXISTS(SELECT 1 FROM reporting_posters WHERE key=$key) OR EXISTS(
+                                                                          SELECT 1 FROM documents u JOIN reporting_accounts a ON a.account=u.id
+                                                                          JOIN documents c ON c.type='Connection' AND c.id=a.connection
+                                                                          WHERE u.type='ExternalUser' AND json_extract(u.json,'$.avatarImage.key')=$key
+                                                                            AND json_extract(c.json,'$.enabled')=1 AND ($admin OR a.person=$person))
+                                                                        """, ("$key", key), ("$person", personId), ("$admin", administrator));
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
@@ -203,7 +203,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
     internal static async Task<CursorPage<TitleMetrics>> TitlesPageAsync(SqliteConnection connection, SqliteTransaction transaction,
         ListingRequest request, ListingCursor cursor, CancellationToken ct)
     {
-        using var command = ReportingDb.Command(connection, transaction, "");
+        await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = "WITH " + ReportingSql.Period + ReportingSql.Titles + $"""
             SELECT *,{cursor.Columns} FROM metrics WHERE {cursor.Predicate(command)} AND ($search='' OR instr(name,$search)>0)
             AND ($kind='' OR kind=$kind) ORDER BY {cursor.OrderBy} LIMIT $limit
@@ -223,11 +223,14 @@ public sealed class SqliteReportingQueries : IReportingQueries
         }
         return page with
         {
-            Items = page.Items.Select(metric => metric with
-            {
-                HistoryReliable = metric.Item.Sources.All(source => connections.TryGetValue(source.ConnectionId, out var c) && c.Error is null &&
-                    c.LastSuccessfulSync is not null && c.HistoryReliableSince <= cursor.AsOf.AddDays(-365))
-            }).ToArray()
+            Items =
+            [
+                .. page.Items.Select(metric => metric with
+                {
+                    HistoryReliable = metric.Item.Sources.All(source => connections.TryGetValue(source.ConnectionId, out var c) && c.Error is null &&
+                                                                        c.LastSuccessfulSync is not null && c.HistoryReliableSince <= cursor.AsOf.AddDays(-365))
+                })
+            ]
         };
     }
 
@@ -250,15 +253,15 @@ public sealed class SqliteReportingQueries : IReportingQueries
         var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction, """
             SELECT DISTINCT u.json FROM reporting_accounts a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account WHERE a.person=$id ORDER BY u.id
             """, ct, ("$id", person.Person.Id)).ConfigureAwait(false);
-        using var favorites = ReportingDb.Command(connection, transaction, "WITH " + ReportingSql.ScopedPeriod(" AND person=$person") + """
-            , watched AS (SELECT p.title,sum(records) count FROM period p JOIN reporting_titles t ON t.id=p.title WHERE p.person=$person GROUP BY p.title),
-            favorites AS (
-              SELECT title,count FROM watched UNION ALL
-              SELECT c.title,sum(c.plays) FROM reporting_counters c JOIN reporting_titles t ON t.id=c.title
-              WHERE NOT EXISTS(SELECT 1 FROM watched) AND c.person=$person AND c.enabled=1 AND c.plays>0 GROUP BY c.title
-            ), ranked AS (SELECT t.json,t.kind,row_number() OVER(PARTITION BY t.kind ORDER BY f.count DESC,t.id) rank FROM favorites f JOIN reporting_titles t ON t.id=f.title)
-            SELECT json,kind,(SELECT count(*) FROM watched) watched FROM ranked WHERE rank=1
-            """);
+        await using var favorites = ReportingDb.Command(connection, transaction, "WITH " + ReportingSql.ScopedPeriod(" AND person=$person") + """
+                                                                                                                                              , watched AS (SELECT p.title,sum(records) count FROM period p JOIN reporting_titles t ON t.id=p.title WHERE p.person=$person GROUP BY p.title),
+                                                                                                                                              favorites AS (
+                                                                                                                                                SELECT title,count FROM watched UNION ALL
+                                                                                                                                                SELECT c.title,sum(c.plays) FROM reporting_counters c JOIN reporting_titles t ON t.id=c.title
+                                                                                                                                                WHERE NOT EXISTS(SELECT 1 FROM watched) AND c.person=$person AND c.enabled=1 AND c.plays>0 GROUP BY c.title
+                                                                                                                                              ), ranked AS (SELECT t.json,t.kind,row_number() OVER(PARTITION BY t.kind ORDER BY f.count DESC,t.id) rank FROM favorites f JOIN reporting_titles t ON t.id=f.title)
+                                                                                                                                              SELECT json,kind,(SELECT count(*) FROM watched) watched FROM ranked WHERE rank=1
+                                                                                                                                              """);
         cursor.AddPeriod(favorites, request);
         favorites.Parameters.AddWithValue("$person", person.Person.Id);
         string? movie = null, series = null;
@@ -318,7 +321,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
             items.Add(map(reader));
             boundary = cursor.Boundary(reader);
         }
-        return new(items.ToArray(), more, more ? cursor.Encode(boundary!) : null, request.PageSize);
+        return new([.. items], more, more ? cursor.Encode(boundary!) : null, request.PageSize);
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)

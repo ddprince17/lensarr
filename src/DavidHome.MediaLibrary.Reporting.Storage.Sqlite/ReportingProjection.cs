@@ -140,7 +140,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 (item.Kind == MediaKind.Movie ? leaf.Id == root.Id : leaf.SeriesExternalId == root.ExternalId))
             .SelectMany(leaf => leaf.Files).Select(file => AssetIdentity.Key(connectionMap[root.ConnectionId], file, out _)).ToHashSet()).ToArray();
         var overlaps = sets.Any(a => sets.Any(b => a.Overlaps(b) && !a.SetEquals(b)));
-        var metadata = item with { Sources = item.Sources.Select(source => source with { Files = [] }).ToArray(), Leaves = [], AssetKeys = [] };
+        var metadata = item with { Sources = [.. item.Sources.Select(source => source with { Files = [] })], Leaves = [], AssetKeys = [] };
         await ReportingDb.ExecuteAsync(connection, transaction, """
             INSERT INTO reporting_titles(id,json,name,search,kind,year,added,size,partial_overlap)
             VALUES($id,$json,$name,$search,$kind,$year,$added,$size,$overlap)
@@ -188,12 +188,12 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         string afterServer = "", afterItem = "";
         while (true)
         {
-            using var command = ReportingDb.Command(connection, transaction, """
-                SELECT server,item FROM (
-                  SELECT json_extract(json,'$.mediaServerConnectionId') server,json_extract(json,'$.externalItemId') item FROM documents WHERE type='PlayEvent'
-                  UNION SELECT server,item FROM reporting_events
-                ) WHERE (server,item)>($server,$item) ORDER BY server,item LIMIT 128
-                """, ("$server", afterServer), ("$item", afterItem));
+            await using var command = ReportingDb.Command(connection, transaction, """
+                                                                                   SELECT server,item FROM (
+                                                                                     SELECT json_extract(json,'$.mediaServerConnectionId') server,json_extract(json,'$.externalItemId') item FROM documents WHERE type='PlayEvent'
+                                                                                     UNION SELECT server,item FROM reporting_events
+                                                                                   ) WHERE (server,item)>($server,$item) ORDER BY server,item LIMIT 128
+                                                                                   """, ("$server", afterServer), ("$item", afterItem));
             var batch = new List<(string Server, string Item)>();
             await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
             {
@@ -247,10 +247,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_events WHERE server=$server AND item=$item AND NOT EXISTS(SELECT 1 FROM reporting_selection s WHERE s.id=reporting_events.id);
             """, ct, ("$server", serverId), ("$item", itemId)).ConfigureAwait(false);
-        using var selected = ReportingDb.Command(connection, transaction, """
-            SELECT s.id,s.json FROM reporting_selection s LEFT JOIN reporting_events e ON e.id=s.id
-            WHERE $force OR e.id IS NULL OR e.json<>s.json ORDER BY s.id
-            """, ("$force", force));
+        await using var selected = ReportingDb.Command(connection, transaction, """
+                                                                                SELECT s.id,s.json FROM reporting_selection s LEFT JOIN reporting_events e ON e.id=s.id
+                                                                                WHERE $force OR e.id IS NULL OR e.json<>s.json ORDER BY s.id
+                                                                                """, ("$force", force));
         // SQLite performs precedence and session grouping; only one history record is deserialized at a time.
         await using (var reader = await selected.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
@@ -327,16 +327,16 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction, """
                 SELECT DISTINCT d.json FROM reporting_accounts a JOIN documents d ON d.type='ExternalUser' AND d.id=a.account WHERE a.person=$id ORDER BY d.id
                 """, ct, ("$id", id)).ConfigureAwait(false);
-        using var evidence = ReportingDb.Command(connection, transaction, """
-                SELECT EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents e ON e.type='PlayEvent'
-                  AND json_extract(e.json,'$.connectionId')=a.connection AND json_extract(e.json,'$.externalUserId')=a.external WHERE a.person=$id)
-                OR EXISTS(SELECT 1 FROM reporting_counters WHERE person=$id AND (plays>0 OR last IS NOT NULL OR resume=1))
-                OR EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents r ON r.type='MediaRequest'
-                  AND json_extract(r.json,'$.connectionId')=a.connection AND json_extract(r.json,'$.externalUserId')=a.external WHERE a.person=$id)
-                OR EXISTS(SELECT 1 FROM documents w,json_each(w.json,'$.users') u JOIN reporting_accounts a
-                  ON a.connection=json_extract(w.json,'$.connectionId') AND a.external=json_extract(u.value,'$.externalUserId')
-                  WHERE w.type='ServerWatchTime' AND a.person=$id AND (json_extract(u.value,'$.movieSeconds')>0 OR json_extract(u.value,'$.seriesSeconds')>0))
-                """, ("$id", id));
+        await using var evidence = ReportingDb.Command(connection, transaction, """
+                                                                                SELECT EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents e ON e.type='PlayEvent'
+                                                                                  AND json_extract(e.json,'$.connectionId')=a.connection AND json_extract(e.json,'$.externalUserId')=a.external WHERE a.person=$id)
+                                                                                OR EXISTS(SELECT 1 FROM reporting_counters WHERE person=$id AND (plays>0 OR last IS NOT NULL OR resume=1))
+                                                                                OR EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents r ON r.type='MediaRequest'
+                                                                                  AND json_extract(r.json,'$.connectionId')=a.connection AND json_extract(r.json,'$.externalUserId')=a.external WHERE a.person=$id)
+                                                                                OR EXISTS(SELECT 1 FROM documents w,json_each(w.json,'$.users') u JOIN reporting_accounts a
+                                                                                  ON a.connection=json_extract(w.json,'$.connectionId') AND a.external=json_extract(u.value,'$.externalUserId')
+                                                                                  WHERE w.type='ServerWatchTime' AND a.person=$id AND (json_extract(u.value,'$.movieSeconds')>0 OR json_extract(u.value,'$.seriesSeconds')>0))
+                                                                                """, ("$id", id));
         var hasEvidence = Convert.ToInt64(await evidence.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0;
         var visible = ImportedPerson.IsVisible(person, accounts, hasEvidence);
         var display = person with { Name = ImportedPerson.DisplayName(person, accounts) };

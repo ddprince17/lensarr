@@ -27,13 +27,16 @@ public static class PreservationTitles
         var identities = snapshot.Identities.SelectMany(identity => identity.Aliases.Append(identity.Id).Select(key => (key, identity)))
             .GroupBy(entry => entry.key).ToDictionary(group => group.Key, group => group.First().identity);
         var sources = snapshot.Sources.ToDictionary(item => item.Id);
-        return keys.Distinct().Select(key =>
-        {
-            if (available.TryGetValue(key, out var title)) return new PreservationTitle(title.Key, title.Title, title.Kind, title.Year, true);
-            var identity = identities.GetValueOrDefault(key);
-            var source = identity?.SourceItemIds.Select(id => sources.GetValueOrDefault(id)).FirstOrDefault(item => item is not null);
-            return new PreservationTitle(identity?.Id ?? key, source?.Title ?? "Unavailable title", source?.Kind ?? identity?.Kind, source?.Year, false);
-        }).DistinctBy(title => title.Key).ToArray();
+        return
+        [
+            .. keys.Distinct().Select(key =>
+            {
+                if (available.TryGetValue(key, out var title)) return new PreservationTitle(title.Key, title.Title, title.Kind, title.Year, true);
+                var identity = identities.GetValueOrDefault(key);
+                var source = identity?.SourceItemIds.Select(id => sources.GetValueOrDefault(id)).FirstOrDefault(item => item is not null);
+                return new PreservationTitle(identity?.Id ?? key, source?.Title ?? "Unavailable title", source?.Kind ?? identity?.Kind, source?.Year, false);
+            }).DistinctBy(title => title.Key)
+        ];
     }
 
     /// <summary>Resolves selections from an existing complete reporting snapshot.</summary>

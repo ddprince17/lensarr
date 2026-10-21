@@ -52,7 +52,7 @@ public sealed class ListingSafetyTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        var source = fixture.Movie("plex") with { RuntimeSeconds = 7200, Files = Enumerable.Range(0, 70).Select(i => new MediaFile($"/movies/film/{i}.mkv", 1000)).ToList() };
+        var source = fixture.Movie("plex") with { RuntimeSeconds = 7200, Files = [.. Enumerable.Range(0, 70).Select(i => new MediaFile($"/movies/film/{i}.mkv", 1000))] };
         await fixture.SeedAsync(source);
         await fixture.Store.WriteAsync(new Person { Id = "viewer", Name = "Viewer" });
         await fixture.Store.WriteAsync(new ExternalUser { Id = "account", ConnectionId = "plex", ExternalId = "user", PersonId = "viewer" });

@@ -44,7 +44,7 @@ public sealed class PersonActivityService(AnalyticsService analytics)
                 ConnectionId = connection.Id,
                 Name = connection.Name,
                 Provider = connection.Kind,
-                EvidenceProviders = selected.Select(play => connections[play.ConnectionId].Kind).Distinct().Order().ToArray(),
+                EvidenceProviders = [.. selected.Select(play => connections[play.ConnectionId].Kind).Distinct().Order()],
                 RecordedPlays = selected.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds) +
                     selected.Count(play => play.Evidence == EvidenceKind.NativeHistory),
                 WatchTime = duration.Calculate(selected, now, days, personId, connection.Id),

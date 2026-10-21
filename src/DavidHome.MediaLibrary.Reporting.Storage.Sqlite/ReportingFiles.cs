@@ -12,7 +12,7 @@ internal static class ReportingFiles
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"""
             WITH inventory AS (
               SELECT s.id source,CAST(f.key AS INTEGER) file_index,f.value json FROM reporting_items i JOIN documents s ON s.type='SourceItem' AND s.id=i.id,

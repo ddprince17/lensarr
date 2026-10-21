@@ -37,8 +37,11 @@ public sealed class CatalogService(IReportingStore store)
                 continue;
             }
             var parentIds = roots.Select(source => (source.ConnectionId, (string?)source.ExternalId)).Distinct();
-            var leaves = identity.Kind == MediaKind.Movie ? roots : parentIds.SelectMany(parent => episodes[parent])
-                .OrderBy(source => source.Id, StringComparer.Ordinal).ToArray();
+            var leaves = identity.Kind == MediaKind.Movie ? roots :
+            [
+                .. parentIds.SelectMany(parent => episodes[parent])
+                    .OrderBy(source => source.Id, StringComparer.Ordinal)
+            ];
             var files = leaves.SelectMany(item => item.Files.Select(file =>
             {
                 var key = AssetIdentity.Key(connectionMap[item.ConnectionId], file, out var mapped);
@@ -60,26 +63,29 @@ public sealed class CatalogService(IReportingStore store)
                 Year = roots.First().Year,
                 Sources = roots,
                 Leaves = leaves,
-                Genres = allItems.SelectMany(x => x.Genres).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray(),
-                Tags = allItems.SelectMany(x => x.Tags).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray(),
-                Collections = roots.SelectMany(x => x.Collections).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray(),
-                Ratings = roots.Select(x => x.ContentRating).Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().Distinct().ToArray(),
-                LibraryIds = roots.Select(x => x.ConnectionId + ":" + x.LibraryId).Distinct().ToArray(),
+                Genres = [.. allItems.SelectMany(x => x.Genres).Distinct(StringComparer.OrdinalIgnoreCase).Order()],
+                Tags = [.. allItems.SelectMany(x => x.Tags).Distinct(StringComparer.OrdinalIgnoreCase).Order()],
+                Collections = [.. roots.SelectMany(x => x.Collections).Distinct(StringComparer.OrdinalIgnoreCase).Order()],
+                Ratings = [.. roots.Select(x => x.ContentRating).Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().Distinct()],
+                LibraryIds = [.. roots.Select(x => x.ConnectionId + ":" + x.LibraryId).Distinct()],
                 FirstAvailableAt = sourceDates.Length > 0 ? sourceDates.Min() : null,
                 FirstObservedAt = allItems.Min(x => x.FirstObservedAt),
                 LatestAddedAt = allItems.Max(x => x.SourceAddedAt ?? x.FirstObservedAt),
                 EstimatedBytes = groups.Length == 0 || groups.Any(x => x.All(f => f.File.SizeBytes is null)) ? null :
                     groups.Sum(x => x.Max(f => f.File.SizeBytes ?? 0)),
-                AssetKeys = groups.Select(x => x.Key).Order().ToArray(),
+                AssetKeys = [.. groups.Select(x => x.Key).Order()],
                 SharedAssetsVerified = files.Length > 0 && consistent && metadataConsistent && files.All(x => !x.Key.StartsWith("unknown:")) &&
                     (!multiServer || files.All(x => x.Mapped)),
-                Fingerprint = Identity.For(allItems.Select(x => Identity.For(x.Id, x.Kind.ToString(), x.LibraryId, x.SeriesExternalId ?? "",
-                    x.Title, x.Year?.ToString() ?? "", x.SourceAddedAt?.ToString("O") ?? "",
-                    string.Join('|', x.ProviderIds.OrderBy(p => p.Key).Select(p => p.Key.ToLowerInvariant() + "=" + p.Value)))).Order().Concat(
-                    files.Select(x => $"{x.Item.Id}|{x.Key}|{x.File.SizeBytes}").Order()).ToArray())
+                Fingerprint = Identity.For([
+                    .. allItems.Select(x => Identity.For(x.Id, x.Kind.ToString(), x.LibraryId, x.SeriesExternalId ?? "",
+                        x.Title, x.Year?.ToString() ?? "", x.SourceAddedAt?.ToString("O") ?? "",
+                        string.Join('|', x.ProviderIds.OrderBy(p => p.Key).Select(p => p.Key.ToLowerInvariant() + "=" + p.Value)))).Order(),
+
+                    .. files.Select(x => $"{x.Item.Id}|{x.Key}|{x.File.SizeBytes}").Order()
+                ])
             });
         }
-        return new CatalogSnapshot(connections, sources, titles.OrderBy(x => x.Title).ToArray(), identities);
+        return new CatalogSnapshot(connections, sources, [.. titles.OrderBy(x => x.Title)], identities);
     }
 
     /// <summary>Reads the complete catalog, playback evidence, people and workflow provenance.</summary>

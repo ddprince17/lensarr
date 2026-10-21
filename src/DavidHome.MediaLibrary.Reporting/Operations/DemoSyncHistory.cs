@@ -51,9 +51,12 @@ public static class DemoSyncHistory
                     Requests = requests.Count(request => request.ConnectionId == connection.Id),
                     CommunitySnapshots = connection.Kind == ProviderKind.Wizarr ? 1 : 0
                 },
-                Titles = sourceItems.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series).Take(100)
-                    .Select(item => new SyncedTitle(item.Id, item.Title, item.Kind, false)).ToArray(),
-                People = accounts.DistinctBy(user => user.PersonId).Take(100).Select(user => new SyncedPerson(user.PersonId!, user.Name, false)).ToArray(),
+                Titles =
+                [
+                    .. sourceItems.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series).Take(100)
+                        .Select(item => new SyncedTitle(item.Id, item.Title, item.Kind, false))
+                ],
+                People = [.. accounts.DistinctBy(user => user.PersonId).Take(100).Select(user => new SyncedPerson(user.PersonId!, user.Name, false))],
                 Warnings = ["Simulated demo import. No external provider was contacted."]
             });
         }

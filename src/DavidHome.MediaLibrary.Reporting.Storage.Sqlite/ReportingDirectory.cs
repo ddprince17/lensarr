@@ -12,7 +12,7 @@ internal static class ReportingDirectory
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"SELECT *,{cursor.Columns} FROM reporting_people WHERE visible=1 AND {cursor.Predicate(command)} AND ($search='' OR instr(search,$search)>0) ORDER BY {cursor.OrderBy} LIMIT $limit";
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
@@ -26,7 +26,7 @@ internal static class ReportingDirectory
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"""
             WITH choices AS (
               SELECT u.id,u.json,upper(json_extract(u.json,'$.name')) name,a.person,

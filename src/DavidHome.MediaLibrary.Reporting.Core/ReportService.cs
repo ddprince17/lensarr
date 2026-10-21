@@ -66,7 +66,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             warnings.Add("No linked Seerr account. Review account matching before sending this report.");
         }
         return new RecipientReport(batch.Id, person.Id, person.Name, person.Email, batch.DeleteAfter,
-            requested.ToArray(), other.ToArray(), warnings.ToArray());
+            [.. requested], [.. other], [.. warnings]);
     }
 
     /// <summary>Builds current entitled recipient previews without sending or queuing notices.</summary>
@@ -77,8 +77,11 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     {
         var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        return snapshot.People.Where(x => x.MergedIntoId is null && x.ReportEnabled)
-            .Select(x => Build(batch, x, snapshot)).ToArray();
+        return
+        [
+            .. snapshot.People.Where(x => x.MergedIntoId is null && x.ReportEnabled)
+                .Select(x => Build(batch, x, snapshot))
+        ];
     }
 
     /// <summary>Queues one stable delivery per approved plan revision and captured recipient.</summary>

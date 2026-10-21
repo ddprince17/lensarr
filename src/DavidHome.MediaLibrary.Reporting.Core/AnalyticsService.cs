@@ -84,10 +84,13 @@ public sealed class AnalyticsService
                     SameViewer(r, x) && Overlaps(r, x)))
                 .Where(x => !observed.Any(o => (!jellyfin || ValidDuration(o)) && o.ExternalItemId == x.ExternalItemId && SameViewer(o, x) && Overlaps(o, x))));
         }
-        return result
-            .GroupBy(x => Identity.For(x.MediaServerConnectionId, x.ExternalItemId, x.ExternalUserId,
-                x.SessionGroupId ?? x.ExternalEventId, x.Evidence.ToString()))
-            .Select(x => x.OrderByDescending(e => e.ActiveSeconds ?? -1).ThenByDescending(e => e.EndedAt).First()).ToArray();
+        return
+        [
+            .. result
+                .GroupBy(x => Identity.For(x.MediaServerConnectionId, x.ExternalItemId, x.ExternalUserId,
+                    x.SessionGroupId ?? x.ExternalEventId, x.Evidence.ToString()))
+                .Select(x => x.OrderByDescending(e => e.ActiveSeconds ?? -1).ThenByDescending(e => e.EndedAt).First())
+        ];
     }
 
     private static bool Overlaps(PlayEvent a, PlayEvent b)
@@ -115,8 +118,11 @@ public sealed class AnalyticsService
         var history = snapshot.Events.Where(play => personId is null || index.PersonFor(play) == personId).ToLookup(index.TitleFor);
         var counters = snapshot.Counters.Where(counter => personId is null || index.PersonFor(counter) == personId).ToLookup(index.TitleFor);
         var calculator = new TitleMetricsCalculator(snapshot, index);
-        return snapshot.Titles.Select(item => calculator.Calculate(item, selected[item.Key].ToArray(), history[item.Key].ToArray(),
-            counters[item.Key].ToArray(), settings, now, days)).ToArray();
+        return
+        [
+            .. snapshot.Titles.Select(item => calculator.Calculate(item, [.. selected[item.Key]], [.. history[item.Key]],
+                [.. counters[item.Key]], settings, now, days))
+        ];
     }
 
     /// <summary>Computes every viewer of one title in a single evidence pass instead of recomputing the library for each person.</summary>
@@ -139,22 +145,25 @@ public sealed class AnalyticsService
         var counters = snapshot.Counters.Where(counter => index.TitleFor(counter) == key).ToLookup(index.PersonFor);
         var accounts = snapshot.Users.ToLookup(account => account.PersonId);
         var calculator = new TitleMetricsCalculator(snapshot, index);
-        return snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
-        {
-            var metric = calculator.Calculate(item, events[person.Id].ToArray(), history[person.Id].ToArray(),
-                counters[person.Id].ToArray(), settings, now, days);
-            return new TitleViewerMetrics
-            {
-                Id = person.Id,
-                Name = ImportedPerson.DisplayName(person, accounts[person.Id].ToArray()),
-                Plays = metric.Plays,
-                NativeHistoryPlays = metric.NativeHistoryPlays,
-                ProviderPlayCount = metric.ProviderPlayCount,
-                WatchTime = metric.WatchTime,
-                LastPlayedAt = metric.LastPlayedAt
-            };
-        }).Where(viewer => viewer.Plays > 0 || viewer.NativeHistoryPlays > 0 || viewer.ProviderPlayCount > 0 || viewer.LastPlayedAt.HasValue)
-            .OrderByDescending(viewer => viewer.RecordedPlays).ThenByDescending(viewer => viewer.ProviderPlayCount).ToArray();
+        return
+        [
+            .. snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
+                {
+                    var metric = calculator.Calculate(item, [.. events[person.Id]], [.. history[person.Id]],
+                        [.. counters[person.Id]], settings, now, days);
+                    return new TitleViewerMetrics
+                    {
+                        Id = person.Id,
+                        Name = ImportedPerson.DisplayName(person, [.. accounts[person.Id]]),
+                        Plays = metric.Plays,
+                        NativeHistoryPlays = metric.NativeHistoryPlays,
+                        ProviderPlayCount = metric.ProviderPlayCount,
+                        WatchTime = metric.WatchTime,
+                        LastPlayedAt = metric.LastPlayedAt
+                    };
+                }).Where(viewer => viewer.Plays > 0 || viewer.NativeHistoryPlays > 0 || viewer.ProviderPlayCount > 0 || viewer.LastPlayedAt.HasValue)
+                .OrderByDescending(viewer => viewer.RecordedPlays).ThenByDescending(viewer => viewer.ProviderPlayCount)
+        ];
     }
 
     /// <summary>Computes preferences and activity for each canonical person with explicit evidence labels.</summary>
@@ -181,38 +190,43 @@ public sealed class AnalyticsService
             .Concat(snapshot.Requests.Select(request => actualAccounts.GetValueOrDefault((request.ConnectionId, request.ExternalUserId))))
             .OfType<string>().ToHashSet();
         var watchTime = new WatchTimeCalculator(snapshot, index.People);
-        return snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
-        {
-            var linkedAccounts = accounts[person.Id].ToArray();
-            var identityAccounts = linkedAccounts.Length > 0 ? linkedAccounts : originalAccounts[person.Id].ToArray();
-            if (!ImportedPerson.IsVisible(person, identityAccounts, evidence.Contains(person.Id))) return null;
-            var plays = events[person.Id].ToArray();
-            var userCounters = counters[person.Id].ToArray();
-            var titlePlays = plays.Select(index.TitleFor).OfType<string>().GroupBy(key => key)
-                .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Count()))
-                .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
-            var counterTitles = userCounters.Where(counter => index.TitleFor(counter) is not null).GroupBy(counter => index.TitleFor(counter)!)
-                .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Sum(counter => counter.PlayCount)))
-                .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
-            var favorites = titlePlays.Length > 0 ? titlePlays : counterTitles;
-            var last = plays.Select(play => (DateTimeOffset?)play.StartedAt).Concat(userCounters.Select(counter => counter.LastPlayedAt)).Where(date => date.HasValue).ToArray();
-            return new PersonMetrics
-            {
-                Person = person with { Name = ImportedPerson.DisplayName(person, linkedAccounts) },
-                Plays = plays.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds),
-                NativeHistoryPlays = plays.Count(play => play.Evidence == EvidenceKind.NativeHistory),
-                ProviderPlayCount = days is null && userCounters.Length > 0 ? userCounters.Sum(counter => counter.PlayCount) : null,
-                FavoriteBasis = favorites.Length == 0 ? "awaiting watch history" : titlePlays.Length > 0 ?
-                    plays.All(play => play.Evidence == EvidenceKind.NativeHistory) ? "native watch records" : "recorded sessions" : "provider counters (all time)",
-                WatchTime = watchTime.Calculate(plays, now, days, person.Id),
-                UniqueTitles = titlePlays.Select(row => row.Title!.Key).Concat(userCounters
-                    .Where(counter => days is null || counter.LastPlayedAt >= now.AddDays(-days.Value)).Select(index.TitleFor).OfType<string>()).Distinct().Count(),
-                FavoriteMovie = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Movie).Title?.Title,
-                FavoriteSeries = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Series).Title?.Title,
-                LastPlayedAt = last.Length == 0 ? null : last.Max(),
-                Accounts = linkedAccounts
-            };
-        }).OfType<PersonMetrics>().OrderByDescending(person => person.RecordedPlays).ThenByDescending(person => person.WatchHours)
-            .ThenByDescending(person => person.NativeHistoryPlays).ThenByDescending(person => person.ProviderPlayCount).ToArray();
+        return
+        [
+            .. snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
+                {
+                    var linkedAccounts = accounts[person.Id].ToArray();
+                    var identityAccounts = linkedAccounts.Length > 0 ? linkedAccounts : [.. originalAccounts[person.Id]];
+                    if (!ImportedPerson.IsVisible(person, identityAccounts, evidence.Contains(person.Id))) return null;
+                    var plays = events[person.Id].ToArray();
+                    var userCounters = counters[person.Id].ToArray();
+                    var titlePlays = plays.Select(index.TitleFor).OfType<string>().GroupBy(key => key)
+                        .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Count()))
+                        .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
+                    var counterTitles = userCounters.Where(counter => index.TitleFor(counter) is not null).GroupBy(counter => index.TitleFor(counter)!)
+                        .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Sum(counter => counter.PlayCount)))
+                        .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
+                    var favorites = titlePlays.Length > 0 ? titlePlays : counterTitles;
+                    var last = plays.Select(play => (DateTimeOffset?)play.StartedAt).Concat(userCounters.Select(counter => counter.LastPlayedAt)).Where(date => date.HasValue)
+                        .ToArray();
+                    return new PersonMetrics
+                    {
+                        Person = person with { Name = ImportedPerson.DisplayName(person, linkedAccounts) },
+                        Plays = plays.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds),
+                        NativeHistoryPlays = plays.Count(play => play.Evidence == EvidenceKind.NativeHistory),
+                        ProviderPlayCount = days is null && userCounters.Length > 0 ? userCounters.Sum(counter => counter.PlayCount) : null,
+                        FavoriteBasis = favorites.Length == 0 ? "awaiting watch history" :
+                            titlePlays.Length > 0 ? plays.All(play => play.Evidence == EvidenceKind.NativeHistory) ? "native watch records" : "recorded sessions" :
+                            "provider counters (all time)",
+                        WatchTime = watchTime.Calculate(plays, now, days, person.Id),
+                        UniqueTitles = titlePlays.Select(row => row.Title!.Key).Concat(userCounters
+                            .Where(counter => days is null || counter.LastPlayedAt >= now.AddDays(-days.Value)).Select(index.TitleFor).OfType<string>()).Distinct().Count(),
+                        FavoriteMovie = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Movie).Title?.Title,
+                        FavoriteSeries = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Series).Title?.Title,
+                        LastPlayedAt = last.Length == 0 ? null : last.Max(),
+                        Accounts = linkedAccounts
+                    };
+                }).OfType<PersonMetrics>().OrderByDescending(person => person.RecordedPlays).ThenByDescending(person => person.WatchHours)
+                .ThenByDescending(person => person.NativeHistoryPlays).ThenByDescending(person => person.ProviderPlayCount)
+        ];
     }
 }

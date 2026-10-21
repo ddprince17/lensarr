@@ -12,7 +12,7 @@ internal static class ReportingViewers
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var command = ReportingDb.Command(connection, null, "");
+        await using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = "WITH " + ReportingSql.ScopedPeriod(" AND title=$title") + $"""
             , stats AS (
               SELECT person,sum(title_plays) plays,sum(native) native,sum(known) known,sum(known_n) known_n,

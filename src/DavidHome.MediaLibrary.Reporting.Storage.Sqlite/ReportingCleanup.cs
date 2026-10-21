@@ -14,7 +14,7 @@ internal static class ReportingCleanup
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        using var transaction = connection.BeginTransaction(deferred: true);
+        await using var transaction = connection.BeginTransaction(deferred: true);
         var scope = "cleanup:" + JsonSerializer.Serialize(policy, ModelJson.Options);
         ListingOrder[] order = [new("last"), new("coalesce(size,-1)", true), new("id")];
         var cursor = new ListingCursor(request, scope, order);
@@ -47,10 +47,10 @@ internal static class ReportingCleanup
                 var duplicates = await ReportingDb.KeysAsync(connection, transaction, """
                     SELECT a.asset FROM reporting_assets a WHERE a.title=$id AND EXISTS(SELECT 1 FROM reporting_assets b WHERE b.asset=a.asset AND b.title<>a.title) LIMIT 1
                     """, ct, ("$id", title.Key)).ConfigureAwait(false);
-                using var overlap = ReportingDb.Command(connection, transaction, "SELECT partial_overlap FROM reporting_titles WHERE id=$id", ("$id", title.Key));
+                await using var overlap = ReportingDb.Command(connection, transaction, "SELECT partial_overlap FROM reporting_titles WHERE id=$id", ("$id", title.Key));
                 var partial = Convert.ToInt32(await overlap.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0;
                 var assessed = CleanupService.Assess(metric with { Item = title with { AssetKeys = duplicates } }, connections, protections,
-                    settings, policy, keep, cursor.AsOf, duplicates.ToHashSet(), uncertain, partial);
+                    settings, policy, keep, cursor.AsOf, [.. duplicates], uncertain, partial);
                 var search = request.Search?.Trim();
                 if (!request.ShowBlocked && !assessed.Eligible || !string.IsNullOrEmpty(search) &&
                     !string.Join(' ', new[] { title.Title, title.Year?.ToString(), title.Kind.ToString() }.Concat(assessed.Reasons).Concat(assessed.Warnings))
@@ -62,6 +62,6 @@ internal static class ReportingCleanup
             if (more || !page.HasMore) break;
             cursor = new ListingCursor(request with { Cursor = page.NextCursor }, scope, order);
         }
-        return new(items.ToArray(), more, more ? boundary : null, request.PageSize);
+        return new([.. items], more, more ? boundary : null, request.PageSize);
     }
 }

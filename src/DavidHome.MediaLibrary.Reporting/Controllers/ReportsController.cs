@@ -45,7 +45,7 @@ public sealed class ReportsController(
         var reports = new List<RecipientReport>();
         foreach (var batch in batches.Items)
             reports.AddRange((await queries.ReportsAsync(batch.Id, new() { PageSize = 1 }, personId, ct)).Items);
-        return Ok(new CursorPage<RecipientReport>(reports.ToArray(), batches.HasMore, batches.NextCursor, request.PageSize));
+        return Ok(new CursorPage<RecipientReport>([.. reports], batches.HasMore, batches.NextCursor, request.PageSize));
     }
 
     /// <summary>Exports an entitled personalized notice as HTML or CSV.</summary>

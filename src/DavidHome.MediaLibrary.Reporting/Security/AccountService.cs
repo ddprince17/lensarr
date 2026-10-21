@@ -94,11 +94,10 @@ public sealed partial class AccountService(IReportingStore store, IPasswordHashe
     /// <returns>A task that completes when the operation finishes.</returns>
     public static Task SignInAsync(HttpContext context, LocalAccount account) => context.SignInAsync(
         CookieAuthenticationDefaults.AuthenticationScheme,
-        new ClaimsPrincipal(new ClaimsIdentity(new[]
-        {
+        new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, account.Id), new Claim(ClaimTypes.Name, account.Username),
             new Claim(ClaimTypes.Role, account.Role), new Claim("stamp", account.SecurityStamp)
-        }, CookieAuthenticationDefaults.AuthenticationScheme)),
+        ], CookieAuthenticationDefaults.AuthenticationScheme)),
         new AuthenticationProperties { IsPersistent = false, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(12) });
 
     /// <summary>Rejects cookies for deleted, disabled or security-stamp-changed local accounts.</summary>
