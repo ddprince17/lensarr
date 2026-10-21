@@ -41,19 +41,21 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <param name="actor">The authenticated administrator or scheduler requesting the import.</param>
     /// <param name="trigger">The manual, scheduled or cleanup trigger.</param>
+    /// <param name="queueId">The optional request registration whose waiting status ends after import records are persisted.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public async Task RefreshAsync(CancellationToken ct = default, string actor = "scheduler", string trigger = "scheduled")
+    public async Task RefreshAsync(CancellationToken ct = default, string actor = "scheduler", string trigger = "scheduled", string? queueId = null)
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        await RefreshUnlockedAsync(ct, actor, trigger).ConfigureAwait(false);
+        await RefreshUnlockedAsync(ct, actor, trigger, queueId).ConfigureAwait(false);
     }
 
     /// <summary>Imports complete snapshots when the caller already holds the shared operation gate.</summary>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <param name="actor">The authenticated administrator or scheduler requesting the import.</param>
     /// <param name="trigger">The manual, scheduled or cleanup trigger.</param>
+    /// <param name="queueId">The optional request registration whose waiting status ends after import records are persisted.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public async Task RefreshUnlockedAsync(CancellationToken ct, string actor = "scheduler", string trigger = "scheduled")
+    public async Task RefreshUnlockedAsync(CancellationToken ct, string actor = "scheduler", string trigger = "scheduled", string? queueId = null)
     {
         if (_runtime.DemoMode)
         {
@@ -61,7 +63,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
         var connections = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).Where(connection => connection.Enabled)
             .OrderBy(connection => connection.Kind is ProviderKind.Plex or ProviderKind.Jellyfin ? 0 : 1).ToArray();
-        await RefreshConnectionsUnlockedAsync(connections, actor, trigger, ct).ConfigureAwait(false);
+        await RefreshConnectionsUnlockedAsync(connections, actor, trigger, ct, queueId).ConfigureAwait(false);
     }
 
     /// <summary>Imports one enabled connection while preserving the same serialization and diagnostics as a complete sync.</summary>
@@ -69,8 +71,9 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     /// <param name="actor">The authenticated administrator requesting the import.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <param name="fullHistory">Whether to request all retained Plex history instead of the incremental overlap.</param>
+    /// <param name="queueId">The optional request registration whose waiting status ends after import records are persisted.</param>
     /// <returns>A task that completes after this connection and the reporting catalog are refreshed.</returns>
-    public async Task RefreshConnectionAsync(string id, string actor, CancellationToken ct, bool fullHistory = false)
+    public async Task RefreshConnectionAsync(string id, string actor, CancellationToken ct, bool fullHistory = false, string? queueId = null)
     {
         if (_runtime.DemoMode)
         {
@@ -86,10 +89,10 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         {
             throw new ReportingException("A full-history rescan is available for Plex connections.");
         }
-        await RefreshConnectionsUnlockedAsync([connection], actor, fullHistory ? "full-history" : "manual", ct).ConfigureAwait(false);
+        await RefreshConnectionsUnlockedAsync([connection], actor, fullHistory ? "full-history" : "manual", ct, queueId).ConfigureAwait(false);
     }
 
-    private async Task RefreshConnectionsUnlockedAsync(Connection[] connections, string actor, string trigger, CancellationToken ct)
+    private async Task RefreshConnectionsUnlockedAsync(Connection[] connections, string actor, string trigger, CancellationToken ct, string? queueId)
     {
         _status.Started();
         SyncRun[] runs = [];
@@ -98,6 +101,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         try
         {
             runs = await _history.QueueAsync(connections, actor, trigger, ct).ConfigureAwait(false);
+            _status.RequestStarted(queueId);
             for (var index = 0; index < connections.Length; index++)
             {
                 current = index;

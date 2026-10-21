@@ -76,15 +76,24 @@ module.exports = async function verifySyncStatus(page, artifactPath) {
   const statusRoute = async route => {
     const response = await route.fetch();
     const status = await response.json();
-    await route.fulfill({ response, json: { ...status, syncRunning: mode === 'running', syncQueued: mode === 'queued',
-      activeConnection: mode === 'running' ? 'Plex · Home' : null, syncFailureCount: mode === 'failed' ? 1 : 0 } });
+    const importing = mode === 'running' || mode.startsWith('batch');
+    await route.fulfill({ response, json: { ...status, syncRunning: importing, syncQueued: mode === 'queued' || mode.startsWith('batch'),
+      activeConnection: importing ? 'Plex · Home' : null, syncFailureCount: mode === 'failed' ? 1 : 0 } });
   };
   const overviewRoute = async route => {
     const response = await route.fetch();
     const data = await response.json();
-    data.running = mode === 'running'; data.queued = mode === 'queued'; data.allConnectionsQueued = mode === 'queued';
+    const batch = mode.startsWith('batch');
+    data.running = mode === 'running' || batch; data.queued = mode === 'queued' || batch; data.allConnectionsQueued = mode === 'queued';
+    data.queuedConnectionIds = [];
     const connection = data.connections.find(item => item.id === 'demo-plex');
-    if (mode === 'running') connection.lastRun = { ...connection.lastRun, status: 'running', stage: 'reading', finishedAt: null };
+    if (mode === 'running' || batch) connection.lastRun = { ...connection.lastRun, status: 'running', stage: 'reading', finishedAt: null };
+    if (batch) {
+      const jellyfin = data.connections.find(item => item.id === 'demo-jellyfin');
+      jellyfin.lastRun = { ...jellyfin.lastRun, status: mode === 'batch-failed' ? 'failed' : 'succeeded' };
+      const tautulli = data.connections.find(item => item.id === 'demo-tautulli');
+      tautulli.lastRun = { ...tautulli.lastRun, status: 'queued', stage: 'queued', startedAt: null, finishedAt: null };
+    }
     if (mode === 'failed') connection.lastRun = { ...connection.lastRun, status: 'failed', stage: 'reading', error: 'The provider rejected the credential or its permissions.',
       remediation: ["Sign in with the Plex server owner's account again, or replace the API token."] };
     await route.fulfill({ response, json: data });
@@ -96,6 +105,18 @@ module.exports = async function verifySyncStatus(page, artifactPath) {
     await expect(page.locator('sync-activity')).toContainText('Importing Plex · Home…');
     await expect(page.getByText('Reading provider data', { exact: true })).toBeVisible();
     await page.screenshot({ path: path.join(artifactPath, 'sync-running-desktop.png'), fullPage: true });
+    const card = name => page.locator('sync-connection-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    for (const outcome of ['succeeded', 'failed']) {
+      mode = outcome === 'succeeded' ? 'batch' : 'batch-failed';
+      await page.reload();
+      await expect(page.locator('sync-activity')).toContainText('Importing Plex · Home…');
+      await expect(card('Jellyfin · Home').locator('.tag')).toHaveText(outcome === 'succeeded' ? 'Succeeded' : 'Failed');
+      await expect(card('Plex · Home').locator('.tag')).toHaveText('Importing');
+      await expect(card('Tautulli').locator('.tag')).toHaveText('Queued');
+      if (outcome === 'succeeded') {
+        await page.screenshot({ path: path.join(artifactPath, 'sync-batch-independent-status.png'), fullPage: true });
+      }
+    }
     mode = 'queued';
     await page.reload();
     await expect(page.locator('sync-activity')).toContainText('Import queued…');

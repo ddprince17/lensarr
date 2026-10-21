@@ -7,7 +7,7 @@ public sealed class SyncStatus
 {
     private int activeImports;
     private string? activeConnectionId;
-    private readonly ConcurrentDictionary<string, string> queued = new();
+    private readonly ConcurrentDictionary<string, (string ConnectionId, bool Started)> queued = new();
 
     /// <summary>Whether an import is running in any application scope.</summary>
     public bool Running => Volatile.Read(ref activeImports) > 0;
@@ -18,11 +18,12 @@ public sealed class SyncStatus
     /// <summary>The connection currently being imported, or null during catalog reconciliation.</summary>
     public string? ActiveConnectionId => Volatile.Read(ref activeConnectionId);
 
-    /// <summary>Whether a complete-library import is queued.</summary>
-    public bool AllConnectionsQueued => queued.Values.Contains("");
+    /// <summary>Whether a complete-library import request is waiting to start.</summary>
+    public bool AllConnectionsQueued => queued.Values.Any(request => !request.Started && request.ConnectionId.Length == 0);
 
-    /// <summary>The individual connections with queued import requests.</summary>
-    public string[] QueuedConnectionIds => [.. queued.Values.Where(id => id.Length > 0).Distinct()];
+    /// <summary>The individual connections with import requests waiting to start.</summary>
+    public string[] QueuedConnectionIds => [.. queued.Values.Where(request => !request.Started && request.ConnectionId.Length > 0)
+        .Select(request => request.ConnectionId).Distinct()];
 
     /// <summary>Tracks a queued import immediately, before the background worker starts it.</summary>
     /// <param name="connectionId">An individual connection identifier, or null for all enabled connections.</param>
@@ -30,13 +31,21 @@ public sealed class SyncStatus
     public string RegisterQueued(string? connectionId)
     {
         var id = Guid.NewGuid().ToString("N");
-        queued[id] = connectionId ?? "";
+        queued[id] = (connectionId ?? "", false);
         return id;
     }
 
     /// <summary>Removes a completed or rejected queue notification.</summary>
     /// <param name="id">The identifier returned when the work was queued.</param>
     public void ForgetQueued(string id) => queued.TryRemove(id, out _);
+
+    internal void RequestStarted(string? id)
+    {
+        if (id is not null && queued.TryGetValue(id, out var request))
+        {
+            queued.TryUpdate(id, (request.ConnectionId, true), request);
+        }
+    }
 
     internal void Started() => Interlocked.Increment(ref activeImports);
     internal void ConnectionStarted(string id) => Volatile.Write(ref activeConnectionId, id);

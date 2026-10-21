@@ -120,11 +120,11 @@ public sealed class SynchronizationController(BackgroundOperations operations, I
                     var sync = services.GetRequiredService<SyncService>();
                     if (connectionId is null)
                     {
-                        await sync.RefreshAsync(token, actor, "manual");
+                        await sync.RefreshAsync(token, actor, "manual", queueId);
                     }
                     else
                     {
-                        await sync.RefreshConnectionAsync(connectionId, actor, token, fullHistory);
+                        await sync.RefreshConnectionAsync(connectionId, actor, token, fullHistory, queueId);
                     }
                 }
                 finally
