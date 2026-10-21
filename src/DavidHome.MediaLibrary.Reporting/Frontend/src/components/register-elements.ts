@@ -4,6 +4,7 @@ import '../dialogs/connection-form';
 import '../dialogs/keep-request-form';
 import '../dialogs/media-detail';
 import '../dialogs/person-form';
+import '../dialogs/person-activity-detail';
 import '../dialogs/protection-form';
 import '../pages/auth-page';
 import '../pages/cleanup-page';

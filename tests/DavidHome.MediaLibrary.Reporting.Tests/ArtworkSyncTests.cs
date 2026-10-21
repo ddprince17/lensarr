@@ -50,7 +50,7 @@ public sealed class ArtworkSyncTests
         Assert.IsTrue(poster.EndsWith(snapshot.Titles[0].Sources[0].PosterImage!.Hash));
         Assert.IsFalse(poster.Contains("local.test"));
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
-        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup)
+        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup, new PersonActivityService(fixture.Analytics))
         { ControllerContext = new() { HttpContext = context } };
         var personResult = (OkObjectResult)await people.PeopleAsync(null, default);
         using var personJson = JsonDocument.Parse(JsonSerializer.Serialize(personResult.Value, ModelJson.Options));

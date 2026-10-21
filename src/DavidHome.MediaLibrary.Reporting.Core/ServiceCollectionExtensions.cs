@@ -18,6 +18,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<SyncHistoryService>();
         services.AddSingleton<CatalogService>();
         services.AddSingleton<AnalyticsService>();
+        services.AddSingleton<PersonActivityService>();
         services.AddScoped<SyncService>();
         services.AddScoped<CleanupService>();
         services.AddScoped<ReportService>();

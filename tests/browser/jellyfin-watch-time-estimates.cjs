@@ -40,7 +40,10 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   };
   const people = async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: (await response.json()).map(item => annotate(item)) });
+    const data = await response.json();
+    await route.fulfill({ response, json: Array.isArray(data) ? data.map(item => annotate(item)) : data.person
+      ? { ...data, person: annotate(data.person), sources: data.sources.map(source => ({ ...source, watchTime: estimated })) }
+      : { ...data, items: data.items.map(item => annotate(item)) } });
   };
   const library = async route => {
     const response = await route.fetch();
@@ -54,7 +57,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   };
   const routes = [['**/api/v1/auth/session', session], ['**/api/v1/connections', connections],
     ['**/api/v1/connections/*', save], ['**/api/v1/dashboard*', dashboard],
-    ['**/api/v1/people*', people], ['**/api/v1/library?*', library],
+    ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people], ['**/api/v1/library?*', library],
     ['**/api/v1/library/*/watchers*', people], ['**/api/v1/cleanup/preview', cleanup]];
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
@@ -98,7 +101,12 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await page.getByRole('link', { name: 'People', exact: true }).click();
     const person = page.locator('.person-card').first();
     await expect(person.locator('.person-stats')).toContainText('≈ 3');
-    await expect(person.locator('.watch-time-estimate')).toContainText('matched Jellyfin playback intervals');
+    await expect(person).toContainText('Includes estimated time');
+    await person.getByRole('button', { name: 'View activity', exact: true }).click();
+    await page.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Matched playback start/stop activity');
+    await expect(page.getByRole('dialog')).toContainText('Elapsed time includes pauses');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
     const row = page.locator('library-page tbody tr').first();
     await expect(row.locator('td').nth(2)).toContainText('≈ 3');

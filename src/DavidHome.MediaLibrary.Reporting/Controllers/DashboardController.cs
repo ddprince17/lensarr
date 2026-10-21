@@ -14,14 +14,16 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="accounts">Local authentication and reviewed person linkage.</param>
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="analytics">Provider-aware playback and person metrics.</param>
+/// <param name="cleanup">Evaluates the small administrator cleanup summary using this request's snapshot.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/dashboard")]
-public sealed class DashboardController(IReportingStore store, AccountService accounts, CatalogService catalog, AnalyticsService analytics) : ReportingControllerBase
+public sealed class DashboardController(IReportingStore store, AccountService accounts, CatalogService catalog, AnalyticsService analytics, CleanupService cleanup) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly AnalyticsService _analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
+    private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
 
     /// <summary>Returns anonymous library totals and entitled personal or administrator metrics.</summary>
     /// <param name="days">Optional reporting window in days; null includes all retained history.</param>
@@ -32,21 +34,23 @@ public sealed class DashboardController(IReportingStore store, AccountService ac
     {
         ApiValidation.Days(days);
         var snapshot = await _catalog.ReadAsync(ct);
+        var now = DateTimeOffset.UtcNow;
         var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
         var analytics = _analytics;
-        var metrics = analytics.Titles(snapshot, settings, DateTimeOffset.UtcNow, days);
-        var people = analytics.People(snapshot, settings, DateTimeOffset.UtcNow, days);
-        var watchTime = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), DateTimeOffset.UtcNow, days);
+        var metrics = analytics.Titles(snapshot, settings, now, days);
+        var people = analytics.People(snapshot, settings, now, days);
+        var watchTime = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), now, days);
         var itemMap = AnalyticsService.ItemTitleMap(snapshot);
         var currentKeys = metrics.Select(x => x.Item.Key).ToHashSet();
-        var selected = AnalyticsService.SelectEvents(snapshot).Where(x => days is null || x.StartedAt >= DateTimeOffset.UtcNow.AddDays(-days.Value))
+        var selected = AnalyticsService.SelectEvents(snapshot).Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
             .Where(x => currentKeys.Contains(itemMap.GetValueOrDefault(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)) ?? "")).ToArray();
         var communities = IsAdministrator ? (await _store.ReadAllAsync<CommunitySnapshot>(ct))
             .Where(x => snapshot.Connections.Any(c => c.Id == x.ConnectionId && c.Enabled)).ToArray() : [];
         var personId = await _accounts.PersonIdAsync(HttpContext, ct);
+        var cleanupSummary = IsAdministrator ? await _cleanup.SummarizeAsync(snapshot, settings, now, ct) : null;
         var timelineDays = Math.Min(days ?? 30, 90);
         var duration = new SessionWatchTimeCalculator(snapshot);
-        var timeline = Enumerable.Range(0, timelineDays).Select(i => DateTimeOffset.UtcNow.Date.AddDays(i - timelineDays + 1)).Select(date =>
+        var timeline = Enumerable.Range(0, timelineDays).Select(i => now.Date.AddDays(i - timelineDays + 1)).Select(date =>
         {
             var daily = selected.Where(x => x.StartedAt.UtcDateTime.Date == date).ToArray();
             var time = duration.Calculate(daily);
@@ -76,10 +80,12 @@ public sealed class DashboardController(IReportingStore store, AccountService ac
                 (key: AssetIdentity.Key(snapshot.Connections.First(c => c.Id == x.ConnectionId), f, out _), f.SizeBytes)))
                 .GroupBy(x => x.key).Sum(x => x.Max(v => v.SizeBytes ?? 0)),
             topTitles = metrics.OrderByDescending(x => x.RecordedPlays).ThenByDescending(x => x.ProviderPlayCount).Take(6).Select(x => ApiResponseMapping.TitleDto(x, IsAdministrator)),
-            topPeople = IsAdministrator ? people.Take(5).Select(x => ApiResponseMapping.PersonDto(x, snapshot)).ToArray() : [],
+            topPeople = IsAdministrator ? people.OrderByDescending(x => x.WatchHours).ThenByDescending(x => x.RecordedPlays)
+                .ThenByDescending(x => x.ProviderPlayCount).Take(5).Select(x => ApiResponseMapping.PersonDto(x, snapshot)).ToArray() : [],
             personal = personId is null ? null : people.Where(x => x.Person.Id == personId).Select(x => ApiResponseMapping.PersonDto(x, snapshot)).FirstOrDefault(),
             timeline,
             communities,
+            cleanupSummary,
             unmatchedAccounts = IsAdministrator ? snapshot.Users.Count(x => snapshot.Connections.Any(c => c.Id == x.ConnectionId && c.Kind is ProviderKind.Wizarr or ProviderKind.Seerr or ProviderKind.Tautulli) &&
                 snapshot.Users.Count(u => u.PersonId == x.PersonId) == 1) : 0,
             minimumPlaySeconds = settings.MinimumPlaySeconds,

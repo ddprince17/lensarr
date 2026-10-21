@@ -502,6 +502,30 @@ public sealed class WebApplicationTests
         await RunBrowserAsync("tests/browser/smoke.cjs", TestContext);
     }
 
+    [TestMethod]
+    public async Task PeopleExperienceBrowser()
+    {
+        if (Environment.GetEnvironmentVariable("LIBRARY_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt in using --settings tests/browser.runsettings after building the frontend.");
+        }
+        await RunBrowserAsync("tests/browser/people-smoke.cjs", TestContext);
+    }
+
+    [TestMethod]
+    public async Task PeopleBrowseRoutesValidateControlsAndExposePagedResults()
+    {
+        var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/browse?sort=hours&pageSize=1");
+        Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
+        Assert.AreEqual(1, result.GetProperty("pageSize").GetInt32());
+        Assert.IsTrue(result.GetProperty("total").GetInt32() > 1);
+        foreach (var query in new[] { "page=0", "pageSize=101", "platform=999", "sort=invalid", "days=0", "search=" + new string('x', 201) })
+        {
+            using var response = await admin.GetAsync("/api/v1/people/browse?" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
+        }
+    }
+
     private static async Task RunBrowserAsync(string script, TestContext context)
     {
         var start = new ProcessStartInfo("node") { WorkingDirectory = repository, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };

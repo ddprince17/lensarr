@@ -25,7 +25,7 @@ export class LensDialog extends WorkspaceView {
           <button
             class="icon-button"
             aria-label="Close dialog"
-            ?disabled=${this.workspace.busy && this.workspace.modal !== 'media'}
+            ?disabled=${this.workspace.busy && this.workspace.modal !== 'media' && this.workspace.modal !== 'personActivity'}
             @click=${() => this.workspace.closeModal()}
           >
             ${icon('close')}

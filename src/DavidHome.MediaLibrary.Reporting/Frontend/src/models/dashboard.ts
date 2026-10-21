@@ -29,4 +29,5 @@ export interface Dashboard {
   unmatchedAccounts: number;
   minimumPlaySeconds: number;
   warnings: string[];
+  cleanupSummary?: { eligibleTitles: number; estimatedBytes: number } | null;
 }

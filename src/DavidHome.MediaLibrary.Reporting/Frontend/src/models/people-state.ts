@@ -1,7 +1,28 @@
 import type { Person } from './person';
 import type { LinkableAccount } from './linkable-account';
+import type { PersonActivity } from './person-activity';
 export interface PeopleState {
   people: Person[];
+  results: Person[];
+  total: number;
+  totalPeople: number;
+  platforms: string[];
+  search: string;
+  platform: string;
+  activity: string;
+  sort: string;
+  page: number;
+  pageSize: number;
+  loading: boolean;
+  error: string;
+  directoryLoading: boolean;
+  directoryError: string;
+  activityPerson: Person | null;
+  activityReport: PersonActivity | null;
+  activityPage: number;
+  activityTab: string;
+  activityLoading: boolean;
+  activityError: string;
   formPerson: Person | null;
   mergeTarget: string;
   accountDirectory: LinkableAccount[];

@@ -216,7 +216,7 @@ public sealed class WatchTimeEstimationTests
             Users = [new() { ExternalUserId = "1", MovieSeconds = 25200 }]
         });
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
-        var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics)
+        var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup)
         {
             ControllerContext = new ControllerContext
             {

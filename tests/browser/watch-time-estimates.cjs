@@ -18,7 +18,10 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
   };
   const people = async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: (await response.json()).map(annotate) });
+    const data = await response.json();
+    await route.fulfill({ response, json: Array.isArray(data) ? data.map(annotate) : data.person
+      ? { ...data, person: annotate(data.person), sources: data.sources.map(source => ({ ...source, watchTime: time })) }
+      : { ...data, items: data.items.map(annotate) } });
   };
   const library = async route => {
     const response = await route.fetch();
@@ -29,7 +32,7 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     const response = await route.fetch();
     await route.fulfill({ response, json: (await response.json()).map(annotate) });
   };
-  const routes = [['**/api/v1/dashboard*', dashboard], ['**/api/v1/people*', people],
+  const routes = [['**/api/v1/dashboard*', dashboard], ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people],
     ['**/api/v1/library?*', library], ['**/api/v1/library/*/watchers*', watchers]];
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
@@ -58,12 +61,17 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     await page.getByRole('link', { name: 'People', exact: true }).click();
     const person = page.locator('.person-card').first();
     await expect(person.locator('.person-stats')).toContainText('≈ 3');
-    await expect(person.locator('.watch-time-estimate')).toContainText('Full viewing assumed');
-    await expect(person.locator('.watch-time-estimate')).toContainText('1 play with unknown duration');
+    await expect(person).toContainText('Includes estimated time');
+    await person.getByRole('button', { name: 'View activity', exact: true }).click();
+    await expect(page.getByRole('dialog').locator('.person-duration-summary')).toContainText('2 estimated hours');
+    await expect(page.getByRole('dialog').locator('.person-duration-summary')).toContainText('1 record with unavailable duration');
+    await page.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Runtime estimates assume full viewing');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(person.locator('.watch-time-estimate')).toBeVisible();
+    await expect(page.getByRole('dialog')).toBeVisible();
     await page.screenshot({ path: path.join(artifactPath, 'estimated-watch-hours-mobile.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
     const row = page.locator('library-page tbody tr').first();

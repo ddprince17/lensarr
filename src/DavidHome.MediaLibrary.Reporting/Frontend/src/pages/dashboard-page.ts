@@ -15,7 +15,7 @@ export class DashboardPage extends ControllerView<DashboardController> {
     const d = this.controller.state.dashboard;
     if (!d)
       return empty('Your overview is waiting', 'Connect a media server in Settings to begin.');
-    const eligible = this.controller.state.candidates.filter((x) => x.eligible);
+    const cleanup = d.cleanupSummary;
     const estimates = d.timeline.some((x) => x.estimatedPlays > 0);
     const duration = d.measuredSessions > 0 || estimates;
     const activityLabel = duration
@@ -174,7 +174,7 @@ export class DashboardPage extends ControllerView<DashboardController> {
               <div>
                 <h3 class="mb-1">A little breathing room for your library</h3>
                 <div class="subtitle">
-                  ${eligible.length ? `${number(eligible.length)} titles qualify for the default cleanup policy · ${size(eligible.reduce((s, x) => s + (x.item.estimatedBytes ?? 0), 0))} estimated space.` : 'Review quiet titles, protect favourites, and plan removals with your community.'}
+                  ${cleanup?.eligibleTitles ? `${number(cleanup.eligibleTitles)} titles qualify for the default cleanup policy · ${size(cleanup.estimatedBytes)} estimated space.` : 'Review quiet titles, protect favourites, and plan removals with your community.'}
                 </div>
               </div>
               <a href="#cleanup" class="button">Review cleanup${icon('arrow')}</a>

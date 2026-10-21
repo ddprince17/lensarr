@@ -69,19 +69,6 @@ public sealed class LibraryController(IReportingStore store, CatalogService cata
         ApiValidation.Days(days);
         var snapshot = await _catalog.ReadAsync(ct);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
-        if (!snapshot.Titles.Any(x => x.Key == key))
-        {
-            throw new ReportingException("Title not found.", 404);
-        }
-        var viewers = snapshot.People.Where(x => x.MergedIntoId is null).Select(person =>
-        {
-            var metric = _analytics.Titles(snapshot, settings, DateTimeOffset.UtcNow, days, person.Id).Single(x => x.Item.Key == key);
-            var accounts = snapshot.Users.Where(user => user.PersonId == person.Id).ToArray();
-            var name = !string.IsNullOrWhiteSpace(person.Name) ? person.Name :
-                accounts.FirstOrDefault(user => !string.IsNullOrWhiteSpace(user.Name))?.Name ??
-                (accounts.FirstOrDefault() is { } account ? "Account " + account.ExternalId : "Unidentified account");
-            return new { person.Id, Name = name, metric.Plays, metric.RecordedPlays, metric.NativeHistoryPlays, metric.ProviderPlayCount, metric.WatchHours, metric.WatchTime, metric.LastPlayedAt };
-        }).Where(x => x.Plays > 0 || x.NativeHistoryPlays > 0 || x.ProviderPlayCount > 0 || x.LastPlayedAt.HasValue);
-        return Ok(viewers.OrderByDescending(x => x.RecordedPlays).ThenByDescending(x => x.ProviderPlayCount));
+        return Ok(_analytics.Viewers(snapshot, key, settings, DateTimeOffset.UtcNow, days));
     }
 }

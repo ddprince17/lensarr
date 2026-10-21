@@ -1,6 +1,16 @@
 # Development validation
 
-Validated on 2026-10-20 with .NET SDK 10.0.112 / runtime 10.0.12, Node.js 24.18.0, and Google Chrome on Linux AMD64.
+Validated on 2026-10-21 with .NET SDK 10.0.112 / runtime 10.0.12, Node.js 24.18.0, and Google Chrome on Linux AMD64.
+
+The People redesign passes **408 backend MSTest cases**, **16 published-host API/asset checks**, and a dedicated production Chrome workflow. One opt-in GitVersion fixture was skipped. All **37 Node regressions** pass. Release build/publish, strict TypeScript, production minification, formatting and organization pass for 290 C# and 159 TypeScript files. Current JS/CSS total 227,421 bytes; published Gzip/Brotli assets decode to the originals and source maps are absent.
+
+New backend coverage verifies complete-directory search by reviewed and linked-account names/emails, stable paging, matching counts and clamped pages, combined-platform hours after person filtering, selected-period activity filters, preserved unpaged selection directories, viewer-only counts/details and redacted connection names, invalid HTTP query controls, reconciled per-server contributions, retained unknown duration, paged selected watches, and Tautulli overlap precedence. Request and membership records cannot become watches.
+
+The dedicated Chrome run combines a controlled 30-person fixture with actual demo API responses. It verifies off-page search, platform/activity filtering, empty results, clear filters, page-size resets, equal metric text sizes, history paging, source/reference scopes, request/membership details, loading/error/retry states, immediate close/cancellation, Escape/focus restoration, and desktop/mobile/dark layouts without page overflow. Existing real link/unlink workflows, Plex/Jellyfin duration workflows and image/fallback workflows also pass with the redesigned cards. Provider calls are disabled and all application state is isolated demo data. The previously recorded preservation-preview failure in the separate full smoke script remains outside this dedicated run; a full browser-suite pass is not claimed.
+
+The reporting-scalability update passes **393 backend MSTest cases** and **15 published-host API/asset checks**; one opt-in GitVersion fixture was skipped. All **31 Node regressions** pass, including two new checks that Overview loads its cleanup summary in one dashboard request. Release build/publish, production minification, formatting and file organization pass for 282 C# and 146 TypeScript files. New backend cases cover 140 people and 70,000 counters, bounded allocations, independent servers, merged accounts and Plex owner aliases, retained identity evidence without source metadata, fresh settings, title-viewer parity, and a summary that retains current pending-request/uncertain-outcome blockers without rereading the full snapshot or exposing cleanup data to viewers.
+
+An authorized reporting check reproduced the delays on the running application. Sequential Chrome checks of the previous and updated production publishes then used isolated copies of the same Plex/Jellyfin dataset with provider calls disabled. Warm People API latency dropped from 4.06 s to 0.27 s and title viewers from 8.63 s to 0.28 s; Overview's completed page load dropped from 6.39 s to 0.85 s. Fixed-time title and person results remain byte-for-byte identical for 30-day and all-history windows. See [the performance investigation](performance.md) for the dataset, method, other timings and remaining costs. No upstream media, connection settings or original imported records were modified by these checks.
 
 The Jellyfin activity-estimate update passes **382 backend MSTest cases** plus **15 published-host API/asset checks**. The real GitVersion fixture is opt-in and was skipped in this run. Coverage includes partial/zero plays, runtime caps and the 12-hour gap limit, missing and ambiguous pairs, independent user/item/server identities, linked accounts, exact and substring filters, pagination with server caps or missing totals, malformed/repeated pages, cancellation, cross-sync completion with stable IDs, corrective backfills, transactional checkpoints, measured zero/short-session precedence, plugin retention gaps, date windows, dashboard timelines, title/viewer reporting and unchanged estimate-toggle effects on qualification/cleanup. All **29 Node regressions** pass. Release publish, strict TypeScript, formatting and organization checks pass for 274 C# and 146 TypeScript files.
 
@@ -115,6 +125,9 @@ cd src/DavidHome.MediaLibrary.Reporting/Frontend
 npm ci
 npm run test:build
 npm run test:cleanup
+npm run test:dashboard
+npm run test:people
+npm run test:preservation
 npm run build
 npm audit --audit-level=low
 npm run format:check

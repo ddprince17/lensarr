@@ -58,7 +58,11 @@ export class PersonForm extends ControllerView<PeopleController> {
         <button class="button primary" ?disabled=${this.workspace.busy}>Save profile</button>
       </form>
       <person-accounts .controller=${this.controller} .revision=${this.revision}></person-accounts>
+      ${this.controller.state.directoryLoading ? html`<p class="field-help" role="status">Loading profile destinations…</p>` : nothing}
+      ${this.controller.state.directoryError ? html`<div class="error" role="alert">${this.controller.state.directoryError}<button class="button small ml-3" @click=${() => void this.controller.refreshDirectory()}>Retry profiles</button></div>` : nothing}
       ${
+        !this.controller.state.directoryLoading &&
+        !this.controller.state.directoryError &&
         this.controller.state.people.length > 1
           ? html`<div class="report-section">
               <h3>Merge duplicate profiles</h3>

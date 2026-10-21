@@ -19,6 +19,8 @@ public sealed class CatalogService(IReportingStore store)
         var connectionMap = connections.ToDictionary(x => x.Id);
         var sourceMap = sources.ToDictionary(x => x.Id);
         var enabled = connections.Where(x => x.Enabled).Select(x => x.Id).ToHashSet();
+        var episodes = sources.Where(source => source.Available && source.Kind == MediaKind.Episode)
+            .ToLookup(source => (source.ConnectionId, source.SeriesExternalId));
         var titles = new List<CatalogTitle>();
         foreach (var identity in identities)
         {
@@ -28,9 +30,9 @@ public sealed class CatalogService(IReportingStore store)
             {
                 continue;
             }
-            var parentIds = roots.Select(x => x.ConnectionId + ":" + x.ExternalId).ToHashSet();
-            var leaves = identity.Kind == MediaKind.Movie ? roots : sources.Where(x => x.Available &&
-                x.Kind == MediaKind.Episode && parentIds.Contains(x.ConnectionId + ":" + x.SeriesExternalId)).ToArray();
+            var parentIds = roots.Select(source => (source.ConnectionId, (string?)source.ExternalId)).Distinct();
+            var leaves = identity.Kind == MediaKind.Movie ? roots : parentIds.SelectMany(parent => episodes[parent])
+                .OrderBy(source => source.Id, StringComparer.Ordinal).ToArray();
             var files = leaves.SelectMany(item => item.Files.Select(file =>
             {
                 var key = AssetIdentity.Key(connectionMap[item.ConnectionId], file, out var mapped);

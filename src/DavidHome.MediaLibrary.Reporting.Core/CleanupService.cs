@@ -43,6 +43,26 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), DateTimeOffset.UtcNow, await UncertainKeysAsync(ct).ConfigureAwait(false));
     }
 
+    /// <summary>Summarizes the default policy using an already-read dashboard snapshot without downloading every candidate.</summary>
+    /// <param name="snapshot">The current complete reporting snapshot.</param>
+    /// <param name="settings">The cleanup and playback settings for this request.</param>
+    /// <param name="now">The current evaluation instant.</param>
+    /// <param name="ct">Cancellation requested by the client or host shutdown.</param>
+    /// <returns>Eligible title count and known size, retaining pending-request and uncertain-outcome checks.</returns>
+    public async Task<CleanupSummary> SummarizeAsync(LibrarySnapshot snapshot, AppSettings settings, DateTimeOffset now, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(settings);
+        var candidates = Evaluate(snapshot, settings, new(), await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false),
+            now, await UncertainKeysAsync(ct).ConfigureAwait(false));
+        var eligible = candidates.Where(candidate => candidate.Eligible).ToArray();
+        return new CleanupSummary
+        {
+            EligibleTitles = eligible.Length,
+            EstimatedBytes = eligible.Sum(candidate => candidate.Metrics.Item.EstimatedBytes ?? 0)
+        };
+    }
+
     /// <summary>Evaluates history health, age, playback, exceptions, asset verification and pending requests.</summary>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <param name="settings">Editable application analytics or provider configuration.</param>

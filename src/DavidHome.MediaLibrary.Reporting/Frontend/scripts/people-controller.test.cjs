@@ -1,0 +1,177 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { test } = require('node:test');
+const loadTypeScript = require('./load-typescript.cjs');
+const { PeopleController } = loadTypeScript(
+  path.resolve(__dirname, '../src/controllers/people-controller.ts'),
+);
+
+const response = (data, ok = true) => ({
+  ok,
+  status: ok ? 200 : 503,
+  async text() {
+    return JSON.stringify(data);
+  },
+  async json() {
+    return data;
+  },
+});
+const result = (id, page = 1) => ({
+  items: [{ id }],
+  total: 30,
+  totalPeople: 35,
+  page,
+  pageSize: 12,
+  platforms: ['plex', 'jellyfin'],
+});
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+function controller() {
+  const workspace = {
+    days: '30',
+    modal: null,
+    requestUpdate() {},
+    addController() {},
+    async openModal(name) {
+      this.modal = name;
+    },
+  };
+  return new PeopleController(workspace);
+}
+
+test('browsing sends filters and period to the server while keeping the full directory separate', async (context) => {
+  const people = controller();
+  people.state.people = [{ id: 'directory-only' }];
+  people.state.search = 'a+b@example.test';
+  people.state.platform = 'jellyfin';
+  people.state.page = 3;
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    const query = new URL(url, 'http://local.test').searchParams;
+    assert.equal(query.get('search'), 'a+b@example.test');
+    assert.equal(query.get('platform'), 'jellyfin');
+    assert.equal(query.get('days'), '30');
+    assert.equal(query.get('page'), '3');
+    assert.equal(query.get('sort'), 'hours');
+    return response(result('page-person', 2));
+  });
+  await people.loadResults();
+  assert.equal(people.state.page, 2);
+  assert.deepEqual(people.state.results, [{ id: 'page-person' }]);
+  assert.deepEqual(people.state.people, [{ id: 'directory-only' }]);
+});
+
+test('late directory responses cannot replace a newer search even when transport ignores cancellation', async (context) => {
+  const people = controller();
+  const requests = [];
+  context.mock.method(
+    globalThis,
+    'fetch',
+    (url, options) => new Promise((resolve) => requests.push({ resolve, signal: options.signal })),
+  );
+  const old = people.loadResults();
+  people.state.search = 'new';
+  const current = people.loadResults();
+  assert.equal(requests[0].signal.aborted, true);
+  requests[1].resolve(response(result('new')));
+  await current;
+  requests[0].resolve(response(result('old')));
+  await old;
+  assert.equal(people.state.results[0].id, 'new');
+  assert.equal(people.state.loading, false);
+});
+
+test('search is debounced and filter and page-size changes reset paging', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const people = controller();
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(url);
+    return response(result('match'));
+  });
+  people.state.page = 3;
+  people.searchPeople('a');
+  people.searchPeople('alex');
+  context.mock.timers.tick(299);
+  assert.equal(requests.length, 0);
+  context.mock.timers.tick(1);
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.equal(people.state.page, 1);
+  assert.equal(new URL(requests[0], 'http://local.test').searchParams.get('search'), 'alex');
+  people.state.page = 3;
+  people.filterPeople('pageSize', '24');
+  await flush();
+  assert.equal(people.state.page, 1);
+  assert.equal(new URL(requests.at(-1), 'http://local.test').searchParams.get('pageSize'), '24');
+  people.state.page = 2;
+  people.filterPeople('activity', 'inactive');
+  await flush();
+  assert.equal(people.state.page, 1);
+  people.clearFilters();
+  await flush();
+  assert.equal(people.state.search, '');
+  assert.equal(people.state.activity, 'all');
+  people.hostDisconnected();
+});
+
+test('a failed browse can be retried without discarding filters', async (context) => {
+  const people = controller();
+  people.state.platform = 'plex';
+  let failed = true;
+  context.mock.method(globalThis, 'fetch', async () =>
+    failed ? response({ error: 'Directory unavailable.' }, false) : response(result('restored')),
+  );
+  await people.loadResults();
+  assert.equal(people.state.error, 'Directory unavailable.');
+  assert.equal(people.state.loading, false);
+  failed = false;
+  await people.loadResults();
+  assert.equal(people.state.error, '');
+  assert.equal(people.state.platform, 'plex');
+});
+
+test('activity opens before its request completes and can be cancelled without late updates', async (context) => {
+  const people = controller();
+  let complete;
+  let signal;
+  context.mock.method(globalThis, 'fetch', (url, options) => {
+    signal = options.signal;
+    return new Promise((resolve) => {
+      complete = resolve;
+    });
+  });
+  const pending = people.showActivity({ id: 'person-1', name: 'One' });
+  await flush();
+  assert.equal(people.workspace.modal, 'personActivity');
+  assert.equal(people.state.activityLoading, true);
+  people.workspace.modal = null;
+  people.cancelActivity();
+  assert.equal(signal.aborted, true);
+  complete(response({ person: { id: 'person-1' }, activity: { page: 1 } }));
+  await pending;
+  assert.equal(people.state.activityReport, null);
+  assert.equal(people.state.activityLoading, false);
+});
+
+test('activity failures remain retryable and the history page stays scoped to the person and period', async (context) => {
+  const people = controller();
+  const urls = [];
+  let failed = true;
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url);
+    return failed
+      ? response({ error: 'History unavailable.' }, false)
+      : response({ person: { id: 'person-1' }, activity: { page: 2 } });
+  });
+  await people.showActivity({ id: 'person-1' });
+  assert.equal(people.state.activityError, 'History unavailable.');
+  people.state.activityPage = 2;
+  failed = false;
+  await people.loadActivity();
+  assert.equal(people.state.activityError, '');
+  assert.equal(people.state.activityPage, 2);
+  const url = new URL(urls.at(-1), 'http://local.test');
+  assert.equal(url.pathname, '/api/v1/people/person-1/activity');
+  assert.equal(url.searchParams.get('days'), '30');
+  assert.equal(url.searchParams.get('page'), '2');
+  people.hostDisconnected();
+});

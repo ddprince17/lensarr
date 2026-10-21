@@ -1,2 +1,9 @@
 export type ModalName =
-  'connection' | 'person' | 'account' | 'protection' | 'media' | 'keep' | 'confirmation';
+  | 'connection'
+  | 'person'
+  | 'personActivity'
+  | 'account'
+  | 'protection'
+  | 'media'
+  | 'keep'
+  | 'confirmation';

@@ -6,7 +6,7 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 public sealed class SessionWatchTimeCalculator
 {
     private readonly Dictionary<string, Connection> connections;
-    private readonly Dictionary<string, SourceItem> sources;
+    private readonly Dictionary<(string ConnectionId, string ExternalId), SourceItem> sources;
 
     /// <summary>Indexes the provider configuration and exact movie/episode catalog identities once for repeated calculations.</summary>
     /// <param name="snapshot">The coherent catalog and provider settings used for duration reporting.</param>
@@ -14,7 +14,7 @@ public sealed class SessionWatchTimeCalculator
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         connections = snapshot.Connections.Where(connection => connection.Enabled).ToDictionary(connection => connection.Id);
-        sources = snapshot.Sources.ToDictionary(source => Identity.For(source.ConnectionId, source.ExternalId));
+        sources = snapshot.Sources.ToDictionary(source => (source.ConnectionId, source.ExternalId));
     }
 
     /// <summary>Retains measured seconds, optionally estimates Plex runtimes, and uses matched Jellyfin activity intervals without expanding counters.</summary>
@@ -34,7 +34,7 @@ public sealed class SessionWatchTimeCalculator
             {
                 continue;
             }
-            sources.TryGetValue(Identity.For(server.Id, play.ExternalItemId), out var source);
+            sources.TryGetValue((server.Id, play.ExternalItemId), out var source);
             if (server.LibraryIds.Length > 0 && (source is null || !server.LibraryIds.Contains(source.LibraryId)))
             {
                 continue;

@@ -104,7 +104,7 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
       const dialog = this.querySelector('[role=dialog]');
       const focusable = Array.from(
         dialog?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), select, textarea, a[href]',
+          'button:not(:disabled), input:not(:disabled), select, textarea, a[href], summary',
         ) || [],
       ).filter((element) => element.tabIndex >= 0);
       if (focusable.length && event.shiftKey && document.activeElement === focusable[0]) {
@@ -227,6 +227,7 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
   changePeriod(days: string): void {
     this.days = days;
     this.library.state.libraryPage = 1;
+    this.people.state.page = 1;
     void this.loadPage();
   }
 
@@ -272,7 +273,7 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
   }
 
   closeModal(): void {
-    if (this.busy && this.modal !== 'media') return;
+    if (this.busy && this.modal !== 'media' && this.modal !== 'personActivity') return;
     this.modal = null;
     this.error = '';
     this.lastFocus?.focus();
@@ -374,6 +375,13 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
           .controller=${this.people}
           .revision=${revision}
         ></person-form>`;
+        break;
+      case 'personActivity':
+        heading = 'Viewing activity';
+        content = html`<person-activity-detail
+          .controller=${this.people}
+          .revision=${revision}
+        ></person-activity-detail>`;
         break;
       case 'account':
         heading = 'Local account';

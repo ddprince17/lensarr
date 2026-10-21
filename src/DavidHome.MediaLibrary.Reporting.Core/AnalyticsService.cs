@@ -32,14 +32,17 @@ public sealed class AnalyticsService
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <returns>Connection-qualified account keys indexed to canonical person identifiers.</returns>
     public static Dictionary<string, string> UserPersonMap(LibrarySnapshot snapshot)
+        => AccountPersonMap(snapshot).ToDictionary(account => Identity.For(account.Key.ConnectionId, account.Key.ExternalId), account => account.Value);
+
+    internal static Dictionary<(string ConnectionId, string ExternalId), string> AccountPersonMap(LibrarySnapshot snapshot)
     {
         var people = snapshot.People.ToDictionary(x => x.Id);
-        var result = snapshot.Users.ToDictionary(x => Identity.For(x.ConnectionId, x.ExternalId),
+        var result = snapshot.Users.ToDictionary(x => (x.ConnectionId, x.ExternalId),
             x => Identity.PersonId(x.PersonId, people));
         foreach (var account in snapshot.Users.Where(user => user.ProviderAccountId is not null && user.ProviderAccountId != user.ExternalId))
         {
             // The authenticated owner directory verifies Plex's cloud ID as an alias for local account one.
-            result[Identity.For(account.ConnectionId, account.ProviderAccountId!)] = Identity.PersonId(account.PersonId, people);
+            result[(account.ConnectionId, account.ProviderAccountId!)] = Identity.PersonId(account.PersonId, people);
         }
         return result;
     }
@@ -106,51 +109,52 @@ public sealed class AnalyticsService
     public TitleMetrics[] Titles(LibrarySnapshot snapshot, AppSettings settings, DateTimeOffset now,
         int? days = null, string? personId = null)
     {
-        var titleMap = ItemTitleMap(snapshot);
-        var userMap = UserPersonMap(snapshot);
-        string? PersonFor(PlayEvent e) => userMap.GetValueOrDefault(Identity.For(e.ConnectionId, e.ExternalUserId));
-        var allSelected = SelectEvents(snapshot);
-        var selected = allSelected.Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
-            .Where(x => personId is null || PersonFor(x) == personId).ToArray();
-        var eventGroups = selected.Where(x => titleMap.ContainsKey(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)))
-            .GroupBy(x => titleMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
-        var allEventGroups = snapshot.Events.Where(x => titleMap.ContainsKey(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)))
-            .Where(x => personId is null || PersonFor(x) == personId)
-            .GroupBy(x => titleMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
-        var connections = snapshot.Connections.ToDictionary(x => x.Id);
-        var duration = new SessionWatchTimeCalculator(snapshot);
-        var counterGroups = snapshot.Counters.Where(x => titleMap.ContainsKey(Identity.For(x.ConnectionId, x.ExternalItemId)))
-            .Where(x => personId is null || userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == personId)
-            .GroupBy(x => titleMap[Identity.For(x.ConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
-        return snapshot.Titles.Select(item =>
+        var index = new AnalyticsIndex(snapshot);
+        var selected = index.Events.Where(play => days is null || play.StartedAt >= now.AddDays(-days.Value))
+            .Where(play => personId is null || index.PersonFor(play) == personId).ToLookup(index.TitleFor);
+        var history = snapshot.Events.Where(play => personId is null || index.PersonFor(play) == personId).ToLookup(index.TitleFor);
+        var counters = snapshot.Counters.Where(counter => personId is null || index.PersonFor(counter) == personId).ToLookup(index.TitleFor);
+        var calculator = new TitleMetricsCalculator(snapshot, index);
+        return snapshot.Titles.Select(item => calculator.Calculate(item, selected[item.Key].ToArray(), history[item.Key].ToArray(),
+            counters[item.Key].ToArray(), settings, now, days)).ToArray();
+    }
+
+    /// <summary>Computes every viewer of one title in a single evidence pass instead of recomputing the library for each person.</summary>
+    /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
+    /// <param name="key">The canonical title identifier.</param>
+    /// <param name="settings">The playback qualification settings.</param>
+    /// <param name="now">The current reporting instant.</param>
+    /// <param name="days">The rolling period, or null for all retained history.</param>
+    /// <returns>People with retained activity for this title, in the same order as its viewer report.</returns>
+    public TitleViewerMetrics[] Viewers(LibrarySnapshot snapshot, string key, AppSettings settings, DateTimeOffset now, int? days = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentNullException.ThrowIfNull(settings);
+        var index = new AnalyticsIndex(snapshot);
+        var item = index.Titles.GetValueOrDefault(key) ?? throw new ReportingException("Title not found.", 404);
+        var events = index.Events.Where(play => index.TitleFor(play) == key &&
+            (days is null || play.StartedAt >= now.AddDays(-days.Value))).ToLookup(index.PersonFor);
+        var history = snapshot.Events.Where(play => index.TitleFor(play) == key).ToLookup(index.PersonFor);
+        var counters = snapshot.Counters.Where(counter => index.TitleFor(counter) == key).ToLookup(index.PersonFor);
+        var accounts = snapshot.Users.ToLookup(account => account.PersonId);
+        var calculator = new TitleMetricsCalculator(snapshot, index);
+        return snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
         {
-            var events = eventGroups.GetValueOrDefault(item.Key, []);
-            var allEvents = allEventGroups.GetValueOrDefault(item.Key, []);
-            var counters = counterGroups.GetValueOrDefault(item.Key, []);
-            var time = duration.Calculate(events);
-            var detailed = events.Where(x => x.Evidence != EvidenceKind.NativeHistory).ToArray();
-            var latest = allEvents.Select(x => x.EndedAt ?? (DateTimeOffset?)x.StartedAt).Concat(counters.Select(x => x.LastPlayedAt)).Where(x => x.HasValue).ToArray();
-            var reliable = item.Sources.All(x => connections.TryGetValue(x.ConnectionId, out var c) && c.Error is null &&
-                c.LastSuccessfulSync is not null && c.HistoryReliableSince is not null && c.HistoryReliableSince <= now.AddDays(-365));
-            return new TitleMetrics
+            var metric = calculator.Calculate(item, events[person.Id].ToArray(), history[person.Id].ToArray(),
+                counters[person.Id].ToArray(), settings, now, days);
+            return new TitleViewerMetrics
             {
-                Item = item,
-                Plays = detailed.Count(x => x.ActiveSeconds >= settings.MinimumPlaySeconds),
-                NativeHistoryPlays = events.Count(x => x.Evidence == EvidenceKind.NativeHistory),
-                ProviderPlayCount = days is null && counters.Length > 0 ? counters.Sum(x => x.PlayCount) : null,
-                WatchTime = time,
-                UniqueViewers = events.Select(PersonFor).Concat(counters.Where(x => x.PlayCount > 0 &&
-                    (days is null || x.LastPlayedAt >= now.AddDays(-days.Value))).Select(x => userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId))))
-                    .Where(x => x is not null).Distinct().Count(),
-                Completions = detailed.Count(x => x.ProgressPercent >= 90),
-                LastPlayedAt = latest.Length == 0 ? null : latest.Max(),
-                ViewerIds = events.Select(PersonFor).Concat(counters.Where(x => x.PlayCount > 0 &&
-                    (days is null || x.LastPlayedAt >= now.AddDays(-days.Value))).Select(x => userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId))))
-                    .Where(x => x is not null).Cast<string>().Distinct().ToArray(),
-                HistoryReliable = reliable,
-                HasResumePosition = counters.Any(x => x.HasResumePosition)
+                Id = person.Id,
+                Name = ImportedPerson.DisplayName(person, accounts[person.Id].ToArray()),
+                Plays = metric.Plays,
+                NativeHistoryPlays = metric.NativeHistoryPlays,
+                ProviderPlayCount = metric.ProviderPlayCount,
+                WatchTime = metric.WatchTime,
+                LastPlayedAt = metric.LastPlayedAt
             };
-        }).ToArray();
+        }).Where(viewer => viewer.Plays > 0 || viewer.NativeHistoryPlays > 0 || viewer.ProviderPlayCount > 0 || viewer.LastPlayedAt.HasValue)
+            .OrderByDescending(viewer => viewer.RecordedPlays).ThenByDescending(viewer => viewer.ProviderPlayCount).ToArray();
     }
 
     /// <summary>Computes preferences and activity for each canonical person with explicit evidence labels.</summary>
@@ -161,57 +165,54 @@ public sealed class AnalyticsService
     /// <returns>Canonical-person statistics, linked accounts and measured viewing duration where known.</returns>
     public PersonMetrics[] People(LibrarySnapshot snapshot, AppSettings settings, DateTimeOffset now, int? days = null)
     {
-        var map = UserPersonMap(snapshot);
-        var itemMap = ItemTitleMap(snapshot);
-        var allEvents = SelectEvents(snapshot);
-        var events = allEvents.Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value)).ToArray();
-        return snapshot.People.Where(x => x.MergedIntoId is null).Select(person =>
+        var index = new AnalyticsIndex(snapshot);
+        var events = index.Events.Where(play => days is null || play.StartedAt >= now.AddDays(-days.Value)).ToLookup(index.PersonFor);
+        var enabled = snapshot.Connections.Where(connection => connection.Enabled).Select(connection => connection.Id).ToHashSet();
+        var counters = snapshot.Counters.Where(counter => enabled.Contains(counter.ConnectionId) && counter.PlayCount > 0).ToLookup(index.PersonFor);
+        var accounts = snapshot.Users.ToLookup(account => index.People.GetValueOrDefault((account.ConnectionId, account.ExternalId)));
+        var originalAccounts = snapshot.Users.ToLookup(account => account.PersonId);
+        var actualAccounts = snapshot.Users.ToDictionary(account => (account.ConnectionId, account.ExternalId),
+            account => index.People.GetValueOrDefault((account.ConnectionId, account.ExternalId)));
+        // Resolve evidence once. Empty counters never require another full scan for every imported person.
+        var evidence = snapshot.Events.Select(index.PersonFor)
+            .Concat(snapshot.WatchTimes.SelectMany(total => total.Users.Where(user => user.MovieSeconds > 0 || user.SeriesSeconds > 0)
+                .Select(user => index.People.GetValueOrDefault((total.ConnectionId, user.ExternalUserId)))))
+            .Concat(snapshot.Counters.Where(counter => counter.PlayCount > 0 || counter.LastPlayedAt.HasValue || counter.HasResumePosition).Select(index.PersonFor))
+            .Concat(snapshot.Requests.Select(request => actualAccounts.GetValueOrDefault((request.ConnectionId, request.ExternalUserId))))
+            .OfType<string>().ToHashSet();
+        var watchTime = new WatchTimeCalculator(snapshot, index.People);
+        return snapshot.People.Where(person => person.MergedIntoId is null).Select(person =>
         {
-            var accounts = snapshot.Users.Where(x => map.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalId)) == person.Id).ToArray();
-            var hasEvidence = snapshot.Events.Any(x => map.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == person.Id) ||
-                snapshot.WatchTimes.Any(total => total.Users.Any(user =>
-                    map.GetValueOrDefault(Identity.For(total.ConnectionId, user.ExternalUserId)) == person.Id &&
-                    (user.MovieSeconds > 0 || user.SeriesSeconds > 0))) ||
-                snapshot.Counters.Any(x => map.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == person.Id &&
-                    (x.PlayCount > 0 || x.LastPlayedAt.HasValue || x.HasResumePosition)) ||
-                snapshot.Requests.Any(x => accounts.Any(account => account.ConnectionId == x.ConnectionId && account.ExternalId == x.ExternalUserId));
-            var identityAccounts = accounts.Length > 0 ? accounts : snapshot.Users.Where(account => account.PersonId == person.Id).ToArray();
-            if (!ImportedPerson.IsVisible(person, identityAccounts, hasEvidence))
-            {
-                return null;
-            }
-            var plays = events.Where(x => map.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == person.Id).ToArray();
-            var titlePlays = plays.Where(x => itemMap.ContainsKey(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)))
-                .GroupBy(x => itemMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)])
-                .Select(x => (Title: snapshot.Titles.FirstOrDefault(t => t.Key == x.Key), Count: x.Count()))
-                .Where(x => x.Title is not null).OrderByDescending(x => x.Count).ToArray();
-            var enabled = snapshot.Connections.Where(x => x.Enabled).Select(x => x.Id).ToHashSet();
-            var counters = snapshot.Counters.Where(x => enabled.Contains(x.ConnectionId) &&
-                map.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == person.Id && x.PlayCount > 0).ToArray();
-            var counterTitles = counters.Where(x => itemMap.ContainsKey(Identity.For(x.ConnectionId, x.ExternalItemId)))
-                .GroupBy(x => itemMap[Identity.For(x.ConnectionId, x.ExternalItemId)])
-                .Select(x => (Title: snapshot.Titles.FirstOrDefault(t => t.Key == x.Key), Count: x.Sum(c => c.PlayCount)))
-                .Where(x => x.Title is not null).OrderByDescending(x => x.Count).ToArray();
+            var linkedAccounts = accounts[person.Id].ToArray();
+            var identityAccounts = linkedAccounts.Length > 0 ? linkedAccounts : originalAccounts[person.Id].ToArray();
+            if (!ImportedPerson.IsVisible(person, identityAccounts, evidence.Contains(person.Id))) return null;
+            var plays = events[person.Id].ToArray();
+            var userCounters = counters[person.Id].ToArray();
+            var titlePlays = plays.Select(index.TitleFor).OfType<string>().GroupBy(key => key)
+                .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Count()))
+                .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
+            var counterTitles = userCounters.Where(counter => index.TitleFor(counter) is not null).GroupBy(counter => index.TitleFor(counter)!)
+                .Select(group => (Title: index.Titles.GetValueOrDefault(group.Key), Count: group.Sum(counter => counter.PlayCount)))
+                .Where(row => row.Title is not null).OrderByDescending(row => row.Count).ToArray();
             var favorites = titlePlays.Length > 0 ? titlePlays : counterTitles;
-            var last = plays.Select(x => (DateTimeOffset?)x.StartedAt).Concat(counters.Select(x => x.LastPlayedAt)).Where(x => x.HasValue).ToArray();
+            var last = plays.Select(play => (DateTimeOffset?)play.StartedAt).Concat(userCounters.Select(counter => counter.LastPlayedAt)).Where(date => date.HasValue).ToArray();
             return new PersonMetrics
             {
-                Person = person with { Name = ImportedPerson.DisplayName(person, accounts) },
-                Plays = plays.Count(x => x.ActiveSeconds >= settings.MinimumPlaySeconds),
-                NativeHistoryPlays = plays.Count(x => x.Evidence == EvidenceKind.NativeHistory),
-                ProviderPlayCount = days is null && counters.Length > 0 ? counters.Sum(x => x.PlayCount) : null,
+                Person = person with { Name = ImportedPerson.DisplayName(person, linkedAccounts) },
+                Plays = plays.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds),
+                NativeHistoryPlays = plays.Count(play => play.Evidence == EvidenceKind.NativeHistory),
+                ProviderPlayCount = days is null && userCounters.Length > 0 ? userCounters.Sum(counter => counter.PlayCount) : null,
                 FavoriteBasis = favorites.Length == 0 ? "awaiting watch history" : titlePlays.Length > 0 ?
                     plays.All(play => play.Evidence == EvidenceKind.NativeHistory) ? "native watch records" : "recorded sessions" : "provider counters (all time)",
-                WatchTime = WatchTimeService.Calculate(snapshot, allEvents, now, days, person.Id),
-                UniqueTitles = titlePlays.Where(x => x.Title is not null).Select(x => x.Title!.Key).Concat(
-                    counters.Where(x => days is null || x.LastPlayedAt >= now.AddDays(-days.Value))
-                        .Select(x => itemMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalItemId))).Where(x => x is not null).Cast<string>()).Distinct().Count(),
-                FavoriteMovie = favorites.FirstOrDefault(x => x.Title!.Kind == MediaKind.Movie).Title?.Title,
-                FavoriteSeries = favorites.FirstOrDefault(x => x.Title!.Kind == MediaKind.Series).Title?.Title,
+                WatchTime = watchTime.Calculate(plays, now, days, person.Id),
+                UniqueTitles = titlePlays.Select(row => row.Title!.Key).Concat(userCounters
+                    .Where(counter => days is null || counter.LastPlayedAt >= now.AddDays(-days.Value)).Select(index.TitleFor).OfType<string>()).Distinct().Count(),
+                FavoriteMovie = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Movie).Title?.Title,
+                FavoriteSeries = favorites.FirstOrDefault(row => row.Title!.Kind == MediaKind.Series).Title?.Title,
                 LastPlayedAt = last.Length == 0 ? null : last.Max(),
-                Accounts = accounts
+                Accounts = linkedAccounts
             };
-        }).OfType<PersonMetrics>().OrderByDescending(x => x.RecordedPlays).ThenByDescending(x => x.WatchHours)
-            .ThenByDescending(x => x.NativeHistoryPlays).ThenByDescending(x => x.ProviderPlayCount).ToArray();
+        }).OfType<PersonMetrics>().OrderByDescending(person => person.RecordedPlays).ThenByDescending(person => person.WatchHours)
+            .ThenByDescending(person => person.NativeHistoryPlays).ThenByDescending(person => person.ProviderPlayCount).ToArray();
     }
 }
