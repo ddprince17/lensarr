@@ -15,13 +15,14 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="passwordHasher">Salted local-account password hashing.</param>
+/// <param name="listings">Bounded indexed document history queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/accounts")]
 public sealed class AccountsController(
     OperationGate gate,
     IReportingStore store,
     CleanupService cleanup,
-    IPasswordHasher<LocalAccount> passwordHasher) : ReportingControllerBase
+    IPasswordHasher<LocalAccount> passwordHasher, IDocumentListing listings) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -29,13 +30,21 @@ public sealed class AccountsController(
     private readonly IPasswordHasher<LocalAccount> _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
 
     /// <summary>Lists local accounts without passwords or security stamps.</summary>
+    /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ListAsync(CancellationToken ct)
+    public async Task<IActionResult> ListAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok((await _store.ReadAllAsync<LocalAccount>(ct)).Select(x => new { x.Id, x.Username, x.Role, x.PersonId, x.Disabled }));
+        var page = await listings.ReadAsync<LocalAccount>(request, cancellationToken: ct);
+        var items = new List<object>();
+        foreach (var account in page.Items)
+        {
+            var person = account.PersonId is null ? null : await _store.ReadAsync<Person>(account.PersonId, ct);
+            items.Add(new { account.Id, account.Username, account.Role, account.PersonId, account.Disabled, personName = person?.Name });
+        }
+        return Ok(new { items, page.HasMore, page.NextCursor, page.PageSize });
     }
 
     /// <summary>Creates or updates an account while preserving an enabled administrator.</summary>

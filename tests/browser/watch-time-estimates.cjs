@@ -1,3 +1,4 @@
+const cancelSafeRoute = require('./cancel-safe-route.cjs');
 const path = require('path');
 const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
 
@@ -30,10 +31,11 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
   };
   const watchers = async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: (await response.json()).map(annotate) });
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, items: data.items.map(annotate) } });
   };
   const routes = [['**/api/v1/dashboard*', dashboard], ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people],
-    ['**/api/v1/library?*', library], ['**/api/v1/library/*/watchers*', watchers]];
+    ['**/api/v1/library?*', library], ['**/api/v1/library/*/watchers*', watchers]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
     await page.getByRole('link', { name: 'Overview', exact: true }).click();

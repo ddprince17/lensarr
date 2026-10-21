@@ -4,6 +4,4 @@ export interface LibraryState {
   search: string;
   kind: string;
   sort: string;
-  libraryPage: number;
-  libraryTotal: number;
 }

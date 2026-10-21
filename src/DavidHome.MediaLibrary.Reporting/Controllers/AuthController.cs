@@ -13,15 +13,14 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
 /// <summary>Auth API actions with explicit authorization and injected services.</summary>
-/// <param name="store">Transactional application document persistence.</param>
 /// <param name="accounts">Local authentication and reviewed person linkage.</param>
 /// <param name="antiforgery">Session-bound CSRF token generation.</param>
 /// <param name="runtime">Immutable demo and production runtime flags.</param>
+/// <param name="listings">Bounded setup-existence lookup.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/auth")]
-public sealed class AuthController(IReportingStore store, AccountService accounts, IAntiforgery antiforgery, ReportingRuntime runtime) : ReportingControllerBase
+public sealed class AuthController(AccountService accounts, IAntiforgery antiforgery, ReportingRuntime runtime, IDocumentListing listings) : ReportingControllerBase
 {
-    private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly IAntiforgery _antiforgery = antiforgery ?? throw new ArgumentNullException(nameof(antiforgery));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
@@ -33,12 +32,11 @@ public sealed class AuthController(IReportingStore store, AccountService account
     [AllowAnonymous]
     public async Task<IActionResult> SessionAsync(CancellationToken ct)
     {
-        var store = _store;
         var csrf = _antiforgery.GetAndStoreTokens(HttpContext).RequestToken;
         return Ok(new
         {
             authenticated = HttpContext.User.Identity?.IsAuthenticated ?? false,
-            setupRequired = (await store.ReadAllAsync<LocalAccount>(ct)).Length == 0,
+            setupRequired = (await listings.ReadAsync<LocalAccount>(new() { PageSize = 1 }, cancellationToken: ct)).Items.Length == 0,
             username = HttpContext.User.Identity?.Name,
             role = IsAdministrator ? "admin" : "viewer",
             personId = await _accounts.PersonIdAsync(HttpContext, ct),

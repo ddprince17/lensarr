@@ -5,9 +5,15 @@ import type { Report } from '../models/report';
 import type { ReportsState } from '../models/reports-state';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
+import type { CursorPage } from '../models/cursor-page';
+import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 import type { PeopleController } from './people-controller';
 export class ReportsController extends FeatureController<ReportsState> {
+  readonly reportListing: PagedListing<Report>;
+  readonly batchListing: PagedListing<Batch>;
+  readonly deliveryListing: PagedListing<Delivery>;
+  readonly keepListing: PagedListing<KeepRequest>;
   constructor(
     workspace: WorkspaceHost,
     readonly people: PeopleController,
@@ -16,39 +22,102 @@ export class ReportsController extends FeatureController<ReportsState> {
       reports: [],
       batches: [],
       selectedBatch: '',
+      selectedBatchName: '',
       selectedReport: '',
       deliveries: [],
       keepRequests: [],
       keepItem: null,
       keepReason: '',
     });
+    this.batchListing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.batches = page.items;
+        if (!this.state.selectedBatch) {
+          const first = page.items.find((batch) => batch.status === 'approved') ?? page.items[0];
+          this.state.selectedBatch = first?.id ?? '';
+          this.state.selectedBatchName = first?.name ?? '';
+          this.reportListing.reset();
+        }
+      },
+    );
+    this.deliveryListing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<Delivery>>(`/reports/deliveries?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.deliveries = page.items;
+      },
+    );
+    this.keepListing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<KeepRequest>>(`/keep-requests?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.keepRequests = page.items;
+      },
+    );
+    this.reportListing = new PagedListing(
+      workspace,
+      (query, signal) => {
+        if (this.workspace.admin && !this.state.selectedBatch)
+          return Promise.resolve({
+            items: [],
+            hasMore: false,
+            nextCursor: null,
+            pageSize: Number(query.get('pageSize')),
+          });
+        return api<CursorPage<Report>>(
+          `${this.workspace.admin ? `/reports/${this.state.selectedBatch}/preview` : '/reports'}?${query}`,
+          'GET',
+          undefined,
+          signal,
+        );
+      },
+      (page) => {
+        this.state.reports = page.items;
+        if (
+          !page.items.some(
+            (report) => `${report.batchId}:${report.personId}` === this.state.selectedReport,
+          )
+        )
+          this.state.selectedReport = page.items[0]
+            ? `${page.items[0].batchId}:${page.items[0].personId}`
+            : '';
+      },
+    );
+  }
+  override hostDisconnected() {
+    this.batchListing.cancel();
+    this.deliveryListing.cancel();
+    this.keepListing.cancel();
+    this.reportListing.cancel();
   }
   async load() {
     if (this.workspace.admin) {
-      [this.state.batches, this.state.deliveries, this.state.keepRequests] = await Promise.all([
-        api<Batch[]>('/cleanup/batches'),
-        api<Delivery[]>('/reports/deliveries'),
-        api<KeepRequest[]>('/keep-requests'),
+      await Promise.all([
+        this.batchListing.load(),
+        this.deliveryListing.load(),
+        this.keepListing.load(),
       ]);
-      await this.people.loadDirectory();
-      if (!this.state.selectedBatch)
-        this.state.selectedBatch =
-          this.state.batches.find((x) => x.status === 'approved')?.id ||
-          this.state.batches[0]?.id ||
-          '';
-      this.state.reports = this.state.selectedBatch
-        ? await api<Report[]>(`/reports/${this.state.selectedBatch}/preview`)
-        : [];
-    } else {
-      [this.state.reports, this.state.keepRequests] = await Promise.all([
-        api<Report[]>('/reports'),
-        api<KeepRequest[]>('/keep-requests'),
-      ]);
+      await this.loadReports();
+    } else await Promise.all([this.loadReports(), this.keepListing.load()]);
+  }
+  async loadReports() {
+    if (this.workspace.admin && !this.state.selectedBatch) {
+      this.state.reports = [];
+      return;
     }
-    if (!this.state.reports.some((x) => `${x.batchId}:${x.personId}` === this.state.selectedReport))
-      this.state.selectedReport = this.state.reports[0]
-        ? `${this.state.reports[0].batchId}:${this.state.reports[0].personId}`
-        : '';
+    await this.reportListing.load(new URLSearchParams({ batch: this.state.selectedBatch }));
+  }
+  selectBatch(id: string, name?: string) {
+    this.state.selectedBatchName =
+      name ?? this.state.batches.find((batch) => batch.id === id)?.name ?? 'Selected plan';
+    this.state.selectedBatch = id;
+    this.reportListing.reset();
+    void this.loadReports();
   }
   public decideKeep(id: string, decision: string) {
     void this.workspace.run(

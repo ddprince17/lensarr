@@ -15,6 +15,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="accounts">Local authentication and reviewed person linkage.</param>
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
+/// <param name="listings">Bounded indexed document history queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/keep-requests")]
 public sealed class KeepRequestsController(
@@ -22,7 +23,7 @@ public sealed class KeepRequestsController(
     IReportingStore store,
     AccountService accounts,
     CatalogService catalog,
-    CleanupService cleanup) : ReportingControllerBase
+    CleanupService cleanup, IDocumentListing listings) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -67,14 +68,21 @@ public sealed class KeepRequestsController(
     }
 
     /// <summary>Lists entitled keep requests or submits a request for an accessible planned title.</summary>
+    /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet]
-    public async Task<IActionResult> ListAsync(CancellationToken ct)
+    public async Task<IActionResult> ListAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        var person = await _accounts.PersonIdAsync(HttpContext, ct);
-        return Ok((await _store.ReadAllAsync<KeepRequest>(ct))
-            .Where(x => IsAdministrator || x.PersonId == person).OrderByDescending(x => x.CreatedAt));
+        var personId = IsAdministrator ? null : await _accounts.PersonIdAsync(HttpContext, ct) ?? "unlinked";
+        var page = await listings.ReadAsync<KeepRequest>(request, personId, ct);
+        var items = new List<object>();
+        foreach (var item in page.Items)
+        {
+            var person = await _store.ReadAsync<Person>(item.PersonId, ct);
+            items.Add(new { item.Id, item.BatchId, item.ItemKey, item.PersonId, item.Reason, item.Status, item.CreatedAt, personName = person?.Name });
+        }
+        return Ok(new { items, page.HasMore, page.NextCursor, page.PageSize });
     }
 
     /// <summary>Records an administrator decision and preserves accepted titles.</summary>

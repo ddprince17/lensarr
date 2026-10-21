@@ -49,7 +49,9 @@ internal static class ApiResponseMapping
         }).ToArray() : []
     };
 
-    internal static object PersonDto(PersonMetrics m, LibrarySnapshot snapshot) => new
+    internal static object PersonDto(PersonMetrics m, LibrarySnapshot snapshot) => PersonDto(m, snapshot.Connections);
+
+    internal static object PersonDto(PersonMetrics m, Connection[] connections) => new
     {
         m.Person.Id,
         m.Person.Name,
@@ -81,7 +83,7 @@ internal static class ApiResponseMapping
             x.JoinedAt,
             x.ExpiresAt,
             x.MembershipStatus,
-            provider = snapshot.Connections.FirstOrDefault(c => c.Id == x.ConnectionId)?.Kind
+            provider = connections.FirstOrDefault(c => c.Id == x.ConnectionId)?.Kind
         })
     };
 

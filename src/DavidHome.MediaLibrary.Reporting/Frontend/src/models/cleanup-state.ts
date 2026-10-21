@@ -10,7 +10,5 @@ export interface CleanupState {
   keepRequests: KeepRequest[];
   showBlocked: boolean;
   search: string;
-  page: number;
-  pageSize: number;
   tab: string;
 }

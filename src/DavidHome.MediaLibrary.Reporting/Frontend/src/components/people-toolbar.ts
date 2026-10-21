@@ -2,7 +2,7 @@ import { html, nothing } from 'lit';
 import { ControllerView } from './controller-view';
 import type { PeopleController } from '../controllers/people-controller';
 import { icon } from '../templates/icon';
-import { number, titleCase } from '../utils/formatting';
+import { titleCase } from '../utils/formatting';
 
 export class PeopleToolbar extends ControllerView<PeopleController> {
   render() {
@@ -47,7 +47,7 @@ export class PeopleToolbar extends ControllerView<PeopleController> {
           <option value="name">Name A–Z</option>
         </select>
         <span class="muted text-xs people-result-count" role="status"
-          >${s.loading ? 'Updating…' : `${number(s.total)} ${s.total === 1 ? 'person' : 'people'}`}</span
+          >${this.controller.listing.state.loading ? 'Updating…' : ''}</span
         >
       </div>
       ${

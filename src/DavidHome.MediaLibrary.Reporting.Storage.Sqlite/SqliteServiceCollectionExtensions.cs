@@ -3,6 +3,7 @@ using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 
@@ -17,7 +18,9 @@ public static class SqliteServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));
+        services.AddSingleton<IReportingQueries>(_ => new SqliteReportingQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
-        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path));
+        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>()));
     }
 }

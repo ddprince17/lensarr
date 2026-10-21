@@ -16,6 +16,12 @@ public sealed class CatalogService(IReportingStore store)
         var connections = await _store.ReadAllAsync<Connection>(cancellationToken).ConfigureAwait(false);
         var sources = await _store.ReadAllAsync<SourceItem>(cancellationToken).ConfigureAwait(false);
         var identities = await _store.ReadAllAsync<ContentIdentity>(cancellationToken).ConfigureAwait(false);
+        return BuildCatalog(connections, sources, identities);
+    }
+
+    /// <summary>Builds catalog metadata from a bounded set of source identities.</summary>
+    public static CatalogSnapshot BuildCatalog(Connection[] connections, SourceItem[] sources, ContentIdentity[] identities)
+    {
         var connectionMap = connections.ToDictionary(x => x.Id);
         var sourceMap = sources.ToDictionary(x => x.Id);
         var enabled = connections.Where(x => x.Enabled).Select(x => x.Id).ToHashSet();

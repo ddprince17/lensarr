@@ -4,10 +4,11 @@ import { repeat } from 'lit/directives/repeat.js';
 import type { CleanupController } from '../controllers/cleanup-controller';
 import type { Candidate } from '../models/candidate';
 import { checkbox } from '../templates/checkbox';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { icon } from '../templates/icon';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
 import { date, number, size } from '../utils/formatting';
+import './listing-pagination';
 import { ControllerView } from './controller-view';
 
 /** Review a bounded page of cleanup results while keeping an explicit cross-page selection. */
@@ -21,7 +22,11 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
     ).length;
     const outsidePage = state.selected.size - selectedOnPage;
     const limitReached = state.selected.size >= this.controller.selectionLimit;
-    return html`<section class="card cleanup-candidates" aria-label="Cleanup candidates">
+    return html`<section
+      class="card cleanup-candidates"
+      aria-label="Cleanup candidates"
+      aria-busy=${this.controller.listing.state.loading}
+    >
       <div class="toolbar">
         <div class="search-field">
           ${icon('search')}<input
@@ -36,7 +41,9 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         ${checkbox('Show ineligible titles', state.showBlocked, (show) =>
           this.controller.showBlockedCandidates(show),
         )}
-        <span class="muted text-xs ml-auto">${number(page.total)} matching titles</span>
+        <span class="muted text-xs ml-auto"
+          >${this.controller.listing.state.loading ? 'Updating…' : ''}</span
+        >
       </div>
       <div class="cleanup-selection">
         <div class="cleanup-selection-summary" aria-live="polite">
@@ -63,7 +70,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         }
         <button
           class="button primary"
-          ?disabled=${!state.selected.size || this.workspace.busy}
+          ?disabled=${!state.selected.size || this.workspace.busy || this.controller.listing.state.loading}
           @click=${() =>
             this.workspace.run(
               () => this.controller.createDraft(),
@@ -84,7 +91,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
                         type="checkbox"
                         aria-label="Select eligible titles on this page"
                         title="Select eligible titles on this page, up to 200 across all pages"
-                        ?disabled=${!eligible.length || (limitReached && selectedOnPage < eligible.length)}
+                        ?disabled=${this.controller.listing.state.loading || !eligible.length || (limitReached && selectedOnPage < eligible.length)}
                         .checked=${live(eligible.length > 0 && selectedOnPage === eligible.length)}
                         .indeterminate=${live(selectedOnPage > 0 && selectedOnPage < eligible.length)}
                         @change=${(event: Event) =>
@@ -109,7 +116,8 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
                 </tbody>
               </table>
             </div>`
-          : empty(
+          : listingEmpty(
+              this.controller.listing,
               state.search.trim()
                 ? 'No matching titles'
                 : state.showBlocked
@@ -123,41 +131,11 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
               'shield',
             )
       }
-      <div class="table-footer cleanup-candidate-footer">
-        <span role="status"
-          >${page.total ? `${number(page.start)}–${number(page.end)} of ${number(page.total)} titles` : 'No titles'}</span
-        >
-        <label class="cleanup-page-size">
-          Titles per page
-          <select
-            aria-label="Cleanup titles per page"
-            .value=${String(state.pageSize)}
-            @change=${(event: Event) =>
-              this.controller.changePageSize(Number((event.target as HTMLSelectElement).value))}
-          >
-            <option value="25">25</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-          </select>
-        </label>
-        <nav class="cleanup-pagination" aria-label="Cleanup pagination">
-          <button
-            class="button small"
-            ?disabled=${page.page <= 1 || this.workspace.busy}
-            @click=${() => this.controller.changePage(-1)}
-          >
-            Previous
-          </button>
-          <span>Page ${number(page.page)} of ${number(page.pageCount)}</span>
-          <button
-            class="button small"
-            ?disabled=${page.page >= page.pageCount || this.workspace.busy}
-            @click=${() => this.controller.changePage(1)}
-          >
-            Next
-          </button>
-        </nav>
-      </div>
+      <listing-pagination
+        label="Titles"
+        .listing=${this.controller.listing}
+        .revision=${this.revision}
+      ></listing-pagination>
     </section>`;
   }
 
@@ -169,7 +147,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         <input
           type="checkbox"
           aria-label=${`Select ${item.title}`}
-          ?disabled=${!candidate.eligible || (limitReached && !selected)}
+          ?disabled=${this.controller.listing.state.loading || !candidate.eligible || (limitReached && !selected)}
           .checked=${live(selected)}
           @change=${(event: Event) =>
             this.controller.selectCandidate(candidate, (event.target as HTMLInputElement).checked)}

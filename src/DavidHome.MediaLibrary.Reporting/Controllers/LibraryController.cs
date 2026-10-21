@@ -9,66 +9,39 @@ using Microsoft.AspNetCore.Mvc;
 namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
 /// <summary>Library API actions with explicit authorization and injected services.</summary>
-/// <param name="store">Transactional application document persistence.</param>
-/// <param name="catalog">Coherent reconciled catalog snapshots.</param>
-/// <param name="analytics">Provider-aware playback and person metrics.</param>
+/// <param name="queries">Indexed bounded reporting queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/library")]
-public sealed class LibraryController(IReportingStore store, CatalogService catalog, AnalyticsService analytics) : ReportingControllerBase
+public sealed class LibraryController(IReportingQueries queries) : ReportingControllerBase
 {
-    private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
-    private readonly AnalyticsService _analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
-
     /// <summary>Returns a filtered, paged library with administrator-only metadata redacted for viewers.</summary>
-    /// <param name="search">Optional title text to match without regard to case.</param>
-    /// <param name="kind">Optional movie or series filter.</param>
-    /// <param name="sort">The requested popularity, activity, size, date or title ordering.</param>
-    /// <param name="days">Optional reporting window in days; null includes all retained history.</param>
-    /// <param name="page">The requested page, normalized to at least one.</param>
-    /// <param name="pageSize">The page size, restricted to between one and 100.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
+    /// <param name="request">Validated search, filters, sorting and cursor boundary.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet]
-    public async Task<IActionResult> LibraryAsync([FromQuery] string? search, [FromQuery] string? kind, [FromQuery] string? sort, [FromQuery] int? days, [FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken ct = default)
+    public async Task<IActionResult> LibraryAsync([FromQuery] ListingRequest request, CancellationToken ct = default)
     {
-        ApiValidation.Days(days);
-        var snapshot = await _catalog.ReadAsync(ct);
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
-        var metrics = _analytics.Titles(snapshot, settings, DateTimeOffset.UtcNow, days);
-        foreach (var metric in metrics)
-        {
-            metric.ProtectionReasons = ProtectionService.Reasons(metric.Item, snapshot.Protections, DateTimeOffset.UtcNow);
-        }
-        var filtered = metrics.Where(x => string.IsNullOrWhiteSpace(search) || x.Item.Title.Contains(search, StringComparison.OrdinalIgnoreCase))
-            .Where(x => string.IsNullOrWhiteSpace(kind) || x.Item.Kind.ToString().Equals(kind, StringComparison.OrdinalIgnoreCase));
-        filtered = sort switch
-        {
-            "least" => filtered.OrderBy(x => x.RecordedPlays).ThenBy(x => x.ProviderPlayCount),
-            "lastPlayed" => filtered.OrderBy(x => x.LastPlayedAt),
-            "size" => filtered.OrderByDescending(x => x.Item.EstimatedBytes),
-            "added" => filtered.OrderByDescending(x => x.Item.FirstAvailableAt),
-            "title" => filtered.OrderBy(x => x.Item.Title),
-            _ => filtered.OrderByDescending(x => x.RecordedPlays).ThenByDescending(x => x.ProviderPlayCount)
-        };
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
-        var all = filtered.ToArray();
-        return Ok(new { items = all.Skip((page - 1) * pageSize).Take(pageSize).Select(x => ApiResponseMapping.TitleDto(x, IsAdministrator)), total = all.Length, page, pageSize });
+        ApiValidation.Days(request.Days);
+        var page = await queries.TitlesAsync(request, ct);
+        return Ok(new { items = page.Items.Select(metric => ApiResponseMapping.TitleDto(metric, IsAdministrator)), page.HasMore, page.NextCursor, page.PageSize });
     }
 
     /// <summary>Returns named title-viewer metrics for administrators.</summary>
     /// <param name="key">The canonical catalog title key.</param>
-    /// <param name="days">Optional reporting window in days; null includes all retained history.</param>
+    /// <param name="request">The reporting window and bounded viewer page.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet("{key}/watchers")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> WatchersAsync([FromRoute] string key, [FromQuery] int? days, CancellationToken ct)
+    public async Task<IActionResult> WatchersAsync([FromRoute] string key, [FromQuery] ListingRequest request, CancellationToken ct)
     {
-        ApiValidation.Days(days);
-        var snapshot = await _catalog.ReadAsync(ct);
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
-        return Ok(_analytics.Viewers(snapshot, key, settings, DateTimeOffset.UtcNow, days));
+        ApiValidation.Days(request.Days);
+        return Ok(await queries.ViewersAsync(key, request, ct));
     }
+    /// <summary>Reads one bounded page of a source's physical file inventory on demand.</summary>
+    [HttpGet("{key}/sources/{connectionId}/files")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> FilesAsync([FromRoute] string key, [FromRoute] string connectionId,
+        [FromQuery] ListingRequest request, CancellationToken ct) => Ok(await queries.FilesAsync(key, connectionId, request, ct));
+
 }

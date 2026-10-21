@@ -32,6 +32,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, 100);
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         const string filter = "type='SyncRun' AND julianday(json_extract(json, '$.queuedAt')) >= julianday($after) " +
             "AND ($connection IS NULL OR json_extract(json, '$.connectionId')=$connection) " +
             "AND ($status IS NULL OR json_extract(json, '$.status')=$status)";
@@ -53,6 +54,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT json FROM (
@@ -72,6 +74,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT json FROM documents WHERE type='SyncRun' AND json_extract(json, '$.status') IN ('queued','running')";
         return await ReadAsync(command, ct).ConfigureAwait(false);
@@ -82,6 +85,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM documents WHERE type='SyncRun' AND julianday(json_extract(json, '$.queuedAt')) < julianday($before)";
         command.Parameters.AddWithValue("$before", before.ToString("O", CultureInfo.InvariantCulture));

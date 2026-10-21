@@ -2,21 +2,24 @@ using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Models;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 
 /// <summary>A parameterized SQLite document store with transactional, serialized writes.</summary>
 public sealed class SqliteReportingStore : IReportingStore, IDisposable
 {
+    private readonly ILogger<SqliteReportingStore>? _logger;
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writer = new(1, 1);
 
     /// <summary>Creates a SQLite store for the configured database path; directories are created if needed.</summary>
     /// <param name="path">The database location or provider-relative request route.</param>
-    public SqliteReportingStore(string path)
+    /// <param name="logger">Optional application logging for the one-time reporting index migration.</param>
+    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        _logger = logger;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -33,7 +36,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         using var version = connection.CreateCommand();
         version.CommandText = "PRAGMA user_version";
         var schemaVersion = Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
-        if (schemaVersion > 1)
+        if (schemaVersion > 2)
         {
             throw new InvalidOperationException("This database belongs to a newer application version.");
         }
@@ -52,9 +55,20 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 ON documents(type, json_extract(json, '$.connectionId'));
             CREATE INDEX IF NOT EXISTS document_sync_order
                 ON documents(json_extract(json, '$.queuedAt') DESC, id DESC) WHERE type='SyncRun';
-            PRAGMA user_version=1;
+
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = connection.BeginTransaction();
+        await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
+        using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");
+        if (await indexed.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
+        {
+            _logger?.LogInformation("Preparing reporting indexes. Existing playback history is processed in partitions before the application accepts requests.");
+            await new ReportingProjection(connection, transaction).RebuildAsync(cancellationToken).ConfigureAwait(false);
+            _logger?.LogInformation("Reporting indexes are ready.");
+        }
+        await ReportingDb.ExecuteAsync(connection, transaction, "PRAGMA user_version=2", cancellationToken).ConfigureAwait(false);
+        transaction.Commit();
     }
 
     /// <inheritdoc />
@@ -100,10 +114,17 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             using var transaction = connection.BeginTransaction();
+            var projection = new ReportingChanges();
             foreach (var change in changes)
             {
+                using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
+                    ("$type", change.Type), ("$id", change.Id));
+                var before = await prior.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+                if (before == change.Json) continue;
+                projection.Add(change, before);
                 await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
             }
+            await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
         }
         finally
@@ -126,8 +147,11 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             {
                 throw new InvalidOperationException("A document mutation cannot change its identity.");
             }
-            await WriteDocumentAsync(connection, transaction,
-                updated is null ? new(typeof(T).Name, id, null) : ModelJson.Change(updated), cancellationToken).ConfigureAwait(false);
+            var change = updated is null ? new(typeof(T).Name, id, null) : ModelJson.Change(updated);
+            var projection = new ReportingChanges();
+            projection.Add(change, existing is null ? null : ModelJson.Change(existing).Json);
+            await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
+            await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
             return updated;
         }
@@ -140,9 +164,11 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_connectionString);
+        connection.CreateFunction<string, string, string>("reporting_key", (first, second) => Core.Identity.For(first, second), isDeterministic: true);
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await ReportingDb.ConfigureAsync(connection, cancellationToken).ConfigureAwait(false);
             return connection;
         }
         catch

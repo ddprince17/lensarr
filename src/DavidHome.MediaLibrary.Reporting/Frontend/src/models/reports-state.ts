@@ -7,6 +7,7 @@ export interface ReportsState {
   reports: Report[];
   batches: Batch[];
   selectedBatch: string;
+  selectedBatchName: string;
   selectedReport: string;
   deliveries: Delivery[];
   keepRequests: KeepRequest[];

@@ -8,14 +8,13 @@ using Microsoft.Net.Http.Headers;
 namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
 /// <summary>Serves authorized cached images without requesting remote provider content.</summary>
-/// <param name="catalog">Available titles and provider identities.</param>
+/// <param name="queries">Indexed image ownership and canonical account links.</param>
 /// <param name="accounts">The caller's reviewed person association.</param>
 /// <param name="files">Persistent, validated local image files.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/artwork")]
-public sealed class ArtworkController(CatalogService catalog, AccountService accounts, IArtworkFiles files) : ReportingControllerBase
+public sealed class ArtworkController(IReportingQueries queries, AccountService accounts, IArtworkFiles files) : ReportingControllerBase
 {
-    private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly IArtworkFiles _files = files ?? throw new ArgumentNullException(nameof(files));
 
@@ -27,16 +26,8 @@ public sealed class ArtworkController(CatalogService catalog, AccountService acc
     [HttpHead("{key:length(64)}")]
     public async Task<IActionResult> ImageAsync([FromRoute] string key, CancellationToken ct)
     {
-        var snapshot = await _catalog.ReadAsync(ct);
-        var allowed = snapshot.Titles.SelectMany(title => title.Sources).Any(item => item.PosterImage?.Key == key);
-        if (!allowed)
-        {
-            var personId = await _accounts.PersonIdAsync(HttpContext, ct);
-            var people = snapshot.People.ToDictionary(person => person.Id);
-            var enabled = snapshot.Connections.Where(connection => connection.Enabled).Select(connection => connection.Id).ToHashSet();
-            allowed = snapshot.Users.Any(user => enabled.Contains(user.ConnectionId) && user.AvatarImage?.Key == key &&
-                (IsAdministrator || Identity.PersonId(user.PersonId, people) == personId));
-        }
+        var personId = IsAdministrator ? null : await _accounts.PersonIdAsync(HttpContext, ct);
+        var allowed = await queries.CanReadArtworkAsync(key, personId, IsAdministrator, ct);
         if (!allowed) return NotFound();
         var image = await _files.OpenAsync(key, ct);
         if (image is null) return NotFound();

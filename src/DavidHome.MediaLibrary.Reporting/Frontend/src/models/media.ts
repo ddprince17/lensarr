@@ -1,3 +1,4 @@
+import type { MediaFile } from './media-file';
 import type { WatchTime } from './watch-time';
 
 export interface Media {
@@ -36,6 +37,6 @@ export interface Media {
     libraryName: string;
     providerIds: Record<string, string>;
     sourceAddedAt: string | null;
-    files: { path: string; sizeBytes: number | null }[];
+    files: MediaFile[];
   }[];
 }

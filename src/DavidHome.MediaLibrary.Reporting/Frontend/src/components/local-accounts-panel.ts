@@ -1,3 +1,5 @@
+import './listing-search';
+import './listing-pagination';
 import { html } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { SettingsController } from '../controllers/settings-controller';
@@ -33,6 +35,11 @@ export class LocalAccountsPanel extends ControllerView<SettingsController> {
             ${icon('plus')}Add account
           </button>
         </div>
+        <listing-search
+          label="Search local accounts"
+          .listing=${this.controller.accountListing}
+          .revision=${this.revision}
+        ></listing-search>
         <div class="table-wrap">
           <table>
             <thead>
@@ -45,14 +52,12 @@ export class LocalAccountsPanel extends ControllerView<SettingsController> {
               </tr>
             </thead>
             <tbody>
-              ${this.controller.state.accounts.map(
+              ${this.controller.accountListing.state.items.map(
                 (a) =>
                   html`<tr>
                     <td>${a.username}</td>
                     <td>${badge(a.role)}</td>
-                    <td>
-                      ${this.controller.people.state.people.find((p) => p.id === a.personId)?.name || 'Not linked'}
-                    </td>
+                    <td>${a.personName || 'Not linked'}</td>
                     <td>${a.disabled ? 'Disabled' : 'Enabled'}</td>
                     <td>
                       <button
@@ -70,6 +75,11 @@ export class LocalAccountsPanel extends ControllerView<SettingsController> {
             </tbody>
           </table>
         </div>
+        <listing-pagination
+          label="Accounts"
+          .listing=${this.controller.accountListing}
+          .revision=${this.revision}
+        ></listing-pagination>
       </section>
       <div class="help-note">
         ${icon('info')}Link a viewer to a person before they can see personal statistics or request

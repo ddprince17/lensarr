@@ -14,9 +14,11 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="operations">The bounded background operation queue.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
+/// <param name="queries">Indexed bounded reporting queries.</param>
+/// <param name="listings">Bounded indexed document history queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/cleanup")]
-public sealed class CleanupController(OperationGate gate, IReportingStore store, BackgroundOperations operations, CleanupService cleanup) : ReportingControllerBase
+public sealed class CleanupController(OperationGate gate, IReportingStore store, BackgroundOperations operations, CleanupService cleanup, IReportingQueries queries, IDocumentListing listings) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -25,24 +27,33 @@ public sealed class CleanupController(OperationGate gate, IReportingStore store,
 
     /// <summary>Evaluates a cleanup policy without approving or deleting media.</summary>
     /// <param name="policy">The requested inactivity, age, play-count and size conditions.</param>
+    /// <param name="request">Search, eligibility filter and page cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpPost("preview")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> PreviewAsync([FromBody] CleanupPolicy policy, CancellationToken ct)
+    public async Task<IActionResult> PreviewAsync([FromBody] CleanupPolicy policy, [FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok((await _cleanup.PreviewAsync(policy, ct)).Select(x => new
-        { item = ApiResponseMapping.TitleDto(x.Metrics, true), x.Eligible, x.Reasons, x.Warnings }));
+        var page = await queries.CleanupAsync(policy, request, ct);
+        return Ok(new
+        {
+            items = page.Items.Select(candidate => new
+            { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings }),
+            page.HasMore,
+            page.NextCursor,
+            page.PageSize
+        });
     }
 
     /// <summary>Lists or creates reviewed cleanup drafts.</summary>
+    /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet("batches")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> BatchesAsync(CancellationToken ct)
+    public async Task<IActionResult> BatchesAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok((await _store.ReadAllAsync<CleanupBatch>(ct)).OrderByDescending(x => x.CreatedAt));
+        return Ok(await listings.ReadAsync<CleanupBatch>(request, cancellationToken: ct));
     }
 
     /// <summary>Lists or creates reviewed cleanup drafts.</summary>

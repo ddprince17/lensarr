@@ -10,6 +10,7 @@
     "test:build": "node --test --test-isolation=none scripts/minify-lit-loader.test.cjs",
     "test:cleanup": "node --test --test-isolation=none scripts/cleanup-controller.test.cjs",
     "test:dashboard": "node --test --test-isolation=none scripts/dashboard-controller.test.cjs",
+    "test:listings": "node --test --test-isolation=none scripts/paged-listing.test.cjs",
     "test:people": "node --test --test-isolation=none scripts/people-controller.test.cjs",
     "test:preservation": "node --test --test-isolation=none --test-concurrency=1 scripts/preservation*.test.cjs",
     "check:organization": "node scripts/check-organization.cjs",

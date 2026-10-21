@@ -12,6 +12,7 @@ const paths: Record<string, string> = {
   play: 'M8 4l12 8-12 8z',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   film: 'M3 3h18v18H3zM7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4',
+  arrowLeft: 'M19 12H5M11 6l-6 6 6 6',
   arrow: 'M5 12h14M13 6l6 6-6 6',
   refresh: 'M21 8V3l-4 4M3 16v5l4-4M3 9a9 9 0 0 1 15-5M21 15a9 9 0 0 1-15 5',
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',

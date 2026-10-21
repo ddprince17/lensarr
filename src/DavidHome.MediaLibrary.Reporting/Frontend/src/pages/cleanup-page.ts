@@ -9,7 +9,7 @@ import { icon } from '../templates/icon';
 import { number, size } from '../utils/formatting';
 export class CleanupPage extends ControllerView<CleanupController> {
   render() {
-    const eligible = this.controller.state.candidates.filter((x) => x.eligible);
+    const eligible = this.controller.listing.state.items.filter((x) => x.eligible);
     return html`${heading('Make room, thoughtfully', 'Review quiet titles, give people notice, and preserve the things that matter.')}
       <div class="tabs">
         <button
@@ -91,13 +91,13 @@ export class CleanupPage extends ControllerView<CleanupController> {
                 <div>
                   <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
                     <lens-stat
-                      label="Eligible for review"
+                      label="Eligible on this page"
                       value=${number(eligible.length)}
                       detail="After history and preservation checks"
                       symbol="cleanup"
                     ></lens-stat
                     ><lens-stat
-                      label="Potential space"
+                      label="Space on this page"
                       value=${size(eligible.reduce((s, x) => s + (x.item.estimatedBytes ?? 0), 0))}
                       detail="Shared files counted once"
                       symbol="library"
@@ -114,6 +114,8 @@ export class CleanupPage extends ControllerView<CleanupController> {
   }
   private keepRequestsTable() {
     return html`<keep-requests-table
+      .listing=${this.controller.keepListing}
+      .revision=${this.revision}
       .requests=${this.controller.state.keepRequests}
       .people=${this.controller.people.state.people}
       .admin=${this.workspace.admin}

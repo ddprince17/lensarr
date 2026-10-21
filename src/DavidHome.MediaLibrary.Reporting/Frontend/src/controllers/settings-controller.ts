@@ -7,10 +7,14 @@ import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
 import { uid } from '../utils/uid';
 import { titleCase } from '../utils/formatting';
+import type { CursorPage } from '../models/cursor-page';
+import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 import type { PeopleController } from './people-controller';
 import { PlexSetupController } from './plex-setup-controller';
 export class SettingsController extends FeatureController<SettingsState> {
+  readonly accountListing: PagedListing<LocalAccount>;
+  readonly auditListing: PagedListing<Audit>;
   readonly plexSetup: PlexSetupController;
   constructor(
     workspace: WorkspaceHost,
@@ -26,17 +30,32 @@ export class SettingsController extends FeatureController<SettingsState> {
       formAccount: null,
       tab: 'connections',
     });
+    this.accountListing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<LocalAccount>>(`/accounts?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.accounts = page.items;
+      },
+    );
+    this.auditListing = new PagedListing(
+      workspace,
+      (query, signal) => api<CursorPage<Audit>>(`/audit?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.audit = page.items;
+      },
+    );
     this.plexSetup = new PlexSetupController(workspace, this);
   }
   async load() {
-    [this.state.settings, this.state.connections, this.state.accounts, this.state.audit] =
-      await Promise.all([
-        api<Settings>('/settings'),
-        api<Connection[]>('/connections'),
-        api<LocalAccount[]>('/accounts'),
-        api<Audit[]>('/audit'),
-      ]);
-    await this.people.loadDirectory();
+    const [settings, connections] = await Promise.all([
+      api<Settings>('/settings'),
+      api<Connection[]>('/connections'),
+      this.accountListing.load(),
+      this.auditListing.load(),
+    ]);
+    this.state.settings = settings;
+    this.state.connections = connections;
   }
   public newConnection() {
     this.state.formConnection = {

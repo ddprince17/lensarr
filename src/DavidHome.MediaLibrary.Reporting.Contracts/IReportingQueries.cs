@@ -1,0 +1,96 @@
+using DavidHome.MediaLibrary.Reporting.Models;
+
+namespace DavidHome.MediaLibrary.Reporting.Contracts;
+
+/// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
+public interface IReportingQueries
+{
+    /// <summary>Returns one filtered title page with source-aware metrics.</summary>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One title page with source-aware playback summaries.</returns>
+    Task<CursorPage<TitleMetrics>> TitlesAsync(ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns one authorized people page ordered by their combined metrics.</summary>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="authorizedPersonId">The only visible person, or null for an administrator directory.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One authorized profile page with combined metrics.</returns>
+    Task<CursorPage<PersonMetrics>> PeopleAsync(ListingRequest request, string? authorizedPersonId = null, CancellationToken cancellationToken = default);
+    /// <summary>Returns one title's linked viewers without loading unrelated playback history.</summary>
+    /// <param name="titleKey">The canonical catalog title key.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of linked viewers for the title.</returns>
+    Task<CursorPage<TitleViewerMetrics>> ViewersAsync(string titleKey, ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns a bounded file inventory page for one title and source connection.</summary>
+    /// <param name="titleKey">The canonical catalog title key.</param>
+    /// <param name="connectionId">The source connection identifier.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of files belonging to the title and source connection.</returns>
+    Task<CursorPage<MediaFile>> FilesAsync(string titleKey, string connectionId, ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns one person’s selected playback evidence, newest first.</summary>
+    /// <param name="personId">The canonical person identifier.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of selected playback evidence for the person.</returns>
+    Task<CursorPage<PersonWatchActivity>> ActivityAsync(string personId, ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns one authorized profile, its bounded history and source contributions.</summary>
+    /// <param name="personId">The canonical person identifier.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>The authorized profile, bounded activity and source explanations.</returns>
+    Task<CursorPersonActivityReport> PersonDetailsAsync(string personId, ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns bounded import diagnostics within the configured retention window.</summary>
+    /// <param name="connectionId">The source connection identifier, or null when no connection filter applies.</param>
+    /// <param name="status">An optional import outcome filter.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="notBefore">The earliest retained diagnostic timestamp.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of retained import attempts.</returns>
+    Task<CursorPage<SyncRun>> SyncHistoryAsync(string? connectionId, SyncRunStatus? status, ListingRequest request, DateTimeOffset notBefore, CancellationToken cancellationToken = default);
+    /// <summary>Builds one bounded page of entitled recipient reports without playback-history snapshots.</summary>
+    /// <param name="batchId">The cleanup plan whose personalized notices are requested.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="personId">The canonical person identifier; null removes the optional person restriction.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of entitled, personalized recipient reports.</returns>
+    Task<CursorPage<RecipientReport>> ReportsAsync(string batchId, ListingRequest request, string? personId = null, CancellationToken cancellationToken = default);
+    /// <summary>Searches basic profile labels without calculating playback metrics.</summary>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of basic canonical profile choices.</returns>
+    Task<CursorPage<Person>> PersonChoicesAsync(ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Searches provider accounts and canonical destinations without loading the account directory.</summary>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of credential-free account choices.</returns>
+    Task<CursorPage<LinkedAccountChoice>> AccountChoicesAsync(ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Resolves a bounded explicit selection, retaining aliases and unavailable labels.</summary>
+    /// <param name="keys">The explicitly selected, bounded set of title keys and retained aliases.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>Resolved choices in selection order, including unavailable labels.</returns>
+    Task<PreservationTitle[]> ResolveTitlesAsync(string[] keys, CancellationToken cancellationToken = default);
+    /// <summary>Checks poster/avatar access with indexed identities and current connection state.</summary>
+    /// <param name="key">The cached image key to authorize.</param>
+    /// <param name="personId">The caller’s canonical person identifier, or null for an unlinked account.</param>
+    /// <param name="administrator">Whether the caller can view administrator artwork.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>True when the current identity may read the cached image.</returns>
+    Task<bool> CanReadArtworkAsync(string key, string? personId, bool administrator, CancellationToken cancellationToken = default);
+    /// <summary>Reads distinct preservation metadata without loading source files or history.</summary>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>Distinct imported preservation metadata values.</returns>
+    Task<RuleVocabulary> VocabularyAsync(CancellationToken cancellationToken = default);
+    /// <summary>Searches title metadata without loading playback history.</summary>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One page of searchable title labels.</returns>
+    Task<CursorPage<PreservationTitle>> SearchTitlesAsync(ListingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Returns one cleanup preview page without approving deletion.</summary>
+    /// <param name="policy">The cleanup conditions to assess without authorizing deletion.</param>
+    /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>One advisory page of eligibility decisions and blocking reasons.</returns>
+    Task<CursorPage<CleanupCandidate>> CleanupAsync(CleanupPolicy policy, ListingRequest request, CancellationToken cancellationToken = default);
+}

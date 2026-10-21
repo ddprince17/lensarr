@@ -105,7 +105,7 @@ public sealed class PreservationRuleTests
             fixture.Movie("plex", "2", "2") with { Title = "Drama", Genres = ["Drama"], ContentRating = "PG", Files = [new("/movies/drama/movie.mkv", 1000)] },
             fixture.Movie("plex", "3", "3") with { Title = "TV library anime", Genres = ["Anime"], LibraryId = "tv", LibraryName = "Television", ContentRating = "PG", Files = [new("/movies/anime/movie.mkv", 1000)] });
         using var http = new HttpClient(new ResponseHandler(_ => throw new InvalidOperationException("AI must not be called")));
-        var controller = new PreservationController(fixture.Gate, fixture.Store, new(false), fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()))
+        var controller = new PreservationController(fixture.Gate, fixture.Store, new(false), fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin"), new Claim(ClaimTypes.Role, "admin")], "test")) } }
         };

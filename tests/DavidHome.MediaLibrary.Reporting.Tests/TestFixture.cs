@@ -13,6 +13,9 @@ namespace DavidHome.MediaLibrary.Reporting.Tests;
 internal sealed class TestFixture : IAsyncDisposable
 {
     private readonly string path = Path.Combine(Path.GetTempPath(), "library-tests-" + Guid.NewGuid().ToString("N"));
+    internal string DatabasePath => Path.Combine(path, "tests.db");
+    public SqliteDocumentListing Listings { get; }
+    public SqliteReportingQueries Queries { get; }
     public SqliteReportingStore Store { get; }
     public OperationGate Gate { get; } = new();
     public CatalogService Catalog { get; }
@@ -35,6 +38,8 @@ internal sealed class TestFixture : IAsyncDisposable
 
     public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null)
     {
+        Listings = new SqliteDocumentListing(Path.Combine(path, "tests.db"));
+        Queries = new SqliteReportingQueries(Path.Combine(path, "tests.db"));
         Store = new SqliteReportingStore(Path.Combine(path, "tests.db"));
         Catalog = new CatalogService(Store);
         var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);

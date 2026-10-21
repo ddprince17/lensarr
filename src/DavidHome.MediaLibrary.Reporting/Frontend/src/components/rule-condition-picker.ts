@@ -24,16 +24,24 @@ export class RuleConditionPicker extends LightDomElement {
   private showAll = false;
   private activeIndex = -1;
   private readonly controlId = `rule-picker-${uid()}`;
+  private pendingOutsideClick = false;
+  private suppressFocusOpen = false;
   private readonly outside = (event: PointerEvent) => {
-    if (!this.contains(event.target as Node)) this.close();
+    this.pendingOutsideClick = !this.contains(event.target as Node);
+  };
+  private readonly outsideClick = () => {
+    if (this.pendingOutsideClick) this.close();
+    this.pendingOutsideClick = false;
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener('pointerdown', this.outside);
+    document.addEventListener('click', this.outsideClick);
   }
   override disconnectedCallback(): void {
     document.removeEventListener('pointerdown', this.outside);
+    document.removeEventListener('click', this.outsideClick);
     super.disconnectedCallback();
   }
 
@@ -61,7 +69,9 @@ export class RuleConditionPicker extends LightDomElement {
     this.selected = null;
     this.query = '';
     this.close();
+    this.suppressFocusOpen = true;
     this.querySelector<HTMLInputElement>('input')?.focus();
+    this.suppressFocusOpen = false;
   }
 
   private keydown(event: KeyboardEvent): void {
@@ -102,7 +112,7 @@ export class RuleConditionPicker extends LightDomElement {
       class="rule-add-condition"
       @keydown=${this.keydown}
       @focusout=${(event: FocusEvent) => {
-        if (!this.contains(event.relatedTarget as Node)) this.close();
+        if (!this.pendingOutsideClick && !this.contains(event.relatedTarget as Node)) this.close();
       }}
     >
       <label for=${this.controlId}>Add a condition</label>
@@ -121,7 +131,7 @@ export class RuleConditionPicker extends LightDomElement {
             .value=${this.query}
             ?disabled=${this.disabled}
             @focus=${() => {
-              if (!this.disabled) {
+              if (!this.disabled && !this.suppressFocusOpen) {
                 this.showAll = false;
                 this.expanded = true;
               }
@@ -144,7 +154,9 @@ export class RuleConditionPicker extends LightDomElement {
             @pointerdown=${(event: PointerEvent) => event.preventDefault()}
             @click=${() => {
               const expand = !this.expanded || !this.showAll;
+              this.suppressFocusOpen = true;
               this.querySelector<HTMLInputElement>('input')?.focus();
+              this.suppressFocusOpen = false;
               this.showAll = true;
               this.expanded = expand;
               this.activeIndex = -1;

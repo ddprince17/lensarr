@@ -2,11 +2,14 @@ import type { Media } from '../models/media';
 import type { MediaState } from '../models/media-state';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Watcher } from '../models/watcher';
+import type { CursorPage } from '../models/cursor-page';
 import { api } from '../services/api-client';
 import { FeatureController } from './feature-controller';
+import { PagedListing } from './paged-listing';
 import type { PreservationController } from './preservation-controller';
+
 export class MediaController extends FeatureController<MediaState> {
-  private request?: AbortController;
+  readonly listing: PagedListing<Watcher>;
   private epoch = 0;
   constructor(
     workspace: WorkspaceHost,
@@ -18,62 +21,51 @@ export class MediaController extends FeatureController<MediaState> {
       watchersLoading: false,
       watchersError: '',
     });
+    this.listing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<Watcher>>(
+          `/library/${encodeURIComponent(this.state.detailMedia!.key)}/watchers?${query}`,
+          'GET',
+          undefined,
+          signal,
+        ),
+      (page) => {
+        this.state.watchers = page.items;
+      },
+    );
   }
   override hostDisconnected(): void {
     this.cancelWatchers();
   }
-
-  public async showMedia(m: Media): Promise<void> {
+  async showMedia(media: Media): Promise<void> {
     this.cancelWatchers();
+    this.listing.reset();
     const epoch = this.epoch;
-    this.state.detailMedia = m;
+    this.state.detailMedia = media;
     this.state.watchers = [];
     this.state.watchersError = '';
     this.state.watchersLoading = this.workspace.admin;
     await this.workspace.openModal('media');
-    if (epoch === this.epoch && this.workspace.admin && this.workspace.modal === 'media') {
-      await this.loadWatchers(m);
-    }
+    if (epoch === this.epoch && this.workspace.admin && this.workspace.modal === 'media')
+      await this.retryWatchers();
   }
-
-  async retryWatchers(): Promise<void> {
-    const media = this.state.detailMedia;
-    if (media && this.workspace.admin && this.workspace.modal === 'media')
-      await this.loadWatchers(media);
-  }
-
   cancelWatchers(): void {
     ++this.epoch;
-    this.request?.abort();
-    this.request = undefined;
+    this.listing.cancel();
     this.state.watchersLoading = false;
   }
-
-  private async loadWatchers(media: Media): Promise<void> {
-    this.cancelWatchers();
+  async retryWatchers(): Promise<void> {
+    if (!this.state.detailMedia || !this.workspace.admin || this.workspace.modal !== 'media')
+      return;
     const epoch = this.epoch;
-    const request = new AbortController();
-    this.request = request;
-    this.state.watchers = [];
-    this.state.watchersError = '';
+    const query = new URLSearchParams();
+    if (this.workspace.days) query.set('days', this.workspace.days);
     this.state.watchersLoading = true;
-    try {
-      const watchers = await api<Watcher[]>(
-        `/library/${encodeURIComponent(media.key)}/watchers${this.workspace.period}`,
-        'GET',
-        undefined,
-        request.signal,
-      );
-      if (epoch === this.epoch && this.workspace.modal === 'media') this.state.watchers = watchers;
-    } catch (error) {
-      if (!request.signal.aborted && epoch === this.epoch && this.workspace.modal === 'media') {
-        this.state.watchersError = (error as Error).message;
-      }
-    } finally {
-      if (epoch === this.epoch) {
-        this.state.watchersLoading = false;
-        this.request = undefined;
-      }
+    await this.listing.load(query);
+    if (epoch === this.epoch) {
+      this.state.watchersLoading = false;
+      this.state.watchersError = this.listing.state.error;
     }
   }
 }

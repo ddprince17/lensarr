@@ -26,20 +26,27 @@ public sealed class PreservationTitleTests
         }).Append(fixture.Movie("plex", "series", "series") with { Title = "A TV series", Kind = MediaKind.Series }).ToArray());
         var metadataStore = new FaultingReportingStore(fixture.Store)
         { ForbiddenReads = [typeof(PlayEvent), typeof(UsageCounter), typeof(Person), typeof(ExternalUser), typeof(MediaRequest), typeof(Protection), typeof(ServerWatchTime)] };
-        var controller = new PreservationTitlesController(new CatalogService(metadataStore), fixture.Store, new(false), new FakeTitleSelector());
-        var page = Json(((OkObjectResult)await controller.SearchAsync(null, 6, 25)).Value);
-        Assert.AreEqual(131, page.GetProperty("total").GetInt32());
-        Assert.AreEqual(6, page.GetProperty("items").GetArrayLength());
-        var found = Json(((OkObjectResult)await controller.SearchAsync("Catalog 130 2130 movie")).Value);
-        Assert.AreEqual(1, found.GetProperty("total").GetInt32());
+        var controller = new PreservationTitlesController(new CatalogService(metadataStore), fixture.Store, new(false), new FakeTitleSelector(), fixture.Queries);
+        string? cursor = null;
+        var count = 0;
+        do
+        {
+            var page = Json(((OkObjectResult)await controller.SearchAsync(new() { Cursor = cursor, PageSize = 25 })).Value);
+            count += page.GetProperty("items").GetArrayLength();
+            cursor = page.GetProperty("nextCursor").GetString();
+            Assert.IsFalse(page.TryGetProperty("total", out _));
+        } while (cursor is not null);
+        Assert.AreEqual(131, count);
+        var found = Json(((OkObjectResult)await controller.SearchAsync(new() { Search = "Catalog 130 2130 movie" })).Value);
+        Assert.AreEqual(1, found.GetProperty("items").GetArrayLength());
         Assert.AreEqual("Catalog 130", found.GetProperty("items")[0].GetProperty("title").GetString());
-        var series = Json(((OkObjectResult)await controller.SearchAsync("series")).Value);
-        Assert.AreEqual(1, series.GetProperty("total").GetInt32());
+        var series = Json(((OkObjectResult)await controller.SearchAsync(new() { Search = "series" })).Value);
+        Assert.AreEqual(1, series.GetProperty("items").GetArrayLength());
         var key = found.GetProperty("items")[0].GetProperty("key").GetString()!;
         var resolved = Json(((OkObjectResult)await controller.ResolveAsync(new([key]), default)).Value);
         Assert.AreEqual("Catalog 130", resolved[0].GetProperty("title").GetString());
         Assert.IsTrue(resolved[0].GetProperty("available").GetBoolean());
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SearchAsync(new string('x', 301)));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SearchAsync(new() { Search = new string('x', 301) }));
     }
 
     [TestMethod]
@@ -142,7 +149,7 @@ public sealed class PreservationTitleTests
         await fixture.SeedAsync(Enumerable.Range(1, 135).Select(index => fixture.Movie("plex", index.ToString(), index.ToString())).ToArray());
         var title = (await fixture.Catalog.ReadAsync()).Titles.Last();
         var selector = new FakeTitleSelector { Draft = new([new(title.Key, "Imported family metadata")], "Review these titles", []) };
-        var controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(false), selector);
+        var controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(false), selector, fixture.Queries);
         var result = Json(((OkObjectResult)await controller.SuggestAsync(new("Preserve family films"), default)).Value);
         Assert.AreEqual(135, selector.Candidates.Count);
         Assert.AreEqual(135, result.GetProperty("catalogCount").GetInt32());
@@ -162,9 +169,9 @@ public sealed class PreservationTitleTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         var selector = new FakeTitleSelector();
-        var controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(true), selector);
+        var controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(true), selector, fixture.Queries);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SuggestAsync(new("Preserve family films"), default));
-        controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(false), selector);
+        controller = new PreservationTitlesController(fixture.Catalog, fixture.Store, new(false), selector, fixture.Queries);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SuggestAsync(new("a"), default));
         Assert.AreEqual(0, selector.Calls);
     }
@@ -190,7 +197,7 @@ public sealed class PreservationTitleTests
     }
 
     private static PreservationController Rules(TestFixture fixture, HttpClient http) => new(fixture.Gate, fixture.Store, new(false),
-        fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()))
+        fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries)
     { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
     private static JsonElement Json(object? value) => JsonSerializer.SerializeToElement(value, ModelJson.Options);
 }

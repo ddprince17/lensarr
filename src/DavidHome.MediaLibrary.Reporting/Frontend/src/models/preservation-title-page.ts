@@ -1,9 +1,3 @@
+import type { CursorPage } from './cursor-page';
 import type { PreservationTitle } from './preservation-title';
-
-export interface PreservationTitlePage {
-  items: PreservationTitle[];
-  total: number;
-  catalogTotal: number;
-  page: number;
-  pageSize: number;
-}
+export interface PreservationTitlePage extends CursorPage<PreservationTitle> {}

@@ -27,8 +27,8 @@ export class PreservationTitlesController extends FeatureController<Preservation
       choices: [],
       choice: null,
       page: 0,
-      total: 0,
-      catalogTotal: 0,
+      hasMore: false,
+      nextCursor: null,
       searchLoading: false,
       searchError: '',
       prompt: '',
@@ -55,8 +55,8 @@ export class PreservationTitlesController extends FeatureController<Preservation
       choices: [],
       choice: null,
       page: 0,
-      total: 0,
-      catalogTotal: 0,
+      hasMore: false,
+      nextCursor: null,
       searchError: '',
       prompt: prompt ?? '',
       acceptedPrompt: prompt,
@@ -116,7 +116,8 @@ export class PreservationTitlesController extends FeatureController<Preservation
     this.cancelSearch();
     const revision = this.searchRevision;
     const request = (this.searchRequest = new AbortController());
-    const page = append ? this.state.page + 1 : 1;
+    const cursor =
+      append && this.state.nextCursor ? `&cursor=${encodeURIComponent(this.state.nextCursor)}` : '';
     this.state.query = query;
     this.state.searchLoading = true;
     this.state.searchError = '';
@@ -126,7 +127,7 @@ export class PreservationTitlesController extends FeatureController<Preservation
     }
     try {
       const result = await api<PreservationTitlePage>(
-        `/exceptions/titles?search=${encodeURIComponent(query)}&page=${page}&pageSize=25`,
+        `/exceptions/titles?search=${encodeURIComponent(query)}&pageSize=24${cursor}`,
         'GET',
         undefined,
         request.signal,
@@ -134,15 +135,14 @@ export class PreservationTitlesController extends FeatureController<Preservation
       if (revision !== this.searchRevision) return;
       this.state.choices = [
         ...new Map(
-          [...(append ? this.state.choices : []), ...result.items].map((title) => [
-            title.key,
-            title,
-          ]),
+          [...(append ? this.state.choices : []), ...result.items]
+            .slice(-96)
+            .map((title) => [title.key, title]),
         ).values(),
       ];
-      this.state.page = result.page;
-      this.state.total = result.total;
-      this.state.catalogTotal = result.catalogTotal;
+      this.state.page = append ? this.state.page + 1 : 1;
+      this.state.hasMore = result.hasMore;
+      this.state.nextCursor = result.nextCursor;
     } catch (error) {
       if (revision === this.searchRevision && !request.signal.aborted)
         this.state.searchError =

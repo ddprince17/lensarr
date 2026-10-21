@@ -127,7 +127,11 @@ public sealed partial class AccountService(IReportingStore store, IPasswordHashe
         {
             return null;
         }
-        return Identity.PersonId(account.PersonId, (await _store.ReadAllAsync<Person>(ct)).ToDictionary(x => x.Id));
+        var current = account.PersonId;
+        var visited = new HashSet<string>();
+        while (visited.Add(current) && await _store.ReadAsync<Person>(current, ct) is { MergedIntoId: { } next })
+            current = next;
+        return current;
     }
 
     [GeneratedRegex(@"^[a-zA-Z0-9_.-]{3,64}$")]

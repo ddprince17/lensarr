@@ -1,3 +1,5 @@
+import '../components/listing-pagination';
+import '../components/media-source-files';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
@@ -61,28 +63,17 @@ export class MediaDetail extends ControllerView<MediaController> {
           ? html`<section
                 class="report-section"
                 aria-label="Viewer activity"
-                aria-busy=${this.controller.state.watchersLoading}
+                aria-busy=${this.controller.listing.state.loading}
               >
                 <h3>Who watched</h3>
                 ${
-                  this.controller.state.watchersLoading
+                  this.controller.listing.state.loading
                     ? html`<p class="field-help flex items-center gap-2" role="status">
                         <span class="spinner sync-spinner"></span>Loading viewer activity…
                       </p>`
-                    : this.controller.state.watchersError
-                      ? html`<div class="error" role="alert">
-                            ${this.controller.state.watchersError}
-                          </div>
-                          <button
-                            type="button"
-                            class="button small"
-                            @click=${() => {
-                              void this.controller.retryWatchers();
-                            }}
-                          >
-                            Retry viewer activity
-                          </button>`
-                      : this.controller.state.watchers.length
+                    : this.controller.listing.state.error
+                      ? nothing
+                      : this.controller.listing.state.items.length
                         ? html`<div class="table-wrap">
                             <table>
                               <thead>
@@ -94,7 +85,7 @@ export class MediaDetail extends ControllerView<MediaController> {
                                 </tr>
                               </thead>
                               <tbody>
-                                ${this.controller.state.watchers.map(
+                                ${this.controller.listing.state.items.map(
                                   (w) =>
                                     html`<tr>
                                       <td>${w.name}</td>
@@ -115,19 +106,21 @@ export class MediaDetail extends ControllerView<MediaController> {
                             No linked viewer activity in this reporting period.
                           </div>`
                 }
+                <listing-pagination
+                  label="Viewers"
+                  .listing=${this.controller.listing}
+                  .revision=${this.revision}
+                ></listing-pagination>
               </section>
               <div class="report-section">
                 <h3>Catalog sources</h3>
                 ${m.sources.map(
                   (s) =>
-                    html`<details class="text-xs mb-4">
-                      <summary>
-                        ${s.libraryName} · Item ${s.externalId} · Added ${date(s.sourceAddedAt)}
-                      </summary>
-                      <div class="muted mt-2 break-all">
-                        ${Object.entries(s.providerIds).map(([k, v]) => html`<span class="tag mr-2">${k}: ${v}</span>`)}${s.files.map((f) => html`<p class="mt-2">${f.path} · ${size(f.sizeBytes)}</p>`)}
-                      </div>
-                    </details>`,
+                    html`<media-source-files
+                      .workspace=${this.workspace}
+                      .titleKey=${m.key}
+                      .source=${s}
+                    ></media-source-files>`,
                 )}
                 <div class="field-help">
                   ${m.sharedAssetsVerified ? 'Physical file identities are verified under the configured mappings.' : 'Shared file identity needs review before cleanup.'}

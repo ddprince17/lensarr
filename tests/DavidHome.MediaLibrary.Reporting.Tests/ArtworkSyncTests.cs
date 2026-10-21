@@ -42,19 +42,19 @@ public sealed class ArtworkSyncTests
         Assert.AreEqual(0, runs.Sum(run => run.Counts.ImageFailures));
 
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) };
-        var library = new LibraryController(fixture.Store, fixture.Catalog, fixture.Analytics) { ControllerContext = new() { HttpContext = context } };
-        var result = (OkObjectResult)await library.LibraryAsync(null, null, null, null);
+        var library = new LibraryController(fixture.Queries) { ControllerContext = new() { HttpContext = context } };
+        var result = (OkObjectResult)await library.LibraryAsync(new());
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(result.Value, ModelJson.Options));
         var poster = json.RootElement.GetProperty("items")[0].GetProperty("posterUrl").GetString()!;
         Assert.IsTrue(poster.StartsWith("/api/v1/artwork/"));
         Assert.IsTrue(poster.EndsWith(snapshot.Titles[0].Sources[0].PosterImage!.Hash));
         Assert.IsFalse(poster.Contains("local.test"));
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
-        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup, new PersonActivityService(fixture.Analytics))
+        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Cleanup, fixture.Queries)
         { ControllerContext = new() { HttpContext = context } };
-        var personResult = (OkObjectResult)await people.PeopleAsync(null, default);
+        var personResult = (OkObjectResult)await people.BrowseAsync(new(), default);
         using var personJson = JsonDocument.Parse(JsonSerializer.Serialize(personResult.Value, ModelJson.Options));
-        Assert.IsTrue(personJson.RootElement[0].GetProperty("avatarUrl").GetString()!.Contains(snapshot.Users[0].AvatarImage!.Key));
+        Assert.IsTrue(personJson.RootElement.GetProperty("items")[0].GetProperty("avatarUrl").GetString()!.Contains(snapshot.Users[0].AvatarImage!.Key));
     }
 
     [TestMethod]
@@ -73,7 +73,7 @@ public sealed class ArtworkSyncTests
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "login")], "test"))
         };
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
-        var controller = new ArtworkController(fixture.Catalog, accounts, images.Files) { ControllerContext = new() { HttpContext = context } };
+        var controller = new ArtworkController(fixture.Queries, accounts, images.Files) { ControllerContext = new() { HttpContext = context } };
         Assert.IsInstanceOfType<NotFoundResult>(await controller.ImageAsync(images.Key, default));
         await fixture.Store.WriteAsync(new Person { Id = "other", MergedIntoId = "own" });
         var own = (FileStreamResult)await controller.ImageAsync(images.Key, default);

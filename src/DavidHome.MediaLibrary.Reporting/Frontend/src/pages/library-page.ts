@@ -1,7 +1,8 @@
 import { html, nothing } from 'lit';
+import '../components/listing-pagination';
 import { ControllerView } from '../components/controller-view';
 import type { LibraryController } from '../controllers/library-controller';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 import { periodPicker } from '../templates/period-picker';
@@ -11,31 +12,20 @@ import { date, number, size } from '../utils/formatting';
 export class LibraryPage extends ControllerView<LibraryController> {
   render() {
     return html`${heading('Every title, in focus', 'Browse popularity, viewing history, and the space your media occupies.', periodPicker(this.workspace))}
-      <section class="card">
+      <section class="card" aria-busy=${this.controller.listing.state.loading}>
         <div class="toolbar">
           <div class="search-field">
             ${icon('search')}<input
               aria-label="Search library"
               placeholder="Search your library…"
               .value=${this.controller.state.search}
-              @input=${(e: Event) => {
-                this.controller.state.search = (e.target as HTMLInputElement).value;
-                this.controller.state.libraryPage = 1;
-                clearTimeout(this.controller.searchTimer);
-                this.controller.searchTimer = window.setTimeout(() => {
-                  void this.workspace.run(() => this.controller.loadLibrary());
-                }, 300);
-              }}
+              @input=${(e: Event) => this.controller.searchLibrary((e.target as HTMLInputElement).value)}
             />
           </div>
           <select
             aria-label="Media type"
             .value=${this.controller.state.kind}
-            @change=${(e: Event) => {
-              this.controller.state.kind = (e.target as HTMLSelectElement).value;
-              this.controller.state.libraryPage = 1;
-              void this.workspace.run(() => this.controller.loadLibrary());
-            }}
+            @change=${(e: Event) => this.controller.filterLibrary('kind', (e.target as HTMLSelectElement).value)}
           >
             <option value="">All titles</option>
             <option value="movie">Movies</option>
@@ -43,11 +33,7 @@ export class LibraryPage extends ControllerView<LibraryController> {
           ><select
             aria-label="Sort library"
             .value=${this.controller.state.sort}
-            @change=${(e: Event) => {
-              this.controller.state.sort = (e.target as HTMLSelectElement).value;
-              this.controller.state.libraryPage = 1;
-              void this.workspace.run(() => this.controller.loadLibrary());
-            }}
+            @change=${(e: Event) => this.controller.filterLibrary('sort', (e.target as HTMLSelectElement).value)}
           >
             <option value="popular">Most popular</option>
             <option value="least">Least popular</option>
@@ -56,11 +42,11 @@ export class LibraryPage extends ControllerView<LibraryController> {
             <option value="added">Recently added</option>
             <option value="title">Title A–Z</option></select
           ><span class="muted text-xs ml-auto"
-            >${number(this.controller.state.libraryTotal)} titles</span
+            >${this.controller.listing.state.loading ? 'Updating…' : ''}</span
           >
         </div>
         ${
-          this.controller.state.library.length
+          this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
                 <table>
                   <thead>
@@ -75,7 +61,7 @@ export class LibraryPage extends ControllerView<LibraryController> {
                     </tr>
                   </thead>
                   <tbody>
-                    ${this.controller.state.library.map(
+                    ${this.controller.listing.state.items.map(
                       (m) =>
                         html`<tr>
                           <td>
@@ -116,7 +102,8 @@ export class LibraryPage extends ControllerView<LibraryController> {
                   </tbody>
                 </table>
               </div>`
-            : empty(
+            : listingEmpty(
+                this.controller.listing,
                 this.controller.state.search
                   ? 'No matching titles'
                   : 'Your library is ready for a connection',
@@ -125,32 +112,11 @@ export class LibraryPage extends ControllerView<LibraryController> {
                   : 'Add a media server in Settings and sync its catalog.',
               )
         }
-        <div class="table-footer">
-          <span
-            >${this.controller.state.libraryTotal ? `${(this.controller.state.libraryPage - 1) * 25 + 1}–${Math.min(this.controller.state.libraryPage * 25, this.controller.state.libraryTotal)} of ${number(this.controller.state.libraryTotal)}` : 'No titles'}</span
-          >
-          <div class="flex gap-2">
-            <button
-              class="button small"
-              ?disabled=${this.controller.state.libraryPage <= 1 || this.workspace.busy}
-              @click=${() => {
-                this.controller.state.libraryPage--;
-                void this.workspace.run(() => this.controller.loadLibrary());
-              }}
-            >
-              Previous</button
-            ><button
-              class="button small"
-              ?disabled=${this.controller.state.libraryPage * 25 >= this.controller.state.libraryTotal || this.workspace.busy}
-              @click=${() => {
-                this.controller.state.libraryPage++;
-                void this.workspace.run(() => this.controller.loadLibrary());
-              }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <listing-pagination
+          label="Titles"
+          .listing=${this.controller.listing}
+          .revision=${this.revision}
+        ></listing-pagination>
       </section>
       <div class="help-note">
         ${icon('info')}First available means the earliest date reported by a source. First observed

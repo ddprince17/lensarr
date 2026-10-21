@@ -16,12 +16,11 @@ const response = (data, ok = true) => ({
     return data;
   },
 });
-const result = (id, page = 1) => ({
+const result = (id, more = true) => ({
   items: [{ id }],
-  total: 30,
-  totalPeople: 35,
-  page,
-  pageSize: 12,
+  hasMore: more,
+  nextCursor: more ? `after-${id}` : null,
+  pageSize: 24,
   platforms: ['plex', 'jellyfin'],
 });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -38,23 +37,23 @@ function controller() {
   return new PeopleController(workspace);
 }
 
-test('browsing sends filters and period to the server while keeping the full directory separate', async (context) => {
+test('browsing sends filters and period while receiving only one server-selected page', async (context) => {
   const people = controller();
   people.state.people = [{ id: 'directory-only' }];
   people.state.search = 'a+b@example.test';
   people.state.platform = 'jellyfin';
-  people.state.page = 3;
   context.mock.method(globalThis, 'fetch', async (url) => {
     const query = new URL(url, 'http://local.test').searchParams;
     assert.equal(query.get('search'), 'a+b@example.test');
     assert.equal(query.get('platform'), 'jellyfin');
     assert.equal(query.get('days'), '30');
-    assert.equal(query.get('page'), '3');
+    assert.equal(query.has('page'), false);
+    assert.equal(query.has('cursor'), false);
     assert.equal(query.get('sort'), 'hours');
-    return response(result('page-person', 2));
+    return response(result('page-person'));
   });
   await people.loadResults();
-  assert.equal(people.state.page, 2);
+  assert.equal(people.listing.state.page, 1);
   assert.deepEqual(people.state.results, [{ id: 'page-person' }]);
   assert.deepEqual(people.state.people, [{ id: 'directory-only' }]);
 });
@@ -76,7 +75,7 @@ test('late directory responses cannot replace a newer search even when transport
   requests[0].resolve(response(result('old')));
   await old;
   assert.equal(people.state.results[0].id, 'new');
-  assert.equal(people.state.loading, false);
+  assert.equal(people.listing.state.loading, false);
 });
 
 test('search is debounced and filter and page-size changes reset paging', async (context) => {
@@ -87,25 +86,23 @@ test('search is debounced and filter and page-size changes reset paging', async 
     requests.push(url);
     return response(result('match'));
   });
-  people.state.page = 3;
   people.searchPeople('a');
   people.searchPeople('alex');
-  context.mock.timers.tick(299);
+  context.mock.timers.tick(249);
   assert.equal(requests.length, 0);
   context.mock.timers.tick(1);
   await flush();
   assert.equal(requests.length, 1);
-  assert.equal(people.state.page, 1);
+  assert.equal(people.listing.state.page, 1);
   assert.equal(new URL(requests[0], 'http://local.test').searchParams.get('search'), 'alex');
-  people.state.page = 3;
   people.filterPeople('pageSize', '24');
   await flush();
-  assert.equal(people.state.page, 1);
+  assert.equal(people.listing.state.page, 1);
   assert.equal(new URL(requests.at(-1), 'http://local.test').searchParams.get('pageSize'), '24');
-  people.state.page = 2;
+  people.listing.state.page = 2;
   people.filterPeople('activity', 'inactive');
   await flush();
-  assert.equal(people.state.page, 1);
+  assert.equal(people.listing.state.page, 1);
   people.clearFilters();
   await flush();
   assert.equal(people.state.search, '');
@@ -121,11 +118,11 @@ test('a failed browse can be retried without discarding filters', async (context
     failed ? response({ error: 'Directory unavailable.' }, false) : response(result('restored')),
   );
   await people.loadResults();
-  assert.equal(people.state.error, 'Directory unavailable.');
-  assert.equal(people.state.loading, false);
+  assert.equal(people.listing.state.error, 'Directory unavailable.');
+  assert.equal(people.listing.state.loading, false);
   failed = false;
   await people.loadResults();
-  assert.equal(people.state.error, '');
+  assert.equal(people.listing.state.error, '');
   assert.equal(people.state.platform, 'plex');
 });
 
@@ -160,18 +157,18 @@ test('activity failures remain retryable and the history page stays scoped to th
     urls.push(url);
     return failed
       ? response({ error: 'History unavailable.' }, false)
-      : response({ person: { id: 'person-1' }, activity: { page: 2 } });
+      : response({ person: { id: 'person-1' }, activity: result('watch-1') });
   });
   await people.showActivity({ id: 'person-1' });
   assert.equal(people.state.activityError, 'History unavailable.');
-  people.state.activityPage = 2;
   failed = false;
   await people.loadActivity();
   assert.equal(people.state.activityError, '');
-  assert.equal(people.state.activityPage, 2);
+  await people.activityListing.navigate(1);
+  assert.equal(people.activityListing.state.page, 2);
   const url = new URL(urls.at(-1), 'http://local.test');
   assert.equal(url.pathname, '/api/v1/people/person-1/activity');
   assert.equal(url.searchParams.get('days'), '30');
-  assert.equal(url.searchParams.get('page'), '2');
+  assert.equal(url.searchParams.get('cursor'), 'after-watch-1');
   people.hostDisconnected();
 });

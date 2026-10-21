@@ -1,3 +1,4 @@
+const cancelSafeRoute = require('./cancel-safe-route.cjs');
 const path = require('path');
 const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
 
@@ -52,13 +53,13 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   };
   const cleanup = async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: (await response.json()).map(candidate => ({ ...candidate,
-      item: annotate(candidate.item) })) });
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, items: data.items.map(candidate => ({ ...candidate, item: annotate(candidate.item) })) } });
   };
   const routes = [['**/api/v1/auth/session', session], ['**/api/v1/connections', connections],
     ['**/api/v1/connections/*', save], ['**/api/v1/dashboard*', dashboard],
     ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people], ['**/api/v1/library?*', library],
-    ['**/api/v1/library/*/watchers*', people], ['**/api/v1/cleanup/preview', cleanup]];
+    ['**/api/v1/library/*/watchers*', people], ['**/api/v1/cleanup/preview?*', cleanup]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();

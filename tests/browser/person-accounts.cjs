@@ -5,9 +5,9 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
   const origin = new URL(page.url()).origin;
   const session = await (await page.request.get(origin + '/api/v1/auth/session')).json();
   const headers = { 'X-CSRF-TOKEN': session.csrf };
-  const readAccounts = async () => (await page.request.get(origin + '/api/v1/external-users')).json();
+  const readAccounts = async () => (await (await page.request.get(origin + '/api/v1/external-users?pageSize=100')).json()).items;
   const initial = await readAccounts();
-  const people = await (await page.request.get(origin + '/api/v1/people')).json();
+  const people = (await (await page.request.get(origin + '/api/v1/people?pageSize=100')).json()).items;
   const target = people.find(person => person.accounts.length > 0);
   const candidate = initial.find(account => account.personId !== target.id && account.provider === 'seerr') || initial.find(account => account.personId !== target.id);
   expect(candidate).toBeTruthy();
@@ -29,7 +29,7 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
   let releaseDirectory;
   const heldDirectory = new Promise(resolve => { releaseDirectory = resolve; });
   const hold = async route => { await heldDirectory; await route.abort().catch(() => {}); };
-  await page.route('**/api/v1/external-users', hold);
+  await page.route('**/api/v1/external-users?*', hold);
   try {
     await card.getByRole('button', { name: 'Manage profile', exact: true }).click();
     await expect(dialog.getByText('Loading accounts…', { exact: true })).toBeVisible();
@@ -37,16 +37,16 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
     await expect(dialog).not.toBeVisible();
   } finally {
     releaseDirectory();
-    await page.unroute('**/api/v1/external-users', hold);
+    await page.unroute('**/api/v1/external-users?*', hold);
   }
   try {
     const failed = route => route.fulfill({ status: 503, json: { error: 'Account directory unavailable.' } });
-    await page.route('**/api/v1/external-users', failed);
+    await page.route('**/api/v1/external-users?*', failed);
     try {
       await card.getByRole('button', { name: 'Manage profile', exact: true }).click();
       await expect(dialog.getByRole('alert')).toContainText('Account directory unavailable.');
     } finally {
-      await page.unroute('**/api/v1/external-users', failed);
+      await page.unroute('**/api/v1/external-users?*', failed);
     }
     await dialog.getByRole('button', { name: 'Retry account list', exact: true }).click();
     await expect(picker).toBeEnabled();
@@ -107,16 +107,20 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     const directory = await readAccounts();
     const onlyAccount = directory.find(account => account.personId === target.id);
-    const singleAccountDirectory = route => route.fulfill({ json: directory.filter(account => account.personId !== target.id || account.id === onlyAccount.id) });
-    await page.route('**/api/v1/external-users', singleAccountDirectory);
+    const singleAccountDirectory = async route => {
+      const response = await route.fetch(); const data = await response.json();
+      await route.fulfill({ response, json: { ...data, items: data.items.map(person => person.id === target.id ? { ...person, accounts: person.accounts.filter(account => account.id === onlyAccount.id) } : person) } });
+    };
+    await page.route('**/api/v1/people/browse?*', singleAccountDirectory);
     try {
+      await page.reload();
       await card.getByRole('button', { name: 'Manage profile', exact: true }).click();
       await expect(dialog.locator('.linked-account')).toHaveCount(1);
       await expect(picker).toBeEnabled();
       await expect(dialog.getByRole('button', { name: /^Unlink / })).toBeDisabled();
       await expect(dialog.locator('#person-account-unlink-help')).toContainText('must keep at least one linked account');
     } finally {
-      await page.unroute('**/api/v1/external-users', singleAccountDirectory);
+      await page.unroute('**/api/v1/people/browse?*', singleAccountDirectory);
     }
   } finally {
     if (await dialog.isVisible()) await page.getByRole('button', { name: 'Close dialog', exact: true }).click();

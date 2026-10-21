@@ -31,18 +31,22 @@ First-run setup accepts the chosen username and password and signs in the new ad
 | Method and route | Access | Purpose |
 | --- | --- | --- |
 | GET `/dashboard?days=30` | Signed in | Period totals, activity timeline, top titles; named community stats for admins; own profile for viewers |
-| GET `/library` | Signed in | `search`, `kind`, `sort`, `days`, `page`, `pageSize` (max 100); `{items,total,page,pageSize}` |
-| GET `/library/{key}/watchers?days=30` | Admin | Named per-person title metrics, with native records/counters separate |
-| GET `/people?days=30` | Signed in | All profiles for admins, own linked profile for viewers |
+| GET `/library` | Signed in | Bounded title metrics; `search`, `kind`, `sort`, `days`, `cursor`, `pageSize` |
+| GET `/library/{key}/watchers?days=30` | Admin | Bounded named per-person title metrics, with native records/counters separate |
+| GET `/library/{key}/sources/{connectionId}/files` | Admin | Bounded file inventory, loaded only when requested |
+| GET `/people?days=30` | Signed in | Bounded authorized profiles; same controls as `/people/browse` |
 | GET `/people/browse` | Signed in | Search and filter authorized people before paging; controls described below |
+| GET `/people/choices` | Admin | Bounded searchable profile labels for account linking; no playback aggregation |
 | GET `/people/{id}/activity` | Admin or linked person | Period summary, paged selected watches, reconciled media-server contributions and retained request counts |
 | GET `/status` | Signed in | Operation and connection status; detailed errors restricted to admins |
 | POST `/sync` | Admin | Queue a full catalog/incremental history refresh; 202 accepted |
-| GET `/sync` | Admin | Latest import per connection and paginated history; `connectionId`, `status`, `page`, `pageSize` (max 100) |
+| GET `/sync` | Admin | Latest import per connection and cursor-paged history; `connectionId`, `status`, `cursor`, `pageSize` |
 | GET `/sync/runs/{id}` | Admin | One retained attempt, counts, title/people previews, coverage notes and remediation |
 | POST `/sync/{id}` | Admin | Queue one enabled connection; optional `fullHistory=true` requests every retained Plex history page; 202 accepted |
 
 Omit `days` for all recorded history. `recordedPlays` combines qualified measured sessions (`plays`) with selected nonoverlapping native records (`nativeHistoryPlays`). Unknown duration remains null; provider counters stay separate. Popularity sorts recorded plays followed by applicable all-time provider counters. Other sort values: `least`, `lastPlayed`, `size`, `added`, `title`. `LastPlayedAt` is conservative all-time activity for cleanup even when count metrics are period-filtered. The default browser reporting period of 30 days does not restrict the import archive.
+
+Listings return `{items,hasMore,nextCursor,pageSize}` without exact totals. Page size defaults to 24 and must be 1–100; the UI offers 12, 24, 48 and 96. Pass `nextCursor` with the same search, filters, sort and page size for the next page. Start without a cursor when changing those controls. Cursors expire after seven days; malformed, expired or mismatched cursors return 400. Responses contain at most the requested number of items, selected through indexed SQLite queries. See [listing architecture and practical limits](scalable-listings.md).
 
 Dashboard `topPeople` ranks all visible people by requested-period watch hours, including enabled estimates, before selecting five. Recorded plays break equal-hour ties, followed by applicable provider counters. Unknown duration sorts after known hours, with the same play-count fallback among people whose duration is unknown. Estimate provenance and the ≈ indicator are unchanged.
 
@@ -50,9 +54,9 @@ Dashboard responses include `cleanupSummary: {eligibleTitles, estimatedBytes}` f
 
 People responses omit unidentified, unused account stubs while retaining their documents. Unresolved historical profiles with viewing evidence remain visible with an identifier fallback. Accounts include `identityResolved` and `isManaged`; a null email can be expected for managed or removed profiles. Provider directory enrichment repairs earlier blank profiles without replacing administrator edits. Saving a profile marks its name and email as administrator overrides, including an intentionally cleared email.
 
-`GET /people/browse` accepts `search` (up to 200 characters), `platform` (a provider kind), `activity` (`all`, `active`, `inactive`), `sort` (`hours`, `plays`, `name`, `recent`), `days`, `page` and `pageSize`. Defaults are watch-hour ordering, page 1 and 12 people; page size must be 1–100. Search matches reviewed names/emails and linked-account names/emails without regard to case. Platform filtering selects people linked to that platform; each result still includes all their linked platforms' combined metrics. Activity filters use retained plays, title activity or positive watch hours in the reporting period. Ordering is stable and applies before paging. Outdated pages beyond the last match are clamped to the last page. The response is `{items,total,totalPeople,page,pageSize,platforms}`; counts and platform choices only describe people the caller may see. The original `/people` array remains available for complete administrator selection lists.
+`GET /people/browse` accepts `search` (up to 300 characters), `platform` (a provider kind), `activity` (`all`, `active`, `inactive`), `sort` (`hours`, `plays`, `name`, `recent`), `days`, `cursor` and `pageSize`. Watch-hour ordering is the default. Search matches reviewed names/emails and linked-account names/emails without regard to case. Platform filtering selects people linked to that platform; each result still includes all their linked platforms' combined metrics. Activity filters use retained plays, title activity or positive watch hours in the reporting period. Ordering is stable and applies before paging. The response adds authorized `platforms` choices to the shared cursor envelope. Both `/people` and `/people/choices` are bounded; administrator selection controls never preload the complete directory.
 
-`GET /people/{id}/activity` accepts `days`, `page` and `pageSize` (default 20, bounded to 1–100). It returns `{person,activity:{items,total,page,pageSize},sources,requestCounts}`. Recent watches contain selected native/measured/observed records with original dates, safe movie/episode labels and duration provenance. Records below the qualified-play threshold can appear in history without increasing recorded plays. Mutable counters and server-wide totals never create individual watch rows. Sources group contributions by media server; Tautulli enriches its associated Plex source after overlap selection. Separately reported Plex totals remain explicitly all-time/all-library references. Seerr request counts cover all retained requests per linked connection; Wizarr memberships remain linked-account metadata. Viewer access is restricted to the local account's canonical person, configured connection names are redacted, and other person identifiers return 404.
+`GET /people/{id}/activity` accepts `days`, `cursor` and `pageSize`. It returns `{person,activity:{items,hasMore,nextCursor,pageSize},sources,requestCounts}`. Recent watches contain selected native/measured/observed records with original dates, safe movie/episode labels and duration provenance. Records below the qualified-play threshold can appear in history without increasing recorded plays. Mutable counters and server-wide totals never create individual watch rows. Sources group contributions by media server; Tautulli enriches its associated Plex source after overlap selection. Separately reported Plex totals remain explicitly all-time/all-library references. Seerr request counts cover all retained requests per linked connection; Wizarr memberships remain linked-account metadata. Viewer access is restricted to the local account's canonical person, configured connection names are redacted, and other person identifiers return 404.
 
 ## Administration
 
@@ -70,9 +74,10 @@ People responses omit unidentified, unused account stubs while retaining their d
 | PUT `/people/{id}` | Name/email/report preferences and explicitly confirmed library access |
 | POST `/people/{id}/merge` | `{targetPersonId}`; reviewed canonical person merge |
 | PUT `/external-users/{id}/person` | `{personId}`; reviewed external account link |
-| GET `/accounts` | Redacted local accounts |
+| GET `/external-users` | Cursor-paged searchable external account choices with canonical profile destinations |
+| GET `/accounts` | Cursor-paged redacted local accounts |
 | PUT `/accounts/{id}` | Username/password/role/person/disabled; protect the last enabled admin |
-| GET `/audit` | Latest 250 audit records |
+| GET `/audit` | Cursor-paged searchable audit records |
 
 These routes require admin authorization. Library entitlements use `connectionId:libraryId`; an explicitly configured `*` grants report access to all libraries.
 
@@ -90,12 +95,12 @@ Plex runs include `historyScope` (`all-retained` or `incremental`) and an option
 
 | Method and route | Purpose |
 | --- | --- |
-| GET `/exceptions` | Stored title and metadata exceptions |
+| GET `/exceptions` | Cursor-paged stored title and metadata exceptions |
 | PUT/DELETE `/exceptions/{id}` | Save/remove a reviewed exception |
 | GET `/exceptions/vocabulary` | Imported genres, tags, collections, ratings and library IDs |
 | POST `/exceptions/preview` | `{rule}`; validate and list current matches |
 | POST `/exceptions/ai-draft` | `{prompt}`; validated proposal, explanation, unresolved terms and current matches; no persistence |
-| POST `/cleanup/preview` | `CleanupPolicy`; eligibility and blocking reasons per item |
+| POST `/cleanup/preview` | `CleanupPolicy` body and listing query parameters; cursor-paged eligibility and blocking reasons |
 | GET/POST `/cleanup/batches` | List plans or create `{name,policy,itemKeys}` from currently eligible items |
 | POST `/cleanup/batches/{id}/approve` | `{confirmation:"APPROVE DELETION"}`; capture approved targets, recipients and notice interval |
 | POST `/cleanup/batches/{id}/notices` | `{confirmation:"NOTICES SENT"}`; explicit external notice confirmation |

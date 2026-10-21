@@ -1,3 +1,4 @@
+import '../components/person-picker';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { PeopleController } from '../controllers/people-controller';
@@ -58,12 +59,8 @@ export class PersonForm extends ControllerView<PeopleController> {
         <button class="button primary" ?disabled=${this.workspace.busy}>Save profile</button>
       </form>
       <person-accounts .controller=${this.controller} .revision=${this.revision}></person-accounts>
-      ${this.controller.state.directoryLoading ? html`<p class="field-help" role="status">Loading profile destinations…</p>` : nothing}
-      ${this.controller.state.directoryError ? html`<div class="error" role="alert">${this.controller.state.directoryError}<button class="button small ml-3" @click=${() => void this.controller.refreshDirectory()}>Retry profiles</button></div>` : nothing}
       ${
-        !this.controller.state.directoryLoading &&
-        !this.controller.state.directoryError &&
-        this.controller.state.people.length > 1
+        this.workspace.admin
           ? html`<div class="report-section">
               <h3>Merge duplicate profiles</h3>
               <p class="field-help">
@@ -72,15 +69,15 @@ export class PersonForm extends ControllerView<PeopleController> {
                 profile.
               </p>
               <div class="flex items-center gap-2 mt-3">
-                <select
-                  aria-label="Merge destination"
+                <person-picker
+                  .workspace=${this.workspace}
+                  label="Merge destination"
+                  .excludeId=${p.id}
                   .value=${this.controller.state.mergeTarget}
-                  @change=${(e: Event) => {
-                    this.controller.state.mergeTarget = (e.target as HTMLSelectElement).value;
+                  .onSelect=${(id: string) => {
+                    this.controller.state.mergeTarget = id;
                   }}
-                >
-                  <option value="">Select destination person</option>
-                  ${this.controller.state.people.filter((x) => x.id !== p.id).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select
+                ></person-picker
                 ><button
                   class="button"
                   ?disabled=${!this.controller.state.mergeTarget || this.workspace.busy}

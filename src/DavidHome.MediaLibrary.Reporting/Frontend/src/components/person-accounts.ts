@@ -1,3 +1,4 @@
+import './listing-pagination';
 import { html, nothing } from 'lit';
 import { ControllerView } from './controller-view';
 import type { PeopleController } from '../controllers/people-controller';
@@ -41,6 +42,12 @@ export class PersonAccounts extends ControllerView<PeopleController> {
   }
   protected override firstUpdated(): void {
     void this.controller.loadAccountDirectory();
+  }
+  protected override updated(): void {
+    if (!this.expanded) return;
+    const previous = `${this.above}:${this.popupHeight}`;
+    this.positionPicker();
+    if (previous !== `${this.above}:${this.popupHeight}`) this.requestUpdate();
   }
   private get candidates(): LinkableAccount[] {
     const personId = this.controller.state.formPerson?.id;
@@ -124,7 +131,10 @@ export class PersonAccounts extends ControllerView<PeopleController> {
     const selected = state.accountDirectory.find(
       (account) => account.id === this.selectedId && account.personId !== person.id,
     );
-    const disabled = this.workspace.busy || state.accountsLoading || Boolean(state.accountsError);
+    const disabled =
+      this.workspace.busy ||
+      this.controller.accountListing.state.loading ||
+      Boolean(this.controller.accountListing.state.error);
     const canUnlink = person.accounts.length > 1;
     return html`<div class="report-section">
       <h3>Linked accounts</h3>
@@ -180,12 +190,13 @@ export class PersonAccounts extends ControllerView<PeopleController> {
                 aria-controls="person-account-options"
                 aria-describedby="account-link-help"
                 aria-activedescendant=${this.expanded && candidates[this.activeIndex] ? `person-account-option-${this.activeIndex}` : nothing}
-                aria-busy=${state.accountsLoading}
-                ?disabled=${disabled}
+                aria-busy=${this.controller.accountListing.state.loading}
+                ?disabled=${this.workspace.busy}
                 .value=${this.search}
                 placeholder="Search name, email, platform or ID"
                 @input=${(event: Event) => {
                   this.search = (event.target as HTMLInputElement).value;
+                  this.controller.searchAccounts(this.search);
                   this.selectedId = '';
                   this.showAll = false;
                   this.activeIndex = 0;
@@ -202,10 +213,11 @@ export class PersonAccounts extends ControllerView<PeopleController> {
                 aria-label="Show accounts to link"
                 aria-controls="person-account-options"
                 aria-expanded=${this.expanded}
-                ?disabled=${disabled}
+                ?disabled=${this.workspace.busy}
                 @click=${() => {
                   this.expanded = !this.expanded;
                   this.showAll = true;
+                  if (this.expanded) void this.controller.loadAccountDirectory();
                   this.activeIndex = 0;
                   if (this.expanded) this.positionPicker();
                   this.requestUpdate();
@@ -218,36 +230,41 @@ export class PersonAccounts extends ControllerView<PeopleController> {
             ${
               this.expanded
                 ? html`<ul
-                    id="person-account-options"
-                    class=${`account-options${this.above ? ' account-options-above' : ''}`}
-                    style=${`max-height:${this.popupHeight}px`}
-                    role="listbox"
-                    aria-label="Accounts available to link"
-                  >
-                    ${candidates.map(
-                      (account, index) =>
-                        html`<li
-                          id=${`person-account-option-${index}`}
-                          data-account-id=${account.id}
-                          role="option"
-                          class=${`account-option${index === this.activeIndex ? ' active' : ''}`}
-                          aria-selected=${index === this.activeIndex}
-                          @pointerdown=${(event: PointerEvent) => event.preventDefault()}
-                          @click=${() => this.select(account)}
-                        >
-                          <strong>${account.name}</strong> ·
-                          ${titleCase(account.provider ?? 'unknown')}
-                          <div class="muted">
-                            ${account.connectionName} · ID
-                            ${account.externalId}${account.email ? ' · ' + account.email : ''}
-                          </div>
-                          <div class="muted">
-                            ${account.personName ? `Currently linked to ${account.personName}` : 'No current profile'}
-                          </div>
-                        </li>`,
-                    )}
-                    ${candidates.length === 0 ? html`<li class="account-option muted" role="presentation">No matching accounts. Try another name, email or ID.</li>` : nothing}
-                  </ul>`
+                      id="person-account-options"
+                      class=${`account-options${this.above ? ' account-options-above' : ''}`}
+                      style=${`max-height:${this.popupHeight}px`}
+                      role="listbox"
+                      aria-label="Accounts available to link"
+                    >
+                      ${candidates.map(
+                        (account, index) =>
+                          html`<li
+                            id=${`person-account-option-${index}`}
+                            data-account-id=${account.id}
+                            role="option"
+                            class=${`account-option${index === this.activeIndex ? ' active' : ''}`}
+                            aria-selected=${index === this.activeIndex}
+                            @pointerdown=${(event: PointerEvent) => event.preventDefault()}
+                            @click=${() => this.select(account)}
+                          >
+                            <strong>${account.name}</strong> ·
+                            ${titleCase(account.provider ?? 'unknown')}
+                            <div class="muted">
+                              ${account.connectionName} · ID
+                              ${account.externalId}${account.email ? ' · ' + account.email : ''}
+                            </div>
+                            <div class="muted">
+                              ${account.personName ? `Currently linked to ${account.personName}` : 'No current profile'}
+                            </div>
+                          </li>`,
+                      )}
+                      ${candidates.length === 0 ? html`<li class="account-option muted" role="presentation">${this.controller.accountListing.state.loading ? 'Searching accounts…' : 'No matching accounts. Try another name, email or ID.'}</li>` : nothing}
+                    </ul>
+                    <listing-pagination
+                      label="Accounts"
+                      .listing=${this.controller.accountListing}
+                      .revision=${this.revision}
+                    ></listing-pagination>`
                 : nothing
             }
           </div>
@@ -271,8 +288,8 @@ export class PersonAccounts extends ControllerView<PeopleController> {
         <div class="field-help" id="account-link-help">
           ${selected ? `Link ${selected.name} to ${person.name}${selected.personName ? `, moving it from ${selected.personName}` : ''}.` : 'Choose an account, then select Link to confirm.'}
         </div>
-        ${state.accountsLoading ? html`<p class="field-help" role="status">Loading accounts…</p>` : nothing}
-        ${state.accountsError ? html`<div class="notice" role="alert">${state.accountsError}<button type="button" class="button small" @click=${() => this.controller.loadAccountDirectory()}>Retry account list</button></div>` : nothing}
+        ${this.controller.accountListing.state.loading ? html`<p class="field-help" role="status">Loading accounts…</p>` : nothing}
+        ${this.controller.accountListing.state.error && !this.expanded ? html`<div class="notice" role="alert">${this.controller.accountListing.state.error}<button type="button" class="button small" @click=${() => this.controller.loadAccountDirectory()}>Retry account list</button></div>` : nothing}
       </div>
     </div>`;
   }

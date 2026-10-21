@@ -1,3 +1,4 @@
+import '../components/person-picker';
 import { html } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { SettingsController } from '../controllers/settings-controller';
@@ -46,17 +47,16 @@ export class AccountForm extends ControllerView<SettingsController> {
           </select>
         </div>
         <div class="field">
-          <label for="account-person">Linked person</label
-          ><select
-            id="account-person"
-            .value=${a.personId || ''}
-            @change=${(e: Event) => {
-              a.personId = (e.target as HTMLSelectElement).value || null;
+          <person-picker
+            .workspace=${this.workspace}
+            label="Linked person"
+            .value=${a.personId ?? ''}
+            .selectedName=${a.personName ?? ''}
+            .onSelect=${(id: string) => {
+              a.personId = id || null;
+              this.workspace.requestUpdate();
             }}
-          >
-            <option value="">Not linked</option>
-            ${this.controller.people.state.people.map((p) => html`<option value=${p.id}>${p.name}</option>`)}
-          </select>
+          ></person-picker>
         </div>
       </div>
       ${checkbox('Disable sign-in for this account', a.disabled, (v) => {

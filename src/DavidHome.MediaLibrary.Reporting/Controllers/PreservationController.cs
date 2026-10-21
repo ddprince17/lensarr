@@ -15,6 +15,8 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="interpreter">The optional constrained metadata-rule interpreter.</param>
+/// <param name="listings">Bounded indexed document history queries.</param>
+/// <param name="queries">Indexed catalog metadata queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/exceptions")]
 public sealed class PreservationController(
@@ -23,7 +25,7 @@ public sealed class PreservationController(
     ReportingRuntime runtime,
     CatalogService catalog,
     CleanupService cleanup,
-    IExceptionRuleInterpreter interpreter) : ReportingControllerBase
+    IExceptionRuleInterpreter interpreter, IDocumentListing listings, IReportingQueries queries) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -33,13 +35,14 @@ public sealed class PreservationController(
     private readonly IExceptionRuleInterpreter _interpreter = interpreter ?? throw new ArgumentNullException(nameof(interpreter));
 
     /// <summary>Lists manual and metadata preservation rules.</summary>
+    /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ListAsync(CancellationToken ct)
+    public async Task<IActionResult> ListAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok(await _store.ReadAllAsync<Protection>(ct));
+        return Ok(await listings.ReadAsync<Protection>(request, cancellationToken: ct));
     }
 
     /// <summary>Saves or removes an administrator-reviewed preservation rule.</summary>
@@ -107,8 +110,7 @@ public sealed class PreservationController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> VocabularyAsync(CancellationToken ct)
     {
-        var snapshot = await _catalog.ReadCatalogAsync(ct);
-        return Ok(ProtectionService.Vocabulary(snapshot.Titles, snapshot.Connections));
+        return Ok(await queries.VocabularyAsync(ct));
     }
 
     /// <summary>Previews locally validated metadata-rule matches.</summary>

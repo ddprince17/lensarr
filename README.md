@@ -9,7 +9,7 @@ A self-hosted C# application for understanding and cleaning Plex and Jellyfin li
 - Movie and whole-series inventory, popularity, viewers, measured hours and optional labeled Plex runtime/Jellyfin activity estimates, completions, source-reported availability dates, and immutable first-observed dates.
 - Plex, Jellyfin, Tautulli, Seerr, and Wizarr connections. Jellyfin's optional Playback Reporting plugin adds historical duration. Optional Radarr/Sonarr connections can unmonitor titles before deletion.
 - Reviewed person/account matching, membership join dates and expirations, invitation metrics, and personal favourites.
-- Compact People cards with name/email/account search, linked-platform and activity filters, sorting, and 12/24/48-person pages. **View activity** provides paged recent watches, duration sources, separately scoped server references, and linked-account/request/membership details.
+- Compact People cards with name/email/account search, linked-platform and activity filters, sorting, and shared 12/24/48/96-item pages (24 by default). **View activity** provides paged recent watches, duration sources, separately scoped server references, and linked-account/request/membership details.
 - Admin cleanup policies for inactivity, age, total plays, size, type, and library; individual selections and batches of up to 200 titles.
 - Manual title exceptions, metadata rules, expiration dates, and optional OpenAI-generated rule proposals with a preview before saving.
 - Personalized notices with exactly two sections: **Items you requested** and **Other planned items**. SMTP, HTML/CSV exports, notice periods, and authenticated keep requests.
@@ -40,6 +40,8 @@ docker compose up --build -d
 Setup is available only until the first account is created. There are no default production credentials or setup secrets to retrieve.
 
 The container runs as a non-root user. `/data` stores the database and encryption key ring. **Back up the whole volume**, including `/data/keys`; a database without its keys cannot decrypt saved credentials or session cookies. Stop the container for a consistent volume backup, or use SQLite's backup API. Keep this volume on a local filesystem with reliable file locking. Run one application container per database.
+
+Listings use indexed SQLite queries and playback summaries, with bounded responses and shared Previous/Next navigation. They do not download the complete result set or calculate an exact page count. The first startup after upgrading automatically builds the reporting indexes before accepting requests; playback history and settings are retained. Later imports update the derived indexes transactionally. See [listing architecture and limits](docs/scalable-listings.md).
 
 Native runs store state in `LibraryLens` under [`Environment.SpecialFolder.LocalApplicationData`](https://learn.microsoft.com/en-us/dotnet/api/system.environment.specialfolder?view=net-10.0): `%LOCALAPPDATA%\LibraryLens` on Windows, or `$XDG_DATA_HOME/LibraryLens` on Linux (normally `~/.local/share/LibraryLens`). `Reporting__DataPath` overrides this location; containers use `/data`. If upgrading from the former project-local `data` directory, stop the app and move the entire directory, including its keys, to the new location, or set the override to keep using it. Existing data is not moved automatically.
 
@@ -173,6 +175,7 @@ npm ci
 npm run test:build
 npm run test:cleanup
 npm run test:dashboard
+npm run test:listings
 npm run test:people
 npm run test:preservation
 npm run build
@@ -199,6 +202,8 @@ CI publishes the host before running web/browser tests so they verify production
 The solution follows the adjacent DavidHome reference: `src/` projects for Models, Contracts, Core, storage, integrations, AI, notifications and the web host; `tests/`; central package versions; DI extension methods; and a host-local Webpack frontend. Each C# type has its own file. Details are in [architecture](docs/architecture.md), [the implementation plan](docs/implementation-plan.md), [the application API](docs/application-api.md), [coding standards review](docs/code-review.md), and [validation results](docs/validation.md).
 
 The application API uses `/api/v1`, with URL-based versioning from `Asp.Versioning.Mvc`. Update external API clients that previously used `/api/...`; the frontend already uses the versioned routes. `/health` stays outside API versioning. API contract versions are independent of GitVersion's beta and final application releases.
+
+API listings return `items`, `hasMore`, `nextCursor`, and `pageSize`. Pass the returned cursor with the same filters and page size to read the next page. Start again without a cursor after changing filters; exact totals and numeric page offsets are not required. Cursors expire after seven days.
 
 Frontend source uses separate Lit components in `components/`, screens in `pages/`, dialog bodies in `dialogs/`, feature state/actions in `controllers/`, API transport in `services/`, and individual types in `models/`. `app.ts` only loads the shell and styles. Run `npm run format` to format TypeScript, Lit templates and CSS; CI checks formatting, file organization, strict types and unused imports.
 

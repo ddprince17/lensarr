@@ -4,7 +4,7 @@ const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/
 module.exports = async function verifyPeople(page, artifactPath) {
   const origin = new URL(page.url()).origin;
   const originalUrl = page.url();
-  const template = (await (await page.request.get(origin + '/api/v1/people')).json())[0];
+  const template = (await (await page.request.get(origin + '/api/v1/people')).json()).items[0];
   const time = hours => ({ hours, knownHours: hours * .4, estimatedHours: hours * .6, estimatedPlays: 15,
     activityEstimatedHours: null, activityEstimatedPlays: 0, missingDurationPlays: 0,
     source: 'Measured sessions and runtime estimates', plexAllTimeHours: null });
@@ -26,17 +26,18 @@ module.exports = async function verifyPeople(page, artifactPath) {
     if (query.get('activity') === 'inactive') matches = matches.filter(person => !person.recordedPlays);
     if (query.get('activity') === 'active') matches = matches.filter(person => person.recordedPlays);
     if (query.get('sort') === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
-    const pageSize = Number(query.get('pageSize') || 12);
-    const current = Math.max(1, Math.min(Number(query.get('page') || 1), Math.ceil(matches.length / pageSize) || 1));
-    await route.fulfill({ json: { items: matches.slice((current - 1) * pageSize, current * pageSize), total: matches.length,
-      totalPeople: people.length, page: current, pageSize, platforms: ['plex', 'jellyfin'] } });
+    const pageSize = Number(query.get('pageSize') || 24);
+    const offset = Number(query.get('cursor') || 0);
+    await route.fulfill({ json: { items: matches.slice(offset, offset + pageSize), hasMore: offset + pageSize < matches.length,
+      nextCursor: offset + pageSize < matches.length ? String(offset + pageSize) : null, pageSize, platforms: ['plex', 'jellyfin'] } });
   };
   const activity = async route => {
     if (hold) await gate;
     if (fail) return route.fulfill({ status: 503, json: { error: 'Activity temporarily unavailable.' } });
     const url = new URL(route.request().url());
     const person = people.find(person => url.pathname.includes('/' + person.id + '/'));
-    const current = Number(url.searchParams.get('page') || 1);
+    const offset = Number(url.searchParams.get('cursor') || 0);
+    const size = Number(url.searchParams.get('pageSize') || 24);
     const hours = person.watchHours || 0;
     const items = Array.from({ length: 25 }, (_, index) => ({ id: `watch-${index}`, title: `Movie ${index + 1}`, seriesTitle: null,
       startedAt: new Date(Date.now() - index * 3600000).toISOString(), mediaServer: index < 15 ? 'plex' : 'jellyfin',
@@ -49,23 +50,23 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await route.fulfill({ json: { person: { ...person, accounts: [...person.accounts,
       { ...template.accounts[0], id: 'seerr', connectionId: 'seerr', provider: 'seerr', name: 'Requester' },
       { ...template.accounts[0], id: 'wizarr', connectionId: 'wizarr', provider: 'wizarr', name: 'Member', joinedAt: '2026-01-02T12:00:00Z' }] },
-      activity: { items: items.slice((current - 1) * 20, current * 20), total: 25, page: current, pageSize: 20 }, sources, requestCounts: { seerr: 3 } } }).catch(() => {});
+      activity: { items: items.slice(offset, offset + size), hasMore: offset + size < items.length, nextCursor: offset + size < items.length ? String(offset + size) : null, pageSize: size }, sources, requestCounts: { seerr: 3 } } }).catch(() => {});
   };
   await page.route('**/api/v1/people/browse?*', browse);
   await page.route('**/api/v1/people/*/activity?*', activity);
   try {
     await page.goto(origin + '/#people'); await page.reload();
     const cards = page.locator('people-page .person-card');
-    await expect(cards).toHaveCount(12);
+    await expect(cards).toHaveCount(24);
     await expect(cards.first()).not.toContainText('Plex watch time');
     const fontSizes = await cards.first().locator('.person-stats strong').evaluateAll(elements => elements.map(element => getComputedStyle(element.firstElementChild || element).fontSize));
     expect(new Set(fontSizes).size).toBe(1);
     const paging = page.getByRole('navigation', { name: 'People pages', exact: true });
     await paging.getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(cards.first()).toContainText('Viewer 12');
-    await page.getByLabel('Per page', { exact: true }).selectOption('24');
+    await expect(cards.first()).toContainText('Viewer 24');
+    await page.getByLabel('People per page', { exact: true }).selectOption('24');
     await expect(cards).toHaveCount(24); await expect(cards.first()).toContainText('Viewer 00');
-    await page.getByLabel('Per page', { exact: true }).selectOption('12');
+    await page.getByLabel('People per page', { exact: true }).selectOption('12');
     await page.getByLabel('Search people', { exact: true }).fill('account-user-27');
     await expect(cards).toHaveCount(1); await expect(cards.first()).toContainText('Viewer 27');
     await page.getByLabel('Filter people by platform', { exact: true }).selectOption('jellyfin');
@@ -90,9 +91,9 @@ module.exports = async function verifyPeople(page, artifactPath) {
     fail = true; await cards.first().getByRole('button', { name: 'View activity', exact: true }).click();
     await expect(dialog).toContainText('Activity temporarily unavailable.');
     fail = false; await dialog.getByRole('button', { name: 'Retry activity', exact: true }).click();
-    await expect(dialog.locator('tbody tr')).toHaveCount(20);
-    await dialog.getByRole('button', { name: 'Next watches', exact: true }).click();
-    await expect(dialog.locator('tbody tr')).toHaveCount(5);
+    await expect(dialog.locator('tbody tr')).toHaveCount(24);
+    await dialog.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(dialog.locator('tbody tr')).toHaveCount(1);
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
     await expect(dialog.locator('.person-source')).toHaveCount(2);
     await dialog.getByText('Server-reported reference', { exact: true }).first().click();

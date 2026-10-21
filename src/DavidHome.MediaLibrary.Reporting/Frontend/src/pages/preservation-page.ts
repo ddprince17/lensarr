@@ -1,7 +1,9 @@
+import '../components/listing-search';
+import '../components/listing-pagination';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { PreservationController } from '../controllers/preservation-controller';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 
@@ -22,8 +24,13 @@ export class PreservationPage extends ControllerView<PreservationController> {
         </div>
       </div>
       <section class="card">
+        <listing-search
+          label="Search preservation rules"
+          .listing=${this.controller.listing}
+          .revision=${this.revision}
+        ></listing-search>
         ${
-          this.controller.state.exceptions.length
+          this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
                 <table>
                   <thead>
@@ -36,7 +43,7 @@ export class PreservationPage extends ControllerView<PreservationController> {
                     </tr>
                   </thead>
                   <tbody>
-                    ${this.controller.state.exceptions.map(
+                    ${this.controller.listing.state.items.map(
                       (p) =>
                         html`<tr>
                           <td>
@@ -83,12 +90,18 @@ export class PreservationPage extends ControllerView<PreservationController> {
                   </tbody>
                 </table>
               </div>`
-            : empty(
+            : listingEmpty(
+                this.controller.listing,
                 'Your favourites are worth keeping',
                 'Add a title exception or a metadata rule before planning cleanup.',
                 'shield',
               )
         }
+        <listing-pagination
+          label="Rules"
+          .listing=${this.controller.listing}
+          .revision=${this.revision}
+        ></listing-pagination>
       </section>`;
   }
 }

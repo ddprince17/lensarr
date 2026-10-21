@@ -1,18 +1,26 @@
+import './listing-search';
 import { html, nothing } from 'lit';
 import type { KeepRequest } from '../models/keep-request';
 import type { Person } from '../models/person';
 import { badge } from '../templates/badge';
 import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { date } from '../utils/formatting';
+import './listing-pagination';
+import type { PagedListing } from '../controllers/paged-listing';
 import { LightDomElement } from './light-dom-element';
 export class KeepRequestsTable extends LightDomElement {
   static properties = {
+    listing: { attribute: false },
+    revision: { type: Number },
     requests: { attribute: false },
     people: { attribute: false },
     admin: { type: Boolean },
     busy: { type: Boolean },
     onDecision: { attribute: false },
   };
+  listing?: PagedListing<KeepRequest>;
+  revision = 0;
   requests: KeepRequest[] = [];
   people: Person[] = [];
   admin = false;
@@ -21,9 +29,12 @@ export class KeepRequestsTable extends LightDomElement {
   render() {
     if (!this.requests.length)
       return html`<section class="card">
-        ${empty('No keep requests', 'People can request that a title be kept from their removal notice.', 'shield')}
+        ${this.listing ? html`<listing-search label="Search keep requests" .listing=${this.listing} .revision=${this.revision}></listing-search>` : nothing}
+        ${this.listing ? listingEmpty(this.listing, 'No keep requests', 'People can request that a title be kept from their removal notice.', 'shield') : empty('No keep requests', 'People can request that a title be kept from their removal notice.', 'shield')}
+        ${this.listing ? html`<listing-pagination label="Requests" .listing=${this.listing} .revision=${this.revision}></listing-pagination>` : nothing}
       </section>`;
     return html`<section class="card">
+      ${this.listing ? html`<listing-search label="Search keep requests" .listing=${this.listing} .revision=${this.revision}></listing-search>` : nothing}
       <div class="table-wrap">
         <table>
           <thead>
@@ -40,7 +51,7 @@ export class KeepRequestsTable extends LightDomElement {
               (k) =>
                 html`<tr>
                   <td>
-                    ${this.people.find((p) => p.id === k.personId)?.name || k.personId.slice(0, 12)}
+                    ${k.personName || this.people.find((p) => p.id === k.personId)?.name || k.personId.slice(0, 12)}
                   </td>
                   <td class="whitespace-normal max-w-md">${k.reason}</td>
                   <td>${date(k.createdAt)}</td>
@@ -53,6 +64,7 @@ export class KeepRequestsTable extends LightDomElement {
           </tbody>
         </table>
       </div>
+      ${this.listing ? html`<listing-pagination label="Requests" .listing=${this.listing} .revision=${this.revision}></listing-pagination>` : nothing}
     </section>`;
   }
 }

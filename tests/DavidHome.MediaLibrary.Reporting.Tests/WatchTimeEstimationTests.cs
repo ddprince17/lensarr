@@ -353,13 +353,13 @@ public sealed class WatchTimeEstimationTests
             Assert.AreEqual(2d, after.Metrics.WatchTime.EstimatedHours);
         }
 
-        var controller = new LibraryController(fixture.Store, fixture.Catalog, fixture.Analytics)
+        var controller = new LibraryController(fixture.Queries)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
-        var titles = (OkObjectResult)await controller.LibraryAsync(null, null, null, null);
+        var titles = (OkObjectResult)await controller.LibraryAsync(new());
         var title = JsonSerializer.SerializeToElement(titles.Value, ModelJson.Options).GetProperty("items")[0];
         Assert.AreEqual(2d, title.GetProperty("watchTime").GetProperty("estimatedHours").GetDouble());
-        var response = (OkObjectResult)await controller.WatchersAsync(snapshot.Titles.Single().Key, null, default);
-        var viewer = JsonSerializer.SerializeToElement(response.Value, ModelJson.Options)[0];
+        var response = (OkObjectResult)await controller.WatchersAsync(snapshot.Titles.Single().Key, new(), default);
+        var viewer = JsonSerializer.SerializeToElement(response.Value, ModelJson.Options).GetProperty("items")[0];
         Assert.AreEqual(2d, viewer.GetProperty("watchHours").GetDouble());
         Assert.AreEqual(1, viewer.GetProperty("watchTime").GetProperty("estimatedPlays").GetInt32());
     }

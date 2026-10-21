@@ -1,0 +1,73 @@
+using System.Text.Json;
+using DavidHome.MediaLibrary.Reporting.Core;
+using DavidHome.MediaLibrary.Reporting.Models;
+
+namespace DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
+
+internal sealed class ReportingChanges
+{
+    internal bool AllTitles { get; private set; }
+    internal bool AllEvents { get; private set; }
+    internal bool Accounts { get; private set; }
+    internal bool Usage { get; private set; }
+    internal bool People { get; private set; }
+    internal bool Items { get; private set; }
+    internal HashSet<string> CounterIds { get; } = [];
+    internal HashSet<string> SourceIds { get; } = [];
+    internal HashSet<string> TitleIds { get; } = [];
+    internal HashSet<string> BatchIds { get; } = [];
+    internal HashSet<string> RuleIds { get; } = [];
+    internal HashSet<(string Connection, string User)> EvidenceUsers { get; } = [];
+    internal HashSet<(string Server, string Item)> ForcePartitions { get; } = [];
+    internal HashSet<(string Server, string Item)> Partitions { get; } = [];
+
+    internal void Add(StoredChange change, string? before)
+    {
+        if (before == change.Json) return;
+        using var old = before is null ? null : JsonDocument.Parse(before);
+        using var updated = change.Json is null ? null : JsonDocument.Parse(change.Json);
+        bool Changed(params string[] fields) => fields.Any(field => Value(old?.RootElement, field) != Value(updated?.RootElement, field));
+        if (change.Type == nameof(Connection))
+        {
+            if (Changed("enabled", "kind", "storageRoots")) AllTitles = true;
+            if (Changed("enabled", "kind", "libraryIds", "estimateWatchTime", "detailedHistoryFrom", "mediaServerConnectionId") ||
+                (Get(old?.RootElement, "detailedHistoryFrom").Length > 0 || Get(updated?.RootElement, "detailedHistoryFrom").Length > 0) && Changed("lastSuccessfulSync")) AllEvents = true;
+            if (Changed("enabled")) Usage = true;
+        }
+        if (change.Type is nameof(Person) or nameof(ExternalUser)) Accounts = AllEvents = Usage = People = true;
+        if (change.Type == nameof(AppSettings) && Changed("minimumPlaySeconds")) AllEvents = true;
+        if (change.Type == nameof(ContentIdentity)) { Items = AllEvents = Usage = true; TitleIds.Add(change.Id); }
+        if (change.Type == nameof(UsageCounter)) CounterIds.Add(change.Id);
+        if (change.Type == nameof(CleanupBatch)) BatchIds.Add(change.Id);
+        if (change.Type == nameof(Protection)) RuleIds.Add(change.Id);
+        foreach (var document in new[] { old, updated })
+        {
+            if (document is null) continue;
+            var root = document.RootElement;
+            if (change.Type == nameof(SourceItem))
+            {
+                if (Changed("connectionId", "externalId", "seriesExternalId", "kind")) Items = AllEvents = Usage = true;
+                if (Changed("connectionId", "externalId", "seriesExternalId", "kind", "title", "year", "libraryId", "libraryName", "genres", "tags",
+                    "collections", "contentRating", "providerIds", "sourceAddedAt", "firstObservedAt", "available", "files", "posterImage"))
+                {
+                    SourceIds.Add(change.Id);
+                    var parent = Get(root, "seriesExternalId");
+                    if (parent.Length > 0) SourceIds.Add(Identity.For(Get(root, "connectionId"), parent));
+                }
+                if (Changed("runtimeSeconds", "libraryId", "kind"))
+                {
+                    var partition = (Get(root, "connectionId"), Get(root, "externalId"));
+                    Partitions.Add(partition); ForcePartitions.Add(partition);
+                }
+            }
+            if (change.Type == nameof(PlayEvent)) Partitions.Add((Get(root, "mediaServerConnectionId"), Get(root, "externalItemId")));
+            if (change.Type is nameof(PlayEvent) or nameof(UsageCounter) or nameof(MediaRequest)) EvidenceUsers.Add((Get(root, "connectionId"), Get(root, "externalUserId")));
+            if (change.Type == nameof(ServerWatchTime) && root.TryGetProperty("users", out var users))
+                foreach (var user in users.EnumerateArray()) EvidenceUsers.Add((Get(root, "connectionId"), Get(user, "externalUserId")));
+        }
+    }
+
+    private static string Get(JsonElement? element, string key) => element is { } root && root.TryGetProperty(key, out var value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+    private static string? Value(JsonElement? element, string key) => element is { } root && root.TryGetProperty(key, out var value) ? value.GetRawText() : null;
+}

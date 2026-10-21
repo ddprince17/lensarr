@@ -2,6 +2,8 @@ import type { PreservationState } from '../models/preservation-state';
 import type { ProtectionForm } from '../models/protection-form';
 import type { Rule } from '../models/rule';
 import type { WorkspaceHost } from '../models/workspace-host';
+import type { CursorPage } from '../models/cursor-page';
+import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 import { PreservationTitlesController } from './preservation-titles-controller';
 
@@ -23,6 +25,7 @@ import type { Vocabulary } from '../models/vocabulary';
 import { api } from '../services/api-client';
 import { uid } from '../utils/uid';
 export class PreservationController extends FeatureController<PreservationState> {
+  readonly listing: PagedListing<Protection>;
   readonly titles: PreservationTitlesController;
   constructor(workspace: WorkspaceHost) {
     super(workspace, {
@@ -36,16 +39,26 @@ export class PreservationController extends FeatureController<PreservationState>
       rulePrompt: '',
       formProtection: { id: '', name: '', expiresAt: '', mode: 'item' },
     });
+    this.listing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<Protection>>(`/exceptions?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.exceptions = page.items;
+      },
+    );
     this.titles = new PreservationTitlesController(workspace);
   }
   override hostDisconnected() {
     this.titles.cancelPending();
+    this.listing.cancel();
   }
   async load() {
-    [this.state.exceptions, this.state.vocabulary] = await Promise.all([
-      api<Protection[]>('/exceptions'),
+    const [, vocabulary] = await Promise.all([
+      this.listing.load(),
       api<Vocabulary>('/exceptions/vocabulary'),
     ]);
+    this.state.vocabulary = vocabulary;
   }
   public async preserveItem(m: Media) {
     this.state.formProtection = {

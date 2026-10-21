@@ -83,79 +83,92 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             .Where(x => policy.LibraryIds.Length == 0 || x.Item.LibraryIds.Intersect(policy.LibraryIds).Any())
             .Select(metric =>
             {
-                var item = metric.Item;
-                var reasons = new List<string>();
-                metric.ProtectionReasons = ProtectionService.Reasons(item, snapshot.Protections, now);
-                reasons.AddRange(metric.ProtectionReasons.Select(x => "Protected: " + x));
-                if (uncertainKeys?.Contains(item.Key) == true || item.Aliases.Any(x => uncertainKeys?.Contains(x) == true))
-                {
-                    reasons.Add("A prior deletion outcome is uncertain; verify and resolve it before planning this title again");
-                }
-                if (pending.Contains(item.Key) || item.Aliases.Any(pending.Contains))
-                {
-                    reasons.Add("Pending keep request");
-                }
-                var needed = now.AddDays(-policy.InactiveDays);
-                var historyWindow = metric.LastPlayedAt.HasValue ? needed : now.AddDays(-Math.Max(policy.InactiveDays, policy.NeverPlayedAgeDays));
-                var historyAssessment = history.Evaluate(item, historyWindow);
-                reasons.AddRange(historyAssessment.Reasons);
-                if (!item.SharedAssetsVerified)
-                {
-                    reasons.Add("File identity is unverified or inconsistent; configure storage mappings");
-                }
-                if (item.AssetKeys.Any(duplicatedAssets.Contains))
-                {
-                    reasons.Add("Files are also referenced by another title");
-                }
-                if (item.Sources.Any(x => !connections[x.ConnectionId].DeletionEnabled))
-                {
-                    reasons.Add("Deletion is disabled on a source media server");
-                }
-                var assetSets = SourceAssetSets(item, connections);
-                if (assetSets.Values.Any(a => assetSets.Values.Any(b => a.Overlaps(b) && !a.SetEquals(b))))
-                {
-                    reasons.Add("Media-server editions partially overlap; resolve the file mapping before deleting whole items");
-                }
-                if (item.LatestAddedAt > now.AddDays(-policy.MinimumAgeDays))
-                {
-                    reasons.Add("Item or episode was added recently");
-                }
-                if (metric.LastPlayedAt.HasValue)
-                {
-                    if (metric.LastPlayedAt > needed)
-                    {
-                        reasons.Add("Played within the inactivity window");
-                    }
-                }
-                else
-                {
-                    if (!policy.IncludeNeverPlayed)
-                    {
-                        reasons.Add("Never-played items are excluded by this policy");
-                    }
-                    if (item.LatestAddedAt > now.AddDays(-policy.NeverPlayedAgeDays))
-                    {
-                        reasons.Add("Never-played item is too new");
-                    }
-                    if (metric.ProviderPlayCount > 0 || metric.Plays + metric.NativeHistoryPlays > 0)
-                    {
-                        reasons.Add("Recorded plays have no reliable last-played timestamp");
-                    }
-                }
-                if (metric.HasResumePosition)
-                {
-                    reasons.Add("A viewer has an unfinished playback position");
-                }
-                if (policy.MaximumPlays.HasValue && Math.Max(metric.Plays + metric.NativeHistoryPlays, metric.ProviderPlayCount ?? 0) > policy.MaximumPlays)
-                {
-                    reasons.Add("Play count exceeds the policy maximum");
-                }
-                if (policy.MinimumSizeBytes.HasValue && (item.EstimatedBytes is null || item.EstimatedBytes < policy.MinimumSizeBytes))
-                {
-                    reasons.Add("Size is unknown or below the policy minimum");
-                }
-                return new CleanupCandidate(metric, reasons.Count == 0, reasons.ToArray()) { Warnings = historyAssessment.Warnings };
+                return Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keepRequests, now,
+                    duplicatedAssets, uncertainKeys);
             }).OrderBy(x => x.Metrics.LastPlayedAt).ThenByDescending(x => x.Metrics.Item.EstimatedBytes).ToArray();
+    }
+
+
+    /// <summary>Assesses one precomputed title using the same policy and independent safety checks as deletion.</summary>
+    public static CleanupCandidate Assess(TitleMetrics metric, Connection[] sourceConnections, Protection[] protections,
+        AppSettings settings, CleanupPolicy policy, IEnumerable<KeepRequest> keepRequests, DateTimeOffset now,
+        HashSet<string> duplicatedAssets, HashSet<string>? uncertainKeys = null, bool partialOverlap = false)
+    {
+        var connections = sourceConnections.ToDictionary(connection => connection.Id);
+        var pending = keepRequests.Where(request => request.Status == "pending").Select(request => request.ItemKey).ToHashSet();
+        var history = new CleanupHistoryEvaluator(sourceConnections, settings, now);
+        var item = metric.Item;
+        var reasons = new List<string>();
+        metric.ProtectionReasons = ProtectionService.Reasons(item, protections, now);
+        reasons.AddRange(metric.ProtectionReasons.Select(x => "Protected: " + x));
+        if (uncertainKeys?.Contains(item.Key) == true || item.Aliases.Any(x => uncertainKeys?.Contains(x) == true))
+        {
+            reasons.Add("A prior deletion outcome is uncertain; verify and resolve it before planning this title again");
+        }
+        if (pending.Contains(item.Key) || item.Aliases.Any(pending.Contains))
+        {
+            reasons.Add("Pending keep request");
+        }
+        var needed = now.AddDays(-policy.InactiveDays);
+        var historyWindow = metric.LastPlayedAt.HasValue ? needed : now.AddDays(-Math.Max(policy.InactiveDays, policy.NeverPlayedAgeDays));
+        var historyAssessment = history.Evaluate(item, historyWindow);
+        reasons.AddRange(historyAssessment.Reasons);
+        if (!item.SharedAssetsVerified)
+        {
+            reasons.Add("File identity is unverified or inconsistent; configure storage mappings");
+        }
+        if (item.AssetKeys.Any(duplicatedAssets.Contains))
+        {
+            reasons.Add("Files are also referenced by another title");
+        }
+        if (item.Sources.Any(x => !connections[x.ConnectionId].DeletionEnabled))
+        {
+            reasons.Add("Deletion is disabled on a source media server");
+        }
+        var assetSets = SourceAssetSets(item, connections);
+        if (partialOverlap || assetSets.Values.Any(a => assetSets.Values.Any(b => a.Overlaps(b) && !a.SetEquals(b))))
+        {
+            reasons.Add("Media-server editions partially overlap; resolve the file mapping before deleting whole items");
+        }
+        if (item.LatestAddedAt > now.AddDays(-policy.MinimumAgeDays))
+        {
+            reasons.Add("Item or episode was added recently");
+        }
+        if (metric.LastPlayedAt.HasValue)
+        {
+            if (metric.LastPlayedAt > needed)
+            {
+                reasons.Add("Played within the inactivity window");
+            }
+        }
+        else
+        {
+            if (!policy.IncludeNeverPlayed)
+            {
+                reasons.Add("Never-played items are excluded by this policy");
+            }
+            if (item.LatestAddedAt > now.AddDays(-policy.NeverPlayedAgeDays))
+            {
+                reasons.Add("Never-played item is too new");
+            }
+            if (metric.ProviderPlayCount > 0 || metric.Plays + metric.NativeHistoryPlays > 0)
+            {
+                reasons.Add("Recorded plays have no reliable last-played timestamp");
+            }
+        }
+        if (metric.HasResumePosition)
+        {
+            reasons.Add("A viewer has an unfinished playback position");
+        }
+        if (policy.MaximumPlays.HasValue && Math.Max(metric.Plays + metric.NativeHistoryPlays, metric.ProviderPlayCount ?? 0) > policy.MaximumPlays)
+        {
+            reasons.Add("Play count exceeds the policy maximum");
+        }
+        if (policy.MinimumSizeBytes.HasValue && (item.EstimatedBytes is null || item.EstimatedBytes < policy.MinimumSizeBytes))
+        {
+            reasons.Add("Size is unknown or below the policy minimum");
+        }
+        return new CleanupCandidate(metric, reasons.Count == 0, reasons.ToArray()) { Warnings = historyAssessment.Warnings };
     }
 
     private static Dictionary<string, HashSet<string>> SourceAssetSets(CatalogTitle item, Dictionary<string, Connection> connections) =>

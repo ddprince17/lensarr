@@ -15,11 +15,12 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="history">The current retention window and diagnostic lifecycle.</param>
 /// <param name="runtime">Validated runtime retention and demo settings.</param>
 /// <param name="status">Shared queued and active synchronization state.</param>
+/// <param name="reporting">Bounded cursor reporting queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/sync")]
 [Authorize(Policy = "admin")]
 public sealed class SynchronizationController(BackgroundOperations operations, IReportingStore store, ISyncHistoryStore queries,
-    SyncHistoryService history, ReportingRuntime runtime, SyncStatus status) : ReportingControllerBase
+    SyncHistoryService history, ReportingRuntime runtime, SyncStatus status, IReportingQueries reporting) : ReportingControllerBase
 {
     private readonly BackgroundOperations _operations = operations ?? throw new ArgumentNullException(nameof(operations));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -31,21 +32,20 @@ public sealed class SynchronizationController(BackgroundOperations operations, I
     /// <summary>Lists current connection health and a filtered page of retained import attempts.</summary>
     /// <param name="connectionId">An optional connection filter for the history table.</param>
     /// <param name="status">An optional import outcome filter.</param>
-    /// <param name="page">The one-based history page.</param>
-    /// <param name="pageSize">The number of records, from one through 100.</param>
+    /// <param name="request">The bounded page size and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client.</param>
     /// <returns>Per-connection latest results and a bounded page of diagnostic summaries.</returns>
     [HttpGet]
     public async Task<IActionResult> ListAsync([FromQuery] string? connectionId, [FromQuery] SyncRunStatus? status,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+        [FromQuery] ListingRequest request, CancellationToken ct = default)
     {
-        if (page is < 1 or > 1_000_000 || pageSize is < 1 or > 100 || status.HasValue && !Enum.IsDefined(status.Value) || connectionId?.Length > 100)
+        if (status.HasValue && !Enum.IsDefined(status.Value) || connectionId?.Length > 100)
         {
             throw new ReportingException("Invalid sync history filters or page size.");
         }
         var latest = (await _queries.LatestAsync(_history.Cutoff, ct)).ToDictionary(run => run.ConnectionId);
         var connections = await _store.ReadAllAsync<Connection>(ct);
-        var result = await _queries.ReadPageAsync(string.IsNullOrWhiteSpace(connectionId) ? null : connectionId, status, page, pageSize, _history.Cutoff, ct);
+        var result = await reporting.SyncHistoryAsync(string.IsNullOrWhiteSpace(connectionId) ? null : connectionId, status, request, _history.Cutoff, ct);
         return Ok(new
         {
             running = _status.Running,

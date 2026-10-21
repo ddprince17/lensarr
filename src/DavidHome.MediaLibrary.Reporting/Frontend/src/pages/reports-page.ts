@@ -1,9 +1,11 @@
+import '../components/listing-search';
+import '../components/listing-pagination';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { ReportsController } from '../controllers/reports-controller';
 import { avatar } from '../templates/avatar';
 import { badge } from '../templates/badge';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 
@@ -13,7 +15,7 @@ import { apiUrl } from '../utils/api-url';
 import { date, size, titleCase } from '../utils/formatting';
 export class ReportsPage extends ControllerView<ReportsController> {
   render() {
-    const report = this.controller.state.reports.find(
+    const report = this.controller.reportListing.state.items.find(
       (x) => `${x.batchId}:${x.personId}` === this.controller.state.selectedReport,
     );
     return html`${heading(
@@ -26,11 +28,11 @@ export class ReportsPage extends ControllerView<ReportsController> {
               aria-label="Report batch"
               .value=${this.controller.state.selectedBatch}
               @change=${(e: Event) => {
-                this.controller.state.selectedBatch = (e.target as HTMLSelectElement).value;
-                void this.workspace.loadPage();
+                this.controller.selectBatch((e.target as HTMLSelectElement).value);
               }}
             >
               <option value="">Select a cleanup batch</option>
+              ${this.controller.state.selectedBatch && !this.controller.state.batches.some((batch) => batch.id === this.controller.state.selectedBatch) ? html`<option value=${this.controller.state.selectedBatch}>${this.controller.state.selectedBatchName} (selected)</option>` : nothing}
               ${this.controller.state.batches.map((b) => html`<option value=${b.id}>${b.name} · ${titleCase(b.status)}</option>`)}</select
             >${
               this.controller.state.selectedBatch
@@ -51,16 +53,34 @@ export class ReportsPage extends ControllerView<ReportsController> {
             }`
         : nothing,
     )}
-    ${this.workspace.admin && this.controller.people.state.people.some((p) => !p.reportEnabled || !p.libraryAccessConfirmed || !p.email) ? html`<div class="notice">Configure each person's email, report preference, and confirmed library access in People. Review Seerr account links to categorize explicit requests correctly.</div>` : nothing}
     ${
-      this.controller.state.reports.length
+      this.workspace.admin
+        ? html`<listing-search
+              label="Search cleanup plans"
+              .listing=${this.controller.batchListing}
+              .revision=${this.revision}
+            ></listing-search
+            ><listing-pagination
+              label="Plans"
+              .listing=${this.controller.batchListing}
+              .revision=${this.revision}
+            ></listing-pagination>
+            <div class="notice">
+              Configure recipients’ email, report preference and confirmed library access in People.
+              Review Seerr account links before sending notices.
+            </div>`
+        : nothing
+    }
+    ${
+      this.controller.reportListing.state.items.length
         ? html`<div class="report-layout">
             <div class="card">
               <div class="card-header">
                 <h2>${this.workspace.admin ? 'Recipients' : 'Your notices'}</h2>
-                <span class="tag">${this.controller.state.reports.length}</span>
+                <span class="tag">${this.controller.reportListing.state.items.length}</span>
               </div>
-              ${this.controller.state.reports.map(
+              ${this.workspace.admin ? html`<listing-search label="Search recipients" .listing=${this.controller.reportListing} .revision=${this.revision}></listing-search>` : nothing}
+              ${this.controller.reportListing.state.items.map(
                 (r) =>
                   html`<button
                     class="report-select ${this.controller.state.selectedReport === `${r.batchId}:${r.personId}` ? 'active' : ''}"
@@ -79,6 +99,11 @@ export class ReportsPage extends ControllerView<ReportsController> {
                     </div>
                   </button>`,
               )}
+              <listing-pagination
+                label="Recipients"
+                .listing=${this.controller.reportListing}
+                .revision=${this.revision}
+              ></listing-pagination>
             </div>
             <section class="card report-paper">
               ${
@@ -113,16 +138,26 @@ export class ReportsPage extends ControllerView<ReportsController> {
             </section>
           </div>`
         : html`<section class="card">
-            ${empty('No notices to show', this.workspace.admin ? 'Create a cleanup batch and enable reports for its recipients in People.' : 'Approved removal notices for your linked profile will appear here.', 'reports')}
+            ${listingEmpty(this.controller.reportListing, 'No notices to show', this.workspace.admin ? 'Create a cleanup batch and enable reports for its recipients in People.' : 'Approved removal notices for your linked profile will appear here.', 'reports')}
+            <listing-pagination
+              label=${this.workspace.admin ? 'Recipients' : 'Notices'}
+              .listing=${this.controller.reportListing}
+              .revision=${this.revision}
+            ></listing-pagination>
           </section>`
     }
     ${
-      this.workspace.admin && this.controller.state.deliveries.length
+      this.workspace.admin && this.controller.deliveryListing.state.items.length
         ? html`<section class="card mt-6">
             <div class="card-header">
               <h2>Email acceptance</h2>
               <span class="muted text-xs">SMTP acceptance does not confirm inbox delivery</span>
             </div>
+            <listing-search
+              label="Search deliveries"
+              .listing=${this.controller.deliveryListing}
+              .revision=${this.revision}
+            ></listing-search>
             <div class="table-wrap">
               <table>
                 <thead>
@@ -134,7 +169,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                   </tr>
                 </thead>
                 <tbody>
-                  ${this.controller.state.deliveries.map(
+                  ${this.controller.deliveryListing.state.items.map(
                     (d) =>
                       html`<tr>
                         <td>${d.recipient}</td>
@@ -146,11 +181,27 @@ export class ReportsPage extends ControllerView<ReportsController> {
                 </tbody>
               </table>
             </div>
+            <listing-pagination
+              label="Deliveries"
+              .listing=${this.controller.deliveryListing}
+              .revision=${this.revision}
+            ></listing-pagination>
           </section>`
-        : nothing
+        : this.workspace.admin
+          ? html`<listing-search
+                label="Search deliveries"
+                .listing=${this.controller.deliveryListing}
+                .revision=${this.revision}
+              ></listing-search
+              ><listing-pagination
+                label="Deliveries"
+                .listing=${this.controller.deliveryListing}
+                .revision=${this.revision}
+              ></listing-pagination>`
+          : nothing
     }
     ${
-      this.controller.state.keepRequests.length
+      true
         ? html`<div class="mt-6">
             <h2 class="mb-4">Keep requests</h2>
             ${this.keepRequestsTable()}
@@ -201,6 +252,8 @@ export class ReportsPage extends ControllerView<ReportsController> {
   }
   private keepRequestsTable() {
     return html`<keep-requests-table
+      .listing=${this.controller.keepListing}
+      .revision=${this.revision}
       .requests=${this.controller.state.keepRequests}
       .people=${this.controller.people.state.people}
       .admin=${this.workspace.admin}

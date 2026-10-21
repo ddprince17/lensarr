@@ -15,7 +15,7 @@ module.exports = async function verifyMediaLoading(page, artifactPath) {
       pending.push({ release, done });
       await gate;
       try {
-        await route.fulfill({ json: attempt === 1 ? [{ id: 'old', name: 'Outdated viewer', plays: 999, nativeHistoryPlays: 0, providerPlayCount: null, watchHours: 999, lastPlayedAt: null }] : [] });
+        await route.fulfill({ json: { items: attempt === 1 ? [{ id: 'old', name: 'Outdated viewer', plays: 999, nativeHistoryPlays: 0, providerPlayCount: null, watchHours: 999, lastPlayedAt: null }] : [], hasMore: false, nextCursor: null, pageSize: 24 } });
       } catch (error) {
         if (!route.request().failure()) throw error;
       } finally {
@@ -24,7 +24,7 @@ module.exports = async function verifyMediaLoading(page, artifactPath) {
     } else if (attempt === 3) {
       await route.fulfill({ status: 502, json: { error: 'Viewer activity is temporarily unavailable.' } });
     } else {
-      await route.fulfill({ json: [] });
+      await route.fulfill({ json: { items: [], hasMore: false, nextCursor: null, pageSize: 24 } });
     }
   };
   const title = page.getByRole('button', { name: /Arrival/ }).first();
@@ -62,7 +62,7 @@ module.exports = async function verifyMediaLoading(page, artifactPath) {
     await title.click();
     await expect(activity.getByRole('alert')).toContainText('Viewer activity is temporarily unavailable.');
     await expect(empty).not.toBeVisible();
-    await activity.getByRole('button', { name: 'Retry viewer activity', exact: true }).click();
+    await activity.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(empty).toBeVisible();
     await expect(activity.getByRole('alert')).not.toBeVisible();
     await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();

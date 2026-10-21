@@ -232,6 +232,7 @@
         "type": "Project",
         "dependencies": {
           "DavidHome.MediaLibrary.Reporting.Contracts": "[0.0.0-local, )",
+          "DavidHome.MediaLibrary.Reporting.Core": "[0.0.0-local, )",
           "DavidHome.MediaLibrary.Reporting.Models": "[0.0.0-local, )",
           "Microsoft.Data.Sqlite": "[10.0.12, )"
         }

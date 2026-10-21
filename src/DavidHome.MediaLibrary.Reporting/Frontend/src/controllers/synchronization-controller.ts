@@ -3,10 +3,11 @@ import type { SyncRun } from '../models/sync-run';
 import type { SynchronizationState } from '../models/synchronization-state';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
+import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 
 export class SynchronizationController extends FeatureController<SynchronizationState> {
-  private epoch = 0;
+  readonly listing: PagedListing<SyncRun>;
   private detailEpoch = 0;
 
   constructor(workspace: WorkspaceHost) {
@@ -14,35 +15,38 @@ export class SynchronizationController extends FeatureController<Synchronization
       overview: null,
       connectionId: '',
       outcome: '',
-      page: 1,
-      refreshing: false,
       detailId: null,
       detail: null,
       detailLoading: false,
       detailError: '',
     });
+    this.listing = new PagedListing(
+      workspace,
+      async (query, signal) => {
+        const overview = await api<SyncOverview>(`/sync?${query}`, 'GET', undefined, signal);
+        return { ...overview.history, overview };
+      },
+      (page) => {
+        this.state.overview = (page as typeof page & { overview: SyncOverview }).overview;
+      },
+    );
+  }
+
+  override hostDisconnected() {
+    this.listing.cancel();
   }
 
   async load(): Promise<void> {
-    const epoch = ++this.epoch;
-    this.state.refreshing = true;
-    const query = new URLSearchParams({ page: String(this.state.page), pageSize: '20' });
+    const query = new URLSearchParams();
     if (this.state.connectionId) query.set('connectionId', this.state.connectionId);
     if (this.state.outcome) query.set('status', this.state.outcome);
-    try {
-      const overview = await api<SyncOverview>(`/sync?${query}`);
-      if (epoch !== this.epoch) return;
-      this.state.overview = overview;
-      if (
-        this.state.detailId &&
-        !this.state.detailLoading &&
-        (this.state.detail?.status === 'running' || this.state.detail?.status === 'queued')
-      ) {
-        await this.showRun(this.state.detailId, true);
-      }
-    } finally {
-      if (epoch === this.epoch) this.state.refreshing = false;
-    }
+    await this.listing.load(query);
+    if (
+      this.state.detailId &&
+      !this.state.detailLoading &&
+      (this.state.detail?.status === 'running' || this.state.detail?.status === 'queued')
+    )
+      await this.showRun(this.state.detailId, true);
   }
 
   async queue(connectionId?: string, fullHistory = false): Promise<void> {

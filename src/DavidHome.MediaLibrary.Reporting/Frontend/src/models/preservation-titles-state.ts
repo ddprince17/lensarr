@@ -9,8 +9,8 @@ export interface PreservationTitlesState {
   choices: PreservationTitle[];
   choice: PreservationTitle | null;
   page: number;
-  total: number;
-  catalogTotal: number;
+  hasMore: boolean;
+  nextCursor: string | null;
   searchLoading: boolean;
   searchError: string;
   prompt: string;

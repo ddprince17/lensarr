@@ -1,7 +1,8 @@
 import { html, nothing } from 'lit';
+import '../components/listing-pagination';
 import { ControllerView } from '../components/controller-view';
 import type { SynchronizationController } from '../controllers/synchronization-controller';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 import { syncOutcome } from '../templates/sync-outcome';
@@ -11,7 +12,12 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
   render() {
     const state = this.controller.state;
     const data = state.overview;
-    if (!data) return nothing;
+    if (!data)
+      return html`<listing-pagination
+        label="Imports"
+        .listing=${this.controller.listing}
+        .revision=${this.revision}
+      ></listing-pagination>`;
     return html`${heading(
         'Every import, accounted for',
         'Follow each connection from queued work to imported records, with a clear path when something needs attention.',
@@ -33,19 +39,23 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
               ${data.connections.map((connection) => html`<sync-connection-card .controller=${this.controller} .revision=${this.revision} .connection=${connection}></sync-connection-card>`)}
             </div>`
           : html`<section class="card">
-              ${empty('Start with a connection', 'Add Plex or Jellyfin in Settings. Import progress and results will appear here.', 'refresh')}
+              ${listingEmpty(this.controller.listing, 'Start with a connection', 'Add Plex or Jellyfin in Settings. Import progress and results will appear here.', 'refresh')}
               <div class="flex justify-center pb-5">
                 <a class="button" href="#settings">Open settings</a>
               </div>
             </section>`
       }
       ${state.detailId ? html`<sync-run-detail .controller=${this.controller} .revision=${this.revision}></sync-run-detail>` : nothing}
-      <section class="card mt-5" aria-label="Import history" aria-busy=${state.refreshing}>
+      <section
+        class="card mt-5"
+        aria-label="Import history"
+        aria-busy=${this.controller.listing.state.loading}
+      >
         <div class="card-header">
           <h2>Import history</h2>
           <button
             class="button small"
-            ?disabled=${state.refreshing}
+            ?disabled=${this.controller.listing.state.loading}
             @click=${() => this.workspace.run(() => this.controller.load())}
           >
             ${icon('refresh')}Refresh
@@ -57,7 +67,6 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
             .value=${state.connectionId}
             @change=${(event: Event) => {
               state.connectionId = (event.target as HTMLSelectElement).value;
-              state.page = 1;
               void this.workspace.run(() => this.controller.load());
             }}
           >
@@ -69,7 +78,6 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
             .value=${state.outcome}
             @change=${(event: Event) => {
               state.outcome = (event.target as HTMLSelectElement).value;
-              state.page = 1;
               void this.workspace.run(() => this.controller.load());
             }}
           >
@@ -78,7 +86,7 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
           </select>
         </div>
         ${
-          data.history.items.length
+          this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
                 <table>
                   <thead>
@@ -92,7 +100,7 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
                     </tr>
                   </thead>
                   <tbody>
-                    ${data.history.items.map(
+                    ${this.controller.listing.state.items.map(
                       (run) =>
                         html`<tr>
                           <td>
@@ -122,37 +130,18 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
                   </tbody>
                 </table>
               </div>`
-            : empty(
+            : listingEmpty(
+                this.controller.listing,
                 'No matching imports',
                 'Completed and failed imports will appear here within the retention period.',
                 'refresh',
               )
         }
-        <div class="table-footer">
-          <span>${number(data.history.total)} imports · Page ${state.page}</span>
-          <div class="flex gap-2">
-            <button
-              class="button small"
-              ?disabled=${state.page <= 1 || state.refreshing}
-              @click=${() => {
-                state.page--;
-                void this.workspace.run(() => this.controller.load());
-              }}
-            >
-              Previous
-            </button>
-            <button
-              class="button small"
-              ?disabled=${state.page * data.history.pageSize >= data.history.total || state.refreshing}
-              @click=${() => {
-                state.page++;
-                void this.workspace.run(() => this.controller.load());
-              }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <listing-pagination
+          label="Imports"
+          .listing=${this.controller.listing}
+          .revision=${this.revision}
+        ></listing-pagination>
       </section>`;
   }
 }

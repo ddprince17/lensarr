@@ -208,7 +208,7 @@ public sealed class JellyfinWatchTimeEstimationTests
         };
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
         var dashboard = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup) { ControllerContext = context };
-        var library = new LibraryController(fixture.Store, fixture.Catalog, fixture.Analytics) { ControllerContext = context };
+        var library = new LibraryController(fixture.Queries) { ControllerContext = context };
         foreach (var days in new int?[] { null, 30, 365 })
         {
             var response = Json((OkObjectResult)await dashboard.DashboardAsync(days, default));
@@ -218,12 +218,12 @@ public sealed class JellyfinWatchTimeEstimationTests
             Assert.AreEqual(300d / 3600, response.GetProperty("timeline").EnumerateArray().Sum(day => day.GetProperty("estimatedHours").GetDouble()));
             Assert.AreEqual(1, response.GetProperty("recordedPlays").GetInt32());
             Assert.AreEqual(0, response.GetProperty("plays").GetInt32());
-            var titles = Json((OkObjectResult)await library.LibraryAsync(null, null, null, days));
+            var titles = Json((OkObjectResult)await library.LibraryAsync(new() { Days = days }));
             Assert.AreEqual(1, titles.GetProperty("items")[0].GetProperty("watchTime").GetProperty("activityEstimatedPlays").GetInt32());
         }
         var snapshot = await fixture.Catalog.ReadAsync();
-        var watchers = Json((OkObjectResult)await library.WatchersAsync(snapshot.Titles.Single().Key, null, default));
-        Assert.AreEqual(300d / 3600, watchers[0].GetProperty("watchHours").GetDouble());
+        var watchers = Json((OkObjectResult)await library.WatchersAsync(snapshot.Titles.Single().Key, new(), default));
+        Assert.AreEqual(300d / 3600, watchers.GetProperty("items")[0].GetProperty("watchHours").GetDouble());
         var off = snapshot with { Connections = [connection with { EstimateWatchTime = false }] };
         var policy = new CleanupPolicy { MaximumPlays = 3 };
         var before = fixture.Cleanup.Evaluate(off, new(), policy, [], fixture.Now).Single();

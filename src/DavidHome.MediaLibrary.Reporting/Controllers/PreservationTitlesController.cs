@@ -13,10 +13,11 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="store">AI configuration persistence.</param>
 /// <param name="runtime">Demo and production feature boundaries.</param>
 /// <param name="selector">The optional typed AI title-selection adapter.</param>
+/// <param name="queries">Indexed bounded reporting queries.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/exceptions/titles")]
 [Authorize(Policy = "admin")]
-public sealed class PreservationTitlesController(CatalogService catalog, IReportingStore store, ReportingRuntime runtime, IExceptionTitleSelector selector) : ReportingControllerBase
+public sealed class PreservationTitlesController(CatalogService catalog, IReportingStore store, ReportingRuntime runtime, IExceptionTitleSelector selector, IReportingQueries queries) : ReportingControllerBase
 {
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -24,31 +25,12 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
     private readonly IExceptionTitleSelector _selector = selector ?? throw new ArgumentNullException(nameof(selector));
 
     /// <summary>Searches the entire available movie/series catalog independently of reporting periods.</summary>
-    /// <param name="search">Free text matching title, release year or movie/series type.</param>
-    /// <param name="page">The requested page.</param>
-    /// <param name="pageSize">The requested page size, bounded to 50.</param>
+    /// <param name="request">The title search and cursor boundary.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>Paged title labels and total matching/catalog counts.</returns>
     [HttpGet]
-    public async Task<IActionResult> SearchAsync([FromQuery] string? search, [FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken ct = default)
-    {
-        if (search?.Length > 300) throw new ReportingException("Use a title search of at most 300 characters.");
-        var snapshot = await _catalog.ReadCatalogAsync(ct);
-        var terms = (search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var titles = snapshot.Titles.Where(title => terms.All(term =>
-            $"{title.Title} {title.Year} {(title.Kind == MediaKind.Series ? "TV series show" : "movie film")}".Contains(term, StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(title => title.Title, StringComparer.OrdinalIgnoreCase).ThenBy(title => title.Year).ThenBy(title => title.Key).ToArray();
-        pageSize = Math.Clamp(pageSize, 1, 50);
-        page = Math.Clamp(page, 1, Math.Max(1, (int)Math.Ceiling((double)titles.Length / pageSize)));
-        return Ok(new
-        {
-            items = titles.Skip((page - 1) * pageSize).Take(pageSize).Select(title => new PreservationTitle(title.Key, title.Title, title.Kind, title.Year, true)),
-            total = titles.Length,
-            catalogTotal = snapshot.Titles.Length,
-            page,
-            pageSize
-        });
-    }
+    public async Task<IActionResult> SearchAsync([FromQuery] ListingRequest request, CancellationToken ct = default) =>
+        Ok(await queries.SearchTitlesAsync(request, ct));
 
     /// <summary>Resolves saved selections beyond the current search page, including retained unavailable entries.</summary>
     /// <param name="input">The explicit saved keys or aliases.</param>
@@ -58,7 +40,7 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
     public async Task<IActionResult> ResolveAsync([FromBody] TitleKeysInput input, CancellationToken ct)
     {
         PreservationTitles.Validate(input.ItemKeys);
-        return Ok(PreservationTitles.Resolve(await _catalog.ReadCatalogAsync(ct), input.ItemKeys));
+        return Ok(await queries.ResolveTitlesAsync(input.ItemKeys, ct));
     }
 
     /// <summary>Proposes explicit titles using all available catalog metadata without saving a rule.</summary>

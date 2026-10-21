@@ -1,17 +1,24 @@
+import './listing-search';
+import './listing-pagination';
 import { html } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { SettingsController } from '../controllers/settings-controller';
-import { empty } from '../templates/empty';
+import { listingEmpty } from '../templates/listing-empty';
 
 export class AuditLogPanel extends ControllerView<SettingsController> {
   render() {
     return html`<section class="card">
       <div class="card-header">
         <h2>Workspace activity</h2>
-        <span class="muted text-xs">Latest 250 events</span>
+        <span class="muted text-xs">Recorded workspace events</span>
       </div>
+      <listing-search
+        label="Search activity"
+        .listing=${this.controller.auditListing}
+        .revision=${this.revision}
+      ></listing-search>
       ${
-        this.controller.state.audit.length
+        this.controller.auditListing.state.items.length
           ? html`<div class="table-wrap">
               <table>
                 <thead>
@@ -23,7 +30,7 @@ export class AuditLogPanel extends ControllerView<SettingsController> {
                   </tr>
                 </thead>
                 <tbody>
-                  ${this.controller.state.audit.map(
+                  ${this.controller.auditListing.state.items.map(
                     (a) =>
                       html`<tr>
                         <td>${new Date(a.at).toLocaleString()}</td>
@@ -35,12 +42,18 @@ export class AuditLogPanel extends ControllerView<SettingsController> {
                 </tbody>
               </table>
             </div>`
-          : empty(
+          : listingEmpty(
+              this.controller.auditListing,
               'No activity recorded yet',
               'Configuration changes and cleanup decisions will appear here.',
               'log',
             )
       }
+      <listing-pagination
+        label="Events"
+        .listing=${this.controller.auditListing}
+        .revision=${this.revision}
+      ></listing-pagination>
     </section>`;
   }
 }

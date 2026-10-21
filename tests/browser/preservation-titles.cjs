@@ -25,7 +25,7 @@ module.exports = async function verifyPreservationTitles(page, artifactPath) {
     const search = picker.getByRole('combobox', { name: 'Search all titles', exact: true });
     const selected = dialog.getByRole('list', { name: 'Selected preservation titles', exact: true });
     await picker.getByRole('button', { name: 'Show available titles', exact: true }).click();
-    await expect(picker.getByRole('option')).toHaveCount(25);
+    await expect(picker.getByRole('option')).toHaveCount(24);
     const more = picker.getByRole('button', { name: /Load more titles/ });
     await more.focus();
     await more.press('Enter');

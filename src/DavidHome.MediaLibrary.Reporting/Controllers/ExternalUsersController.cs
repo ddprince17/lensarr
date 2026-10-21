@@ -11,48 +11,24 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <summary>Reviewed linkage of imported provider accounts to canonical people.</summary>
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="links">Atomic reviewed account-linking and unlinking operations.</param>
+/// <param name="queries">Bounded profile and account choices.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/external-users")]
 public sealed class ExternalUsersController(
     IReportingStore store,
-    PersonAccountService links) : ReportingControllerBase
+    PersonAccountService links, IReportingQueries queries) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly PersonAccountService _links = links ?? throw new ArgumentNullException(nameof(links));
 
     /// <summary>Lists imported accounts and their current canonical links for an administrator's searchable picker.</summary>
+    /// <param name="request">The search and bounded cursor page.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>Credential-free account identities and connection/person display information.</returns>
     [HttpGet]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> AccountsAsync(CancellationToken ct)
-    {
-        var connections = (await _store.ReadAllAsync<Connection>(ct)).ToDictionary(connection => connection.Id);
-        var people = (await _store.ReadAllAsync<Person>(ct)).ToDictionary(person => person.Id);
-        var users = await _store.ReadAllAsync<ExternalUser>(ct);
-        return Ok(users.OrderBy(user => user.Name, StringComparer.OrdinalIgnoreCase).ThenBy(user => user.Id).Select(user =>
-        {
-            var personId = Identity.PersonId(user.PersonId, people);
-            var connection = connections.GetValueOrDefault(user.ConnectionId);
-            return new
-            {
-                user.Id,
-                user.ConnectionId,
-                user.ExternalId,
-                name = string.IsNullOrWhiteSpace(user.Name) ? "Account " + user.ExternalId : user.Name,
-                user.Email,
-                user.IdentityResolved,
-                user.IsManaged,
-                user.JoinedAt,
-                user.ExpiresAt,
-                user.MembershipStatus,
-                provider = connection?.Kind.ToString().ToLowerInvariant() ?? "unknown",
-                connectionName = connection?.Name ?? "Removed connection",
-                personId,
-                personName = people.GetValueOrDefault(personId)?.Name
-            };
-        }));
-    }
+    public async Task<IActionResult> AccountsAsync([FromQuery] ListingRequest request, CancellationToken ct) =>
+        Ok(await queries.AccountChoicesAsync(request, ct));
 
     /// <summary>Links an external account to a reviewed canonical person.</summary>
     /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>

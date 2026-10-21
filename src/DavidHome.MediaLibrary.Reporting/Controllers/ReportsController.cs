@@ -13,37 +13,39 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="accounts">Local authentication and reviewed person linkage.</param>
 /// <param name="runtime">Immutable demo and production runtime flags.</param>
-/// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="reports">Entitled notice generation and queued delivery.</param>
+/// <param name="listings">Bounded indexed document history queries.</param>
+/// <param name="queries">Indexed recipient previews without playback-history reads.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/reports")]
 public sealed class ReportsController(
     IReportingStore store,
     AccountService accounts,
     ReportingRuntime runtime,
-    CatalogService catalog,
     CleanupService cleanup,
-    ReportService reports) : ReportingControllerBase
+    ReportService reports, IDocumentListing listings, IReportingQueries queries) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
-    private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly ReportService _reports = reports ?? throw new ArgumentNullException(nameof(reports));
 
     /// <summary>Returns approved, entitled personalized notices for the caller.</summary>
+    /// <param name="request">The bounded notice-history cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet]
-    public async Task<IActionResult> ReportsForViewerAsync(CancellationToken ct)
+    public async Task<IActionResult> ReportsForViewerAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        var snapshot = await _catalog.ReadAsync(ct);
         var personId = await _accounts.PersonIdAsync(HttpContext, ct);
-        var people = snapshot.People.Where(x => x.MergedIntoId is null && (IsAdministrator ? x.ReportEnabled : x.Id == personId)).ToArray();
-        var batches = (await _store.ReadAllAsync<CleanupBatch>(ct)).Where(x => x.Status == BatchStatus.Approved).OrderByDescending(x => x.CreatedAt);
-        return Ok(batches.SelectMany(batch => people.Select(p => ReportService.Build(batch, p, snapshot))));
+        if (personId is null) return Ok(new CursorPage<RecipientReport>([], false, null, request.PageSize));
+        var batches = await listings.ReadAsync<CleanupBatch>(request with { Activity = "approved" }, cancellationToken: ct);
+        var reports = new List<RecipientReport>();
+        foreach (var batch in batches.Items)
+            reports.AddRange((await queries.ReportsAsync(batch.Id, new() { PageSize = 1 }, personId, ct)).Items);
+        return Ok(new CursorPage<RecipientReport>(reports.ToArray(), batches.HasMore, batches.NextCursor, request.PageSize));
     }
 
     /// <summary>Exports an entitled personalized notice as HTML or CSV.</summary>
@@ -64,9 +66,8 @@ public sealed class ReportsController(
         {
             return Forbid();
         }
-        var snapshot = await _catalog.ReadAsync(ct);
-        var person = snapshot.People.FirstOrDefault(x => x.Id == personId && x.MergedIntoId is null) ?? throw new ReportingException("Person not found.", 404);
-        var report = ReportService.Build(batch, person, snapshot);
+        var report = (await queries.ReportsAsync(batchId, new() { PageSize = 1 }, personId, ct)).Items.SingleOrDefault()
+            ?? throw new ReportingException("Person not found.", 404);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
         var csv = format == "csv";
         var content = csv ? ReportService.RenderCsv(report) : await _reports.RenderHtmlAsync(report, settings.ApplicationUrl, ct);
@@ -75,13 +76,14 @@ public sealed class ReportsController(
 
     /// <summary>Builds administrator previews without sending notices.</summary>
     /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
+    /// <param name="request">The recipient search and cursor page.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet("{id}/preview")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> PreviewAsync([FromRoute] string id, CancellationToken ct)
+    public async Task<IActionResult> PreviewAsync([FromRoute] string id, [FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok(await _reports.PreviewAsync(id, ct));
+        return Ok(await queries.ReportsAsync(id, request, cancellationToken: ct));
     }
 
     /// <summary>Queues notices for the approved plan's captured recipients.</summary>
@@ -101,13 +103,14 @@ public sealed class ReportsController(
     }
 
     /// <summary>Lists notice acceptance and uncertain SMTP outcomes.</summary>
+    /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet("deliveries")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> DeliveriesAsync(CancellationToken ct)
+    public async Task<IActionResult> DeliveriesAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok((await _store.ReadAllAsync<ReportDelivery>(ct)).Select(x => new
-        { x.Id, x.BatchId, x.PersonId, x.Recipient, x.Status, x.CreatedAt, x.SentAt, x.Error }));
+        var page = await listings.ReadAsync<ReportDelivery>(request, cancellationToken: ct);
+        return Ok(new { items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error }), page.HasMore, page.NextCursor, page.PageSize });
     }
 }

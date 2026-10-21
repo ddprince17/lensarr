@@ -1,3 +1,4 @@
+import type { CursorPage } from './cursor-page';
 import type { SyncConnection } from './sync-connection';
 import type { SyncRun } from './sync-run';
 
@@ -9,5 +10,5 @@ export interface SyncOverview {
   queuedConnectionIds: string[];
   retentionDays: number;
   connections: SyncConnection[];
-  history: { items: SyncRun[]; total: number; page: number; pageSize: number };
+  history: CursorPage<SyncRun>;
 }

@@ -172,7 +172,7 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
   async poll(): Promise<void> {
     try {
       this.status = await this.workspaceService.readStatus();
-      if (this.page === 'sync' && !this.synchronization.state.refreshing) {
+      if (this.page === 'sync' && !this.synchronization.listing.state.loading) {
         await this.synchronization.load();
       }
       if (
@@ -226,8 +226,8 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
 
   changePeriod(days: string): void {
     this.days = days;
-    this.library.state.libraryPage = 1;
-    this.people.state.page = 1;
+    this.library.listing.reset();
+    this.people.listing.reset();
     void this.loadPage();
   }
 

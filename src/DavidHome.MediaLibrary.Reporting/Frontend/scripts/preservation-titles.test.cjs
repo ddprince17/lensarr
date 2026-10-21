@@ -24,10 +24,9 @@ const title = (key, name = key) => ({
 const response = (value, status = 200) => new Response(JSON.stringify(value), { status });
 const page = (items, current = 1, total = items.length) => ({
   items,
-  total,
-  catalogTotal: 135,
-  page: current,
-  pageSize: 25,
+  hasMore: current === 1 && total > items.length,
+  nextCursor: current === 1 && total > items.length ? 'title-boundary' : null,
+  pageSize: 24,
 });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -38,7 +37,7 @@ test('title search loads further pages, searches the full catalog and deduplicat
   global.fetch = async (url) => {
     calls.push(url);
     return response(
-      url.includes('page=2')
+      url.includes('cursor=title-boundary')
         ? page([title('second'), title('third')], 2, 3)
         : page([title('first'), title('second')], 1, 3),
     );
@@ -51,7 +50,7 @@ test('title search loads further pages, searches the full catalog and deduplicat
       ['first', 'second', 'third'],
     );
     assert.equal(controller.state.page, 2);
-    assert.equal(controller.state.catalogTotal, 135);
+    assert.equal(controller.state.hasMore, false);
     assert.ok(calls.every((url) => url.includes('/exceptions/titles?search=Family%201999')));
     assert.ok(calls.every((url) => !url.includes('days=')));
   } finally {

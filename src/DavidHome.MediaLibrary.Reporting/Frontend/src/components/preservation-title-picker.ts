@@ -13,16 +13,24 @@ export class PreservationTitlePicker extends ControllerView<PreservationTitlesCo
   };
   private expanded = false;
   private activeIndex = -1;
+  private pendingOutsideClick = false;
+  private suppressFocusOpen = false;
   private readonly outside = (event: PointerEvent) => {
-    if (!this.contains(event.target as Node)) this.close();
+    this.pendingOutsideClick = !this.contains(event.target as Node);
+  };
+  private readonly outsideClick = () => {
+    if (this.pendingOutsideClick) this.close();
+    this.pendingOutsideClick = false;
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener('pointerdown', this.outside);
+    document.addEventListener('click', this.outsideClick);
   }
   override disconnectedCallback(): void {
     document.removeEventListener('pointerdown', this.outside);
+    document.removeEventListener('click', this.outsideClick);
     this.controller.cancelSearch();
     super.disconnectedCallback();
   }
@@ -101,7 +109,9 @@ export class PreservationTitlePicker extends ControllerView<PreservationTitlesCo
     this.controller.addChoice();
     this.expanded = false;
     this.activeIndex = -1;
+    this.suppressFocusOpen = true;
     this.querySelector<HTMLInputElement>('input')?.focus();
+    this.suppressFocusOpen = false;
   }
 
   render() {
@@ -110,7 +120,7 @@ export class PreservationTitlePicker extends ControllerView<PreservationTitlesCo
       class="rule-add-condition"
       @keydown=${this.keydown}
       @focusout=${(event: FocusEvent) => {
-        if (!this.contains(event.relatedTarget as Node)) this.close();
+        if (!this.pendingOutsideClick && !this.contains(event.relatedTarget as Node)) this.close();
       }}
     >
       <label for="preservation-title-search">Add an individual title</label>
@@ -129,7 +139,7 @@ export class PreservationTitlePicker extends ControllerView<PreservationTitlesCo
             aria-activedescendant=${this.expanded && this.activeIndex >= 0 ? `preservation-title-option-${this.activeIndex}` : nothing}
             .value=${state.query}
             @focus=${() => {
-              if (!this.expanded) this.open();
+              if (!this.expanded && !this.suppressFocusOpen) this.open();
             }}
             @input=${(event: Event) => {
               this.expanded = true;
@@ -195,7 +205,21 @@ export class PreservationTitlePicker extends ControllerView<PreservationTitlesCo
               ${state.searchLoading ? html`<p class="field-help flex items-center gap-2" role="status"><span class="spinner sync-spinner"></span>Searching titles…</p>` : nothing}
               ${state.searchError ? html`<div class="error" role="alert">${state.searchError}<button type="button" class="button small" @click=${() => this.controller.searchTitles(state.query)}>Retry search</button></div>` : nothing}
               ${!state.searchLoading && !state.searchError && !state.choices.length ? html`<p class="field-help">No matching titles. Try a different title or sync your library.</p>` : nothing}
-              ${state.choices.length < state.total && !state.searchError ? html`<button type="button" class="button small title-load-more" ?disabled=${state.searchLoading} @click=${() => this.controller.searchTitles(state.query, true)}>Load more titles (${state.choices.length} of ${state.total})</button>` : nothing}
+              ${
+                state.hasMore && !state.searchError
+                  ? html`<button
+                      type="button"
+                      class="button small title-load-more"
+                      ?disabled=${state.searchLoading}
+                      @click=${() => {
+                        this.querySelector<HTMLInputElement>('input')?.focus();
+                        void this.controller.searchTitles(state.query, true);
+                      }}
+                    >
+                      Load more titles
+                    </button>`
+                  : nothing
+              }
             </div>`
           : nothing
       }

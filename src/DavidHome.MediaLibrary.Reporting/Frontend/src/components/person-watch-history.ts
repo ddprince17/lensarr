@@ -3,15 +3,10 @@ import { ControllerView } from './controller-view';
 import type { PersonWatchActivity } from '../models/person-watch-activity';
 import type { PeopleController } from '../controllers/people-controller';
 import { watchHours } from '../templates/watch-hours';
-import { dateTime, number, titleCase } from '../utils/formatting';
+import './listing-pagination';
+import { dateTime, titleCase } from '../utils/formatting';
 
 export class PersonWatchHistory extends ControllerView<PeopleController> {
-  private changePage(delta: number): void {
-    const history = this.controller.state.activityReport?.activity;
-    if (!history) return;
-    this.controller.state.activityPage = history.page + delta;
-    void this.controller.loadActivity();
-  }
   private entry(item: PersonWatchActivity) {
     const evidence =
       item.evidence === 'nativeHistory' || item.watchTime.knownHours == null
@@ -33,9 +28,9 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
     </tr>`;
   }
   private rows() {
-    const s = this.controller.state;
-    if (s.activityLoading) return html`<p class="field-help" role="status">Loading watches…</p>`;
-    const items = s.activityReport?.activity.items;
+    if (this.controller.activityListing.state.loading)
+      return html`<p class="field-help" role="status">Loading watches…</p>`;
+    const items = this.controller.activityListing.state.items;
     if (!items?.length)
       return html`<p class="field-help">
         No retained playback records in this period. Source details may still contain
@@ -61,34 +56,20 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
     const s = this.controller.state;
     const history = s.activityReport?.activity;
     if (!history) return nothing;
-    return html`<section aria-label="Recent watches" aria-busy=${s.activityLoading}>
+    return html`<section
+      aria-label="Recent watches"
+      aria-busy=${this.controller.activityListing.state.loading}
+    >
       <p class="field-help">
         Selected playback records are shown below. Server-wide totals and provider counters cannot
         identify individual watches.
       </p>
       ${this.rows()}
-      <nav class="people-pagination" aria-label="Activity pages">
-        <span class="muted text-xs"
-          >${number(history.total)} playback records · Page ${history.page} of
-          ${Math.max(1, Math.ceil(history.total / history.pageSize))}</span
-        >
-        <div class="flex gap-2">
-          <button
-            class="button small"
-            ?disabled=${s.activityLoading || history.page <= 1}
-            @click=${() => this.changePage(-1)}
-          >
-            Previous watches
-          </button>
-          <button
-            class="button small"
-            ?disabled=${s.activityLoading || history.page * history.pageSize >= history.total}
-            @click=${() => this.changePage(1)}
-          >
-            Next watches
-          </button>
-        </div>
-      </nav>
+      <listing-pagination
+        label="Watches"
+        .listing=${this.controller.activityListing}
+        .revision=${this.revision}
+      ></listing-pagination>
     </section>`;
   }
 }

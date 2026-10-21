@@ -64,7 +64,7 @@ public sealed class WebApplicationTests
         server.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (logs) { logs.AppendLine(e.Data); } } };
         server.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (logs) { logs.AppendLine(e.Data); } } };
         server.BeginOutputReadLine(); server.BeginErrorReadLine();
-        admin = Client();
+        admin = Client(adminCookies);
         var ready = false;
         for (var i = 0; i < 150; i++)
         {
@@ -107,7 +107,9 @@ public sealed class WebApplicationTests
         Assert.AreEqual("admin", session.GetProperty("role").GetString());
     }
 
-    private static HttpClient Client() => new(new HttpClientHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = false })
+    private static readonly CookieContainer adminCookies = new();
+
+    private static HttpClient Client(CookieContainer? cookies = null) => new(new HttpClientHandler { CookieContainer = cookies ?? new CookieContainer(), AllowAutoRedirect = false })
     { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(60) };
 
     [TestMethod]
@@ -367,7 +369,7 @@ public sealed class WebApplicationTests
         using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new { }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.Forbidden, unlink.StatusCode);
         var people = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/people");
-        Assert.AreEqual(1, people.GetArrayLength()); Assert.AreEqual("Alex Morgan", people[0].GetProperty("name").GetString());
+        Assert.AreEqual(1, people.GetProperty("items").GetArrayLength()); Assert.AreEqual("Alex Morgan", people.GetProperty("items")[0].GetProperty("name").GetString());
         var library = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/library");
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("sources").GetArrayLength() == 0));
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("viewerIds").GetArrayLength() == 0));
@@ -385,8 +387,8 @@ public sealed class WebApplicationTests
         using var denied = await anonymous.GetAsync("/api/v1/external-users");
         Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
         var accounts = await admin.GetFromJsonAsync<JsonElement>("/api/v1/external-users");
-        Assert.IsTrue(accounts.GetArrayLength() > 0);
-        var account = accounts[0];
+        Assert.IsTrue(accounts.GetProperty("items").GetArrayLength() > 0);
+        var account = accounts.GetProperty("items")[0];
         Assert.IsTrue(account.TryGetProperty("connectionName", out _));
         Assert.IsTrue(account.TryGetProperty("personName", out _));
         Assert.IsFalse(accounts.GetRawText().Contains("secret", StringComparison.OrdinalIgnoreCase));
@@ -420,7 +422,7 @@ public sealed class WebApplicationTests
         using var previewResponse = await SendAsync(admin, "/api/v1/cleanup/preview", HttpMethod.Post, policy, adminCsrf);
         previewResponse.EnsureSuccessStatusCode();
         var preview = await previewResponse.Content.ReadFromJsonAsync<JsonElement>();
-        var key = preview.EnumerateArray().First(x => x.GetProperty("eligible").GetBoolean())
+        var key = preview.GetProperty("items").EnumerateArray().First(x => x.GetProperty("eligible").GetBoolean())
             .GetProperty("item").GetProperty("key").GetString()!;
         using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post,
             new { name = "MVC export verification", policy, itemKeys = new[] { key } }, adminCsrf);
@@ -429,7 +431,7 @@ public sealed class WebApplicationTests
         try
         {
             var people = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people");
-            var personId = people[0].GetProperty("id").GetString();
+            var personId = people.GetProperty("items")[0].GetProperty("id").GetString();
             var path = $"/api/v1/reports/{batchId}/{personId}/export";
             using var htmlResponse = await admin.GetAsync(path);
             htmlResponse.EnsureSuccessStatusCode();
@@ -469,7 +471,8 @@ public sealed class WebApplicationTests
         var overview = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync?connectionId=demo-plex&pageSize=1");
         Assert.AreEqual(7, overview.GetProperty("retentionDays").GetInt32(), "Environment configuration must override the default retention.");
         var history = overview.GetProperty("history");
-        Assert.AreEqual(1, history.GetProperty("total").GetInt32());
+        Assert.AreEqual(1, history.GetProperty("items").GetArrayLength());
+        Assert.IsFalse(history.GetProperty("hasMore").GetBoolean());
         var summary = history.GetProperty("items").EnumerateArray().Single();
         Assert.AreEqual(0, summary.GetProperty("titles").GetArrayLength());
         var detail = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync/runs/" + summary.GetProperty("id").GetString());
@@ -480,8 +483,8 @@ public sealed class WebApplicationTests
         Assert.IsFalse(detail.EnumerateObject().Any(property => property.Name.Contains("secret", StringComparison.OrdinalIgnoreCase)));
         Assert.IsFalse(detail.GetRawText().Contains("/movies/", StringComparison.Ordinal));
         var failed = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync?connectionId=demo-seerr&status=failed");
-        Assert.AreEqual(1, failed.GetProperty("history").GetProperty("total").GetInt32());
-        foreach (var query in new[] { "page=0", "pageSize=101", "status=unknown" })
+        Assert.AreEqual(1, failed.GetProperty("history").GetProperty("items").GetArrayLength());
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "status=unknown" })
         {
             using var invalid = await admin.GetAsync("/api/v1/sync?" + query);
             Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
@@ -518,12 +521,23 @@ public sealed class WebApplicationTests
         var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/browse?sort=hours&pageSize=1");
         Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
         Assert.AreEqual(1, result.GetProperty("pageSize").GetInt32());
-        Assert.IsTrue(result.GetProperty("total").GetInt32() > 1);
-        foreach (var query in new[] { "page=0", "pageSize=101", "platform=999", "sort=invalid", "days=0", "search=" + new string('x', 201) })
+        Assert.IsTrue(result.GetProperty("hasMore").GetBoolean());
+        Assert.IsFalse(result.TryGetProperty("total", out _));
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "platform=999", "sort=invalid", "days=0", "search=" + new string('x', 301) })
         {
             using var response = await admin.GetAsync("/api/v1/people/browse?" + query);
             Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
         }
+    }
+
+    [TestMethod]
+    public async Task ConsistentListingsBrowser()
+    {
+        if (Environment.GetEnvironmentVariable("LIBRARY_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Enable the published-host browser checks to verify shared pagination.");
+        }
+        await RunBrowserAsync("tests/browser/listings.cjs", TestContext);
     }
 
     private static async Task RunBrowserAsync(string script, TestContext context)
@@ -532,6 +546,8 @@ public sealed class WebApplicationTests
         start.ArgumentList.Add(script);
         start.Environment["LIBRARY_TEST_URL"] = baseUrl;
         start.Environment["LIBRARY_TEST_PASSWORD"] = AdminPassword;
+        start.Environment["LIBRARY_TEST_COOKIES"] = JsonSerializer.Serialize(adminCookies.GetCookies(new Uri(baseUrl)).Cast<Cookie>()
+            .Select(cookie => new { name = cookie.Name, value = cookie.Value, url = baseUrl, httpOnly = cookie.HttpOnly, secure = cookie.Secure }));
         using var browser = Process.Start(start)!;
         var stdout = browser.StandardOutput.ReadToEndAsync(); var stderr = browser.StandardError.ReadToEndAsync();
         await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));

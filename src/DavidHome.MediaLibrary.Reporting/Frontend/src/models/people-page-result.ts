@@ -1,7 +1,6 @@
-import type { PagedResult } from './paged-result';
+import type { CursorPage } from './cursor-page';
 import type { Person } from './person';
 
-export interface PeoplePageResult extends PagedResult<Person> {
-  totalPeople: number;
+export interface PeoplePageResult extends CursorPage<Person> {
   platforms: string[];
 }

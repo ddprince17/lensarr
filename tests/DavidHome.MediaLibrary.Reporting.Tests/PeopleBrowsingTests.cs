@@ -15,44 +15,43 @@ namespace DavidHome.MediaLibrary.Reporting.Tests;
 public sealed class PeopleBrowsingTests
 {
     [TestMethod]
-    public async Task SearchFindsProfileAndLinkedAccountIdentitiesBeyondTheFirstPageAndClampsTheResultPage()
+    public async Task SearchFindsProfileAndLinkedAccountIdentitiesWithoutRequiringCounts()
     {
         await using var fixture = new TestFixture();
         await SeedAsync(fixture);
         var controller = Controller(fixture);
         foreach (var search in new[] { " viewer 27 ", "PROFILE27@EXAMPLE.TEST", "ACCOUNT27@EXAMPLE.TEST", "handle-user-27" })
         {
-            var result = Json(await controller.BrowseAsync(new() { Search = search, Page = 99 }, default));
-            Assert.AreEqual(1, result.GetProperty("total").GetInt32());
-            Assert.AreEqual(1, result.GetProperty("page").GetInt32());
+            var result = Json(await controller.BrowseAsync(new() { Search = search }, default));
+            Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
+            Assert.IsFalse(result.GetProperty("hasMore").GetBoolean());
             Assert.AreEqual("person-27", result.GetProperty("items")[0].GetProperty("id").GetString());
         }
-        var missing = Json(await controller.BrowseAsync(new() { Search = "not-present", Page = int.MaxValue }, default));
-        Assert.AreEqual(0, missing.GetProperty("total").GetInt32());
-        Assert.AreEqual(28, missing.GetProperty("totalPeople").GetInt32());
-        Assert.AreEqual(1, missing.GetProperty("page").GetInt32());
+        var missing = Json(await controller.BrowseAsync(new() { Search = "not-present" }, default));
+        Assert.AreEqual(0, missing.GetProperty("items").GetArrayLength());
+        Assert.IsFalse(missing.TryGetProperty("total", out _));
     }
 
     [TestMethod]
-    public async Task PagingUsesAStableFullDirectorySortAndDoesNotChangeLegacyDirectoryResponses()
+    public async Task CursorPagingUsesStableDirectoryOrderingWithoutAnExactCount()
     {
         await using var fixture = new TestFixture();
         await SeedAsync(fixture);
         var controller = Controller(fixture);
+        string? cursor = null;
         var ids = new List<string>();
-        foreach (var page in new[] { 1, 2, 3 })
+        do
         {
-            var result = Json(await controller.BrowseAsync(new() { Sort = "name", Page = page }, default));
-            Assert.AreEqual(28, result.GetProperty("total").GetInt32());
-            Assert.AreEqual(page == 3 ? 4 : 12, result.GetProperty("items").GetArrayLength());
+            var result = Json(await controller.BrowseAsync(new() { Sort = "name", Cursor = cursor, PageSize = 12 }, default));
+            Assert.IsFalse(result.TryGetProperty("total", out _));
+            Assert.IsTrue(result.GetProperty("items").GetArrayLength() <= 12);
             ids.AddRange(result.GetProperty("items").EnumerateArray().Select(person => person.GetProperty("id").GetString()!));
-        }
+            cursor = result.GetProperty("nextCursor").GetString();
+        } while (cursor is not null);
+        Assert.AreEqual(28, ids.Count);
         Assert.AreEqual(28, ids.Distinct().Count());
-        var legacy = Json(await controller.PeopleAsync(null, default));
-        Assert.AreEqual(JsonValueKind.Array, legacy.ValueKind);
-        Assert.AreEqual(28, legacy.GetArrayLength());
-        var expected = legacy.EnumerateArray().OrderBy(person => person.GetProperty("name").GetString(), StringComparer.OrdinalIgnoreCase)
-            .Select(person => person.GetProperty("id").GetString()).ToArray();
+        var choices = Json(await controller.ChoicesAsync(new() { PageSize = 100 }, default));
+        var expected = choices.GetProperty("items").EnumerateArray().Select(person => person.GetProperty("id").GetString()).ToArray();
         CollectionAssert.AreEqual(expected, ids.ToArray());
     }
 
@@ -65,12 +64,12 @@ public sealed class PeopleBrowsingTests
         var result = Json(await controller.BrowseAsync(new() { Search = "viewer 27", Platform = ProviderKind.Jellyfin, Days = 30 }, default));
         Assert.AreEqual(2 + 300d / 3600, result.GetProperty("items")[0].GetProperty("watchHours").GetDouble(), 0.0000001);
         Assert.AreEqual(2, result.GetProperty("items")[0].GetProperty("accounts").GetArrayLength());
-        var inactive = Json(await controller.BrowseAsync(new() { Activity = "inactive", Days = 1 }, default));
-        Assert.AreEqual(28, inactive.GetProperty("total").GetInt32());
+        var inactive = Json(await controller.BrowseAsync(new() { Activity = "inactive", Days = 1, PageSize = 100 }, default));
+        Assert.AreEqual(28, inactive.GetProperty("items").GetArrayLength());
         var active = Json(await controller.BrowseAsync(new() { Activity = "active", Days = 1 }, default));
-        Assert.AreEqual(0, active.GetProperty("total").GetInt32());
+        Assert.AreEqual(0, active.GetProperty("items").GetArrayLength());
         var noPlatform = Json(await controller.BrowseAsync(new() { Platform = ProviderKind.Seerr }, default));
-        Assert.AreEqual(0, noPlatform.GetProperty("total").GetInt32());
+        Assert.AreEqual(0, noPlatform.GetProperty("items").GetArrayLength());
         CollectionAssert.AreEquivalent(new[] { "plex", "jellyfin" }, noPlatform.GetProperty("platforms").EnumerateArray().Select(value => value.GetString()).ToArray());
     }
 
@@ -82,15 +81,15 @@ public sealed class PeopleBrowsingTests
         await fixture.Store.WriteAsync(new LocalAccount { Id = "viewer", PersonId = "person-0", Role = "viewer" });
         var controller = Controller(fixture, "viewer");
         var result = Json(await controller.BrowseAsync(new(), default));
-        Assert.AreEqual(1, result.GetProperty("totalPeople").GetInt32());
+        Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
         Assert.AreEqual("person-0", result.GetProperty("items")[0].GetProperty("id").GetString());
         var hidden = Json(await controller.BrowseAsync(new() { Search = "viewer 27" }, default));
-        Assert.AreEqual(0, hidden.GetProperty("total").GetInt32());
-        var own = Json(await controller.ActivityAsync("person-0", 30));
+        Assert.AreEqual(0, hidden.GetProperty("items").GetArrayLength());
+        var own = Json(await controller.ActivityAsync("person-0", new() { Days = 30 }));
         Assert.IsFalse(own.GetRawText().Contains("Private server", StringComparison.Ordinal));
-        var forbidden = await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.ActivityAsync("person-1", null));
+        var forbidden = await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.ActivityAsync("person-1", new()));
         Assert.AreEqual(404, forbidden.StatusCode);
-        var missing = await Assert.ThrowsExceptionAsync<ReportingException>(() => Controller(fixture).ActivityAsync("missing", null));
+        var missing = await Assert.ThrowsExceptionAsync<ReportingException>(() => Controller(fixture).ActivityAsync("missing", new()));
         Assert.AreEqual(404, missing.StatusCode);
     }
 
@@ -118,12 +117,15 @@ public sealed class PeopleBrowsingTests
 
     private static PeopleController Controller(TestFixture fixture, string role = "admin") =>
         new(fixture.Gate, fixture.Store, new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate),
-            fixture.Catalog, fixture.Analytics, fixture.Cleanup, new PersonActivityService(fixture.Analytics))
+            fixture.Cleanup, fixture.Queries)
         {
             ControllerContext = new ControllerContext
             {
-                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(
-                    [new Claim(ClaimTypes.Role, role), new Claim(ClaimTypes.NameIdentifier, "viewer")], "test")) }
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.Role, role), new Claim(ClaimTypes.NameIdentifier, "viewer")], "test"))
+                }
             }
         };
 

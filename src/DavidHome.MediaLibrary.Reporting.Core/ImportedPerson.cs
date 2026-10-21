@@ -2,7 +2,8 @@ using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
-internal static class ImportedPerson
+/// <summary>Presentation rules for imported profiles, independent of analytics storage.</summary>
+public static class ImportedPerson
 {
     internal static Person Enrich(Person person, ExternalUser? previous, ExternalUser current)
     {
@@ -20,7 +21,8 @@ internal static class ImportedPerson
         return updated;
     }
 
-    internal static bool IsVisible(Person person, ExternalUser[] accounts, bool hasEvidence)
+    /// <summary>Hides unused identity stubs while preserving reviewed profiles and playback evidence.</summary>
+    public static bool IsVisible(Person person, ExternalUser[] accounts, bool hasEvidence)
     {
         if (hasEvidence || person.NameOverridden || person.EmailOverridden || !string.IsNullOrWhiteSpace(person.Email) ||
             person.ReportEnabled || person.LibraryAccessConfirmed || accounts.Length == 0)
@@ -34,7 +36,8 @@ internal static class ImportedPerson
                 person.Name == "Account " + account.ExternalId || person.Name == "Plex account " + account.ExternalId);
     }
 
-    internal static string DisplayName(Person person, ExternalUser[] accounts) => !string.IsNullOrWhiteSpace(person.Name) ? person.Name :
+    /// <summary>Chooses a usable profile name without exposing a blank identity.</summary>
+    public static string DisplayName(Person person, ExternalUser[] accounts) => !string.IsNullOrWhiteSpace(person.Name) ? person.Name :
         accounts.FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.Name))?.Name ??
         (accounts.FirstOrDefault() is { } account ? "Account " + account.ExternalId : "Unidentified account");
 }
