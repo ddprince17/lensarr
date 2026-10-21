@@ -132,6 +132,7 @@ public sealed class ConnectorTests
             {
                 return """[{"user_id":"labels_user","user_usage":{}},{"user_id":"user","user_usage":{"2025-04-03":1,"2025-04-04":0}}]""";
             }
+            if (path == "/System/ActivityLog/Entries") return """{"Items":[],"TotalRecordCount":0}""";
             Assert.AreEqual("/user_usage_stats/user/2025-04-03/GetItems", path);
             return """[{"RowId":"12","Time":"18:45:00","Id":"movie","Name":"Movie","Duration":"3600"}]""";
         });

@@ -70,5 +70,5 @@ public abstract class PlatformConnector(PlatformHttp http) : IPlatformConnector
     /// <summary>Hashes provider-scoped components into a stable import identifier.</summary>
     /// <param name="parts">Ordered, connection-scoped identity components, separated before hashing.</param>
     /// <returns>A lowercase SHA-256 identifier for the ordered components.</returns>
-    protected static string Id(params string[] parts) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts))));
+    protected internal static string Id(params string[] parts) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts))));
 }

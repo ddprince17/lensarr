@@ -9,6 +9,7 @@ namespace DavidHome.MediaLibrary.Reporting.Integrations.Jellyfin;
 public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(http)
 {
     private readonly JellyfinItemReader _items = new(http);
+    private readonly JellyfinActivityReader _activity = new(http);
     private const int ImportConcurrency = 4;
     private const int PlaybackHistoryVersion = 1;
 
@@ -62,7 +63,9 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         }
         var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
         var history = await ReadPlaybackHistoryAsync(c, libraries, since, ct).ConfigureAwait(false);
+        var activity = await _activity.ReadAsync(c, since, items, ct).ConfigureAwait(false);
         var warnings = new List<string>(probe.Warnings);
+        warnings.Add(activity.Warning);
         if (history.Warning is not null)
         {
             warnings.Add(history.Warning);
@@ -73,10 +76,11 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
             Items = items,
             Users = users,
             Counters = counters,
-            Events = history.Events,
+            Events = [.. history.Events, .. activity.Events],
             CatalogComplete = true,
             DetailedHistoryFrom = history.DetailedFrom,
             PlaybackHistoryVersion = history.DetailedFrom.HasValue ? PlaybackHistoryVersion : null,
+            ActivityHistoryVersion = activity.Imported ? JellyfinActivityReader.HistoryVersion : null,
             Warnings = warnings.ToArray()
         };
     }
@@ -142,7 +146,7 @@ public sealed class JellyfinConnector(PlatformHttp http) : PlatformConnector(htt
         using var activity = await ReadPlaybackActivityAsync(c, days, filter, ct).ConfigureAwait(false);
         if (activity is null)
         {
-            return ([], null, "Playback Reporting is not installed. Imported counters and future session observations remain available.");
+            return ([], null, "Playback Reporting is not installed. Native playback activity, counters and future session observations remain available.");
         }
         if (activity.RootElement.ValueKind != JsonValueKind.Array)
         {

@@ -5,7 +5,7 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <summary>Combines independent media-server durations without adding Plex totals to sessions from the same server.</summary>
 public static class WatchTimeService
 {
-    /// <summary>Combines dated session hours, opted-in all-time Jellyfin counter estimates and applicable Plex totals while retaining each source's scope.</summary>
+    /// <summary>Combines dated playback hours and applicable Plex totals while retaining each source's scope.</summary>
     /// <param name="snapshot">The coherent catalog, account, playback and server-total snapshot.</param>
     /// <param name="selected">Playback records already selected using source precedence.</param>
     /// <param name="now">The reporting instant used for rolling session windows.</param>
@@ -35,12 +35,6 @@ public static class WatchTimeService
             !estimatedServers.Contains(total.Snapshot.ConnectionId)).ToArray() : [];
         var replacedServers = applicable.Select(total => total.Snapshot.ConnectionId).ToHashSet();
         var sessions = calculator.Calculate(scopedEvents.Where(play => !replacedServers.Contains(play.MediaServerConnectionId)));
-        if (days is null)
-        {
-            var counters = snapshot.Counters.Where(counter => personId is null ||
-                people.GetValueOrDefault(Identity.For(counter.ConnectionId, counter.ExternalUserId)) == personId);
-            sessions = new JellyfinCounterWatchTimeCalculator(snapshot, selected).AddTo(sessions, counters);
-        }
         var hasPlex = applicable.Length > 0;
         var hasMeasured = sessions.KnownHours.HasValue;
         double Hours(IEnumerable<ServerUserWatchTime> users) => users.Sum(user => (double)user.MovieSeconds + user.SeriesSeconds) / 3600;
@@ -53,8 +47,7 @@ public static class WatchTimeService
         };
         if (sessions.EstimatedPlays > 0)
         {
-            source = hasPlex || hasMeasured ? source + (sessions.CounterEstimatedPlays > 0
-                ? " and Jellyfin counter estimates (all time)" : " and runtime estimates") : sessions.Source;
+            source = hasPlex ? source + " and " + sessions.Source : sessions.Source;
         }
         return sessions with
         {

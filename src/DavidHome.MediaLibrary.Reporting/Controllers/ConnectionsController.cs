@@ -68,7 +68,7 @@ public sealed class ConnectionsController(
         }
         if (input.EstimateWatchTime && input.Kind is not (ProviderKind.Plex or ProviderKind.Jellyfin))
         {
-            throw new ReportingException("Runtime-based watch-time estimates are supported only for Plex and Jellyfin connections.");
+            throw new ReportingException("Watch-time estimates are supported only for Plex and Jellyfin connections.");
         }
         foreach (var root in input.StorageRoots)
         {
@@ -109,6 +109,12 @@ public sealed class ConnectionsController(
         c.BaseUrl = input.BaseUrl.TrimEnd('/');
         c.Enabled = input.Enabled;
         c.MediaServerConnectionId = associated?.Id;
+        if (c.Kind == ProviderKind.Jellyfin)
+        {
+            var backfill = !c.LibraryIds.ToHashSet().SetEquals(input.LibraryIds) || input.HistoryImportDays > c.HistoryImportDays;
+            if (backfill) c.ActivityHistoryVersion = 0;
+            if (backfill || !c.ImportPlaybackReporting && input.ImportPlaybackReporting) c.PlaybackHistoryVersion = 0;
+        }
         c.LibraryIds = input.LibraryIds.Distinct().ToArray();
         c.StorageRoots = input.StorageRoots;
         c.HistoryReliableSince = input.HistoryReliableSince;

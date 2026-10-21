@@ -160,6 +160,7 @@ public sealed class JellyfinPlaybackHistoryTests
 
         Assert.AreEqual(0, (await stored.Store.ReadAsync<Connection>("jellyfin"))!.PlaybackHistoryVersion);
         Assert.AreEqual(0, (await stored.Store.ReadAllAsync<PlayEvent>()).Length);
+        Assert.AreEqual(0, (await stored.Store.ReadAsync<Connection>("jellyfin"))!.ActivityHistoryVersion);
         Assert.AreEqual(stored.Now, (await stored.Store.ReadAsync<Connection>("jellyfin"))!.LastSuccessfulSync);
     }
 }

@@ -59,6 +59,9 @@ public sealed class AnalyticsService
         foreach (var server in snapshot.Events.Where(x => enabled.ContainsKey(x.ConnectionId) && enabled.ContainsKey(x.MediaServerConnectionId))
             .GroupBy(x => x.MediaServerConnectionId))
         {
+            var jellyfin = enabled[server.Key].Kind == ProviderKind.Jellyfin;
+            bool SameViewer(PlayEvent a, PlayEvent b) => jellyfin ? a.ExternalUserId == b.ExternalUserId :
+                UserKey(a) == UserKey(b) || a.ExternalUserId == b.ExternalUserId;
             var authority = enabled.Values.Where(x => x.Id == server.Key || x.MediaServerConnectionId == server.Key)
                 .Where(x => x.DetailedHistoryFrom.HasValue && x.LastSuccessfulSync.HasValue)
                 .OrderBy(x => x.Kind == ProviderKind.Tautulli ? 0 : 1).ThenBy(x => x.Id).FirstOrDefault();
@@ -66,14 +69,17 @@ public sealed class AnalyticsService
                 (authority is null || x.ConnectionId == authority.Id)).ToArray();
             result.AddRange(rich);
             var observed = server.Where(x => x.Evidence == EvidenceKind.ObservedSession)
-                .Where(x => authority is null || !x.Finalized || x.StartedAt < authority.DetailedHistoryFrom ||
+                .Where(x => jellyfin || authority is null || !x.Finalized || x.StartedAt < authority.DetailedHistoryFrom ||
                     (x.EndedAt ?? x.StartedAt) > authority.LastSuccessfulSync)
-                .Where(x => !rich.Any(r => r.ExternalItemId == x.ExternalItemId &&
-                    (UserKey(r) == UserKey(x) || r.ExternalUserId == x.ExternalUserId) && Overlaps(r, x))).ToArray();
+                .Where(x => !rich.Any(r => (!jellyfin || ValidDuration(r)) && r.ExternalItemId == x.ExternalItemId &&
+                    SameViewer(r, x) && Overlaps(r, x))).ToArray();
             result.AddRange(observed);
             result.AddRange(server.Where(x => x.Evidence == EvidenceKind.NativeHistory)
-                .Where(x => authority is null || x.StartedAt < authority.DetailedHistoryFrom || x.StartedAt > authority.LastSuccessfulSync)
-                .Where(x => !observed.Any(o => o.ExternalItemId == x.ExternalItemId && UserKey(o) == UserKey(x) && Overlaps(o, x))));
+                // A successful plugin query does not prove it retained every session in that time range.
+                .Where(x => jellyfin || authority is null || x.StartedAt < authority.DetailedHistoryFrom || x.StartedAt > authority.LastSuccessfulSync)
+                .Where(x => !jellyfin || !rich.Any(r => ValidDuration(r) && r.ExternalItemId == x.ExternalItemId &&
+                    SameViewer(r, x) && Overlaps(r, x)))
+                .Where(x => !observed.Any(o => (!jellyfin || ValidDuration(o)) && o.ExternalItemId == x.ExternalItemId && SameViewer(o, x) && Overlaps(o, x))));
         }
         return result
             .GroupBy(x => Identity.For(x.MediaServerConnectionId, x.ExternalItemId, x.ExternalUserId,
@@ -87,6 +93,8 @@ public sealed class AnalyticsService
         var bEnd = b.EndedAt ?? b.StartedAt.AddSeconds(b.ActiveSeconds ?? 0);
         return a.StartedAt <= bEnd.AddSeconds(90) && b.StartedAt <= aEnd.AddSeconds(90);
     }
+
+    private static bool ValidDuration(PlayEvent play) => play.ActiveSeconds is double seconds && double.IsFinite(seconds) && seconds >= 0;
 
     /// <summary>Computes title metrics without inflating qualified plays with native records or counters.</summary>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
@@ -111,7 +119,6 @@ public sealed class AnalyticsService
             .GroupBy(x => titleMap[Identity.For(x.MediaServerConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
         var connections = snapshot.Connections.ToDictionary(x => x.Id);
         var duration = new SessionWatchTimeCalculator(snapshot);
-        var counterDuration = days is null ? new JellyfinCounterWatchTimeCalculator(snapshot, allSelected) : null;
         var counterGroups = snapshot.Counters.Where(x => titleMap.ContainsKey(Identity.For(x.ConnectionId, x.ExternalItemId)))
             .Where(x => personId is null || userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == personId)
             .GroupBy(x => titleMap[Identity.For(x.ConnectionId, x.ExternalItemId)]).ToDictionary(x => x.Key, x => x.ToArray());
@@ -131,7 +138,7 @@ public sealed class AnalyticsService
                 Plays = detailed.Count(x => x.ActiveSeconds >= settings.MinimumPlaySeconds),
                 NativeHistoryPlays = events.Count(x => x.Evidence == EvidenceKind.NativeHistory),
                 ProviderPlayCount = days is null && counters.Length > 0 ? counters.Sum(x => x.PlayCount) : null,
-                WatchTime = counterDuration?.AddTo(time, counters) ?? time,
+                WatchTime = time,
                 UniqueViewers = events.Select(PersonFor).Concat(counters.Where(x => x.PlayCount > 0 &&
                     (days is null || x.LastPlayedAt >= now.AddDays(-days.Value))).Select(x => userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId))))
                     .Where(x => x is not null).Distinct().Count(),

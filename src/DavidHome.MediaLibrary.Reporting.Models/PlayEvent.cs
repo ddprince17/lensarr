@@ -19,6 +19,8 @@ public record PlayEvent : Entity
     public DateTimeOffset? EndedAt { get; set; }
     /// <summary>Measured or conservatively observed active viewing seconds, excluding known pauses.</summary>
     public double? ActiveSeconds { get; set; }
+    /// <summary>Elapsed seconds from an unambiguous native playback start/stop pair, capped at runtime when known; never measured active viewing.</summary>
+    public double? ActivityEstimatedSeconds { get; set; }
     /// <summary>The provider-reported content runtime, used only for optional estimates and never as measured session duration.</summary>
     public double? RuntimeSeconds { get; set; }
     /// <summary>Reported completion percentage when supported by the source.</summary>

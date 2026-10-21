@@ -15,7 +15,7 @@ public record PersonMetrics
     public int? ProviderPlayCount { get; init; }
     /// <summary>Whether preferences use session evidence or the labeled all-time counter fallback.</summary>
     public string FavoriteBasis { get; init; } = "sessions";
-    /// <summary>Viewing hours for the requested period, including explicitly enabled and separately identified runtime estimates.</summary>
+    /// <summary>Viewing hours for the requested period, including explicitly enabled and separately identified estimates.</summary>
     public double? WatchHours => WatchTime.Hours;
     /// <summary>Requested-period duration and separately labeled Plex all-time server totals with provenance.</summary>
     public WatchTimeMetrics WatchTime { get; init; } = new();

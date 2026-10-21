@@ -31,6 +31,8 @@ public record Connection : Entity
     public DateTimeOffset? DetailedHistoryFrom { get; set; }
     /// <summary>The last successfully committed provider history-import revision, used for one-time corrective backfills.</summary>
     public int PlaybackHistoryVersion { get; set; }
+    /// <summary>The last successfully committed native Jellyfin activity-import revision, independent of optional plugin history.</summary>
+    public int ActivityHistoryVersion { get; set; }
     /// <summary>Whether an administrator explicitly enabled deletion through this connection.</summary>
     public bool DeletionEnabled { get; set; }
     /// <summary>Whether associated acquisition monitoring must be disabled before deletion.</summary>
@@ -41,7 +43,7 @@ public record Connection : Entity
     public bool ImportPlaybackReporting { get; set; } = true;
     /// <summary>The configured maximum historical import lookback in days.</summary>
     public int HistoryImportDays { get; set; } = 3650;
-    /// <summary>Whether Plex native plays or Jellyfin residual all-time counters may use exact movie/episode runtimes as labeled estimates.</summary>
+    /// <summary>Whether to include labeled Plex runtime estimates or Jellyfin matched playback-activity intervals when measured duration is unavailable.</summary>
     public bool EstimateWatchTime { get; set; }
     /// <summary>The completion time of the last successful atomic provider import.</summary>
     public DateTimeOffset? LastSuccessfulSync { get; set; }

@@ -13,15 +13,15 @@ export function watchTimeDetails(time?: WatchTime) {
   return html`<div class="watch-time-estimate field-help mt-1">
     ${time.knownHours != null ? `${number(time.knownHours)} known hrs + ` : ''}${number(time.estimatedHours)}
     estimated hrs · ${number(time.estimatedPlays)} ${time.estimatedPlays === 1 ? 'play' : 'plays'} ·
-    Full viewing
-    assumed${time.missingDurationPlays ? ` · ${number(time.missingDurationPlays)} ${time.missingDurationPlays === 1 ? 'play' : 'plays'} with unknown duration` : ''}
+    ${time.activityEstimatedPlays === time.estimatedPlays ? 'Matched playback activity' : 'Full viewing assumed for runtime estimates'}${time.missingDurationPlays ? ` · ${number(time.missingDurationPlays)} ${time.missingDurationPlays === 1 ? 'play' : 'plays'} with unknown duration` : ''}
     ${
-      time.counterEstimatedPlays
+      time.activityEstimatedPlays
         ? html`<span class="block"
-            >Includes ${number(time.counterEstimatedHours ?? null)} estimated hrs from
-            ${number(time.counterEstimatedPlays)} all-time Jellyfin counter
-            ${time.counterEstimatedPlays === 1 ? 'play' : 'plays'}; individual dates
-            unavailable.</span
+            >Includes ${number(time.activityEstimatedHours ?? null)} estimated hrs from
+            ${number(time.activityEstimatedPlays)} matched Jellyfin playback
+            ${time.activityEstimatedPlays === 1 ? 'interval' : 'intervals'}. Elapsed time includes
+            pauses and is capped at runtime when known. Incomplete or ambiguous pairs stay
+            unknown.</span
           >`
         : nothing
     }

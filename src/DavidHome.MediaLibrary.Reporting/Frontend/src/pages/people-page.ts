@@ -86,13 +86,13 @@ export class PeoplePage extends ControllerView<PeopleController> {
         ${icon('info')}<span>
           Recorded plays combine qualified sessions and nonoverlapping native watch records. Watch
           hours include enabled Plex runtime estimates in every reporting period, marked ≈ and
-          assuming full viewing. Enabled Jellyfin counter estimates appear in All recorded history
-          only, marked ≈; individual playback dates are unavailable. Measured sessions take
-          precedence over overlapping estimates. Plex-reported all-time totals remain separate and
-          supply headline hours when no runtime estimate contributes from that server. These totals
-          cover every server library and include removed titles. Unidentified accounts without
-          activity are hidden. Profiles are linked by verified identifiers or administrator review;
-          similar names or emails do not increase play counts.
+          assuming full viewing. Enabled Jellyfin estimates use matched playback start/stop
+          activity, marked ≈ in every period; elapsed time includes pauses and is capped at runtime
+          when known. Measured sessions take precedence over overlapping estimates. Plex-reported
+          all-time totals remain separate and supply headline hours when no runtime estimate
+          contributes from that server. These totals cover every server library and include removed
+          titles. Unidentified accounts without activity are hidden. Profiles are linked by verified
+          identifiers or administrator review; similar names or emails do not increase play counts.
         </span>
       </div>`;
   }

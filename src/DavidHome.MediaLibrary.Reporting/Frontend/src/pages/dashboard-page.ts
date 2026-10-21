@@ -221,8 +221,8 @@ export class DashboardPage extends ControllerView<DashboardController> {
           Qualified sessions require at least ${number(d.minimumPlaySeconds / 60)} minutes of active
           viewing. Provider counters remain separate. Enabled Plex runtime estimates assume full
           viewing and remain marked ≈ in every reporting period, including All recorded history.
-          Enabled Jellyfin counter estimates also assume full viewing and are marked ≈, but appear
-          only in All recorded history because individual playback dates are unavailable. Measured
+          Enabled Jellyfin estimates use matched playback start/stop activity and appear with ≈ in
+          every reporting period. They include pauses and are capped at runtime when known. Measured
           sessions take precedence over overlapping estimates. Plex-reported all-time totals stay
           separately labeled; they supply headline hours when no runtime estimate contributes from
           that server. Duration sources from the same server are never added twice. Missing history

@@ -151,18 +151,19 @@ export class ConnectionForm extends ControllerView<SettingsController> {
       ${
         ['plex', 'jellyfin'].includes(c.kind)
           ? html`<h3>Watch-time estimates</h3>
-              ${checkbox(c.kind === 'plex' ? 'Estimate watch hours from recorded plays' : 'Estimate watch hours from all-time play counters', c.estimateWatchTime ?? false, (v) => update('estimateWatchTime', v))}
+              ${checkbox(c.kind === 'plex' ? 'Estimate watch hours from recorded plays' : 'Estimate watch hours from playback activity', c.estimateWatchTime ?? false, (v) => update('estimateWatchTime', v))}
               <div class="field-help mb-4">
                 ${
                   c.kind === 'jellyfin'
-                    ? html`Assumes a full movie or episode viewing for each play in Jellyfin's
-                      counters that is not already represented by a dated session. Counter estimates
-                      appear only in All recorded history, marked ≈, because individual playback
-                      dates are unavailable. Dated sessions without measured duration can also use
-                      their exact runtime in date-filtered views. Measured duration takes
-                      precedence. Unknown runtimes stay unknown. No Playback Reporting plugin is
-                      required. This does not change recorded or qualified plays, daily activity, or
-                      cleanup decisions.`
+                    ? html`Uses matched playback start and stop times from Jellyfin's native
+                      activity history, marked ≈ in every reporting period. Elapsed time includes
+                      pauses and is capped at the movie or episode runtime when known. Measured
+                      playback takes precedence. Missing or ambiguous pairs and gaps over 12 hours
+                      stay unknown. Play counters, watched flags and time connected are not
+                      converted to hours. No Playback Reporting plugin is required. Sync once to
+                      import native activity; the setting then takes effect immediately on imported
+                      data. Estimates do not change qualified plays, completion counts or cleanup
+                      decisions.`
                     : html`
                         Assumes a full movie or episode viewing for each recorded play without
                         measured duration. Measured sessions take precedence over estimates. When
@@ -175,7 +176,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
               </div>`
           : nothing
       }
-      ${c.kind === 'jellyfin' ? html`${checkbox('Import Jellyfin Playback Reporting history', c.importPlaybackReporting, (v) => update('importPlaybackReporting', v))}${field('Initial history import (days)', c.historyImportDays, (v) => update('historyImportDays', Number(v)), 'number', 'Optional plugin. Without it, historical counters and future observations remain available.')}` : nothing}
+      ${c.kind === 'jellyfin' ? html`${checkbox('Import Jellyfin Playback Reporting history', c.importPlaybackReporting, (v) => update('importPlaybackReporting', v))}${field('Initial history import (days)', c.historyImportDays, (v) => update('historyImportDays', Number(v)), 'number', 'Lookback for native activity and optional plugin history. Only history retained by the server can be imported.')}` : nothing}
       ${c.kind === 'tautulli' ? checkbox('Use legacy API key in query string', c.legacyQueryApiKey, (v) => update('legacyQueryApiKey', v)) : nothing}
       ${checkbox('Enable this connection', c.enabled, (v) => update('enabled', v))}
       ${['plex', 'jellyfin'].includes(c.kind) ? html`${checkbox('Allow permanent media deletion through this server', c.deletionEnabled, (v) => update('deletionEnabled', v))}${checkbox('Unmonitor in Radarr / Sonarr before deletion', c.unmonitorBeforeDelete, (v) => update('unmonitorBeforeDelete', v))}${c.deletionEnabled ? html`<div class="notice">Provider deletion removes the underlying media files. Reviewed batches, confirmed notices, and fresh checks still apply.</div>` : nothing}` : nothing}

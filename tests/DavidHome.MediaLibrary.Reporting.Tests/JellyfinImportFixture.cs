@@ -86,6 +86,9 @@ internal sealed class JellyfinImportFixture : IDisposable
             case "Users":
                 body = Enumerable.Range(0, Users).Select(index => new { Id = "user" + index, Name = "Person " + index, PrimaryImageTag = "avatar-" + index }).ToArray();
                 break;
+            case "System/ActivityLog/Entries":
+                body = new { Items = Array.Empty<object>(), TotalRecordCount = 0 };
+                break;
             case "Items":
                 var userId = query.GetValueOrDefault("userId").ToString();
                 var parent = query["parentId"].ToString();

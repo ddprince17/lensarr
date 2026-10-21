@@ -41,6 +41,7 @@ public sealed class JellyfinAuthenticationTests
                 "System/Info" => """{"Id":"server","Version":"12.0.0"}""",
                 "Library/VirtualFolders" => """[{"ItemId":"library","Name":"Movies","CollectionType":"movies"}]""",
                 "Users" => """[{"Id":"user","Name":"Sam"}]""",
+                "System/ActivityLog/Entries" => """{"Items":[],"TotalRecordCount":0}""",
                 "Items" => "{\"Items\":[" + MovieJson + "],\"TotalRecordCount\":1}",
                 "Items/movie" => MovieJson,
                 "user_usage_stats/PlayActivity" => """[{"user_id":"user","user_usage":{"2026-10-01":1}}]""",

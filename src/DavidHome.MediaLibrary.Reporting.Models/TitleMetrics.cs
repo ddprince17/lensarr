@@ -13,7 +13,7 @@ public record TitleMetrics
     public int RecordedPlays => Plays + NativeHistoryPlays;
     /// <summary>An all-time provider counter snapshot; null means no applicable counter evidence.</summary>
     public int? ProviderPlayCount { get; init; }
-    /// <summary>Viewing hours, including explicitly enabled and separately identified runtime estimates.</summary>
+    /// <summary>Viewing hours, including explicitly enabled and separately identified estimates.</summary>
     public double? WatchHours => WatchTime.Hours;
     /// <summary>Per-title duration provenance and the known and estimated portions; server-wide totals cannot be assigned to a title.</summary>
     public WatchTimeMetrics WatchTime { get; init; } = new();

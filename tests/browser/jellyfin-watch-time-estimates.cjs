@@ -5,11 +5,11 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   let saved;
   let previousPeriod;
   const estimated = { hours: 3, knownHours: 1, estimatedHours: 2, estimatedPlays: 2,
-    counterEstimatedHours: 2, counterEstimatedPlays: 2, missingDurationPlays: 0,
-    source: 'Measured sessions and Jellyfin counter estimates (all time)' };
-  const measured = { hours: 0.5, knownHours: 0.5, estimatedHours: null, estimatedPlays: 0,
-    counterEstimatedHours: null, counterEstimatedPlays: 0, missingDurationPlays: 0,
-    source: 'Measured sessions' };
+    activityEstimatedHours: 2, activityEstimatedPlays: 2, missingDurationPlays: 0,
+    source: 'Measured sessions and Jellyfin playback activity estimates (elapsed time; includes pauses)' };
+  const recent = { hours: 0.75, knownHours: 0.5, estimatedHours: 0.25, estimatedPlays: 1,
+    activityEstimatedHours: 0.25, activityEstimatedPlays: 1, missingDurationPlays: 0,
+    source: estimated.source };
   const annotate = (item, time = estimated) => ({ ...item, watchHours: time.hours, watchTime: time });
   const session = async route => {
     const response = await route.fetch();
@@ -31,12 +31,12 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   const dashboard = async route => {
     const response = await route.fetch();
     const data = await response.json();
-    const time = new URL(route.request().url()).searchParams.has('days') ? measured : estimated;
+    const time = new URL(route.request().url()).searchParams.has('days') ? recent : estimated;
     await route.fulfill({ response, json: { ...annotate(data, time), measuredSessions: 1,
       topTitles: data.topTitles.map(item => annotate(item, time)),
       topPeople: data.topPeople.map(item => annotate(item, time)),
       timeline: data.timeline.map((day, index) => ({ ...day, hours: index === 0 ? 0.5 : 0,
-        estimatedHours: 0, estimatedPlays: 0 })) } });
+        estimatedHours: index === 0 ? 0.25 : 0, estimatedPlays: index === 0 ? 1 : 0 })) } });
   };
   const people = async route => {
     const response = await route.fetch();
@@ -62,7 +62,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await page.reload();
     await page.getByRole('button', { name: 'Add connection', exact: true }).click();
     await page.getByLabel('Platform', { exact: true }).selectOption('jellyfin');
-    const option = page.getByRole('checkbox', { name: 'Estimate watch hours from all-time play counters', exact: true });
+    const option = page.getByRole('checkbox', { name: 'Estimate watch hours from playback activity', exact: true });
     await expect(option).not.toBeChecked();
     await expect(page.getByRole('dialog')).toContainText('No Playback Reporting plugin is required.');
     await page.getByLabel('Base URL', { exact: true }).fill('http://jellyfin-fixture.test');
@@ -91,27 +91,27 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 3 hrs');
     const details = page.locator('dashboard-page > .watch-time-estimate');
     await expect(details).toContainText('1 known hrs + 2 estimated hrs');
-    await expect(details).toContainText('2 all-time Jellyfin counter plays; individual dates unavailable.');
-    await expect(page.locator('.chart')).toHaveAttribute('aria-label', /0\.5 measured hours, 0 estimated hours/);
+    await expect(details).toContainText('2 matched Jellyfin playback intervals. Elapsed time includes pauses');
+    await expect(page.locator('.chart')).toHaveAttribute('aria-label', /0\.5 measured hours, 0\.3 estimated hours/);
     await page.screenshot({ path: path.join(artifactPath, 'jellyfin-estimated-watch-hours.png'), fullPage: true });
 
     await page.getByRole('link', { name: 'People', exact: true }).click();
     const person = page.locator('.person-card').first();
     await expect(person.locator('.person-stats')).toContainText('≈ 3');
-    await expect(person.locator('.watch-time-estimate')).toContainText('all-time Jellyfin counter plays');
+    await expect(person.locator('.watch-time-estimate')).toContainText('matched Jellyfin playback intervals');
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
     const row = page.locator('library-page tbody tr').first();
     await expect(row.locator('td').nth(2)).toContainText('≈ 3');
     await row.locator('.title-cell').click();
-    await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('individual dates unavailable');
+    await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('Incomplete or ambiguous pairs stay unknown');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('link', { name: /Library cleanup/ }).click();
     await expect(page.locator('cleanup-page tbody tr').first().locator('td').nth(4)).toContainText('≈ 3');
 
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await page.getByLabel('Reporting period', { exact: true }).selectOption('30');
-    await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('0.5 hrs');
-    await expect(page.locator('dashboard-page > .watch-time-estimate')).toHaveCount(0);
+    await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 0.8 hrs');
+    await expect(page.locator('dashboard-page > .watch-time-estimate')).toContainText('1 matched Jellyfin playback interval.');
     await page.getByLabel('Reporting period', { exact: true }).selectOption(previousPeriod);
   } finally {
     await page.waitForLoadState('networkidle');

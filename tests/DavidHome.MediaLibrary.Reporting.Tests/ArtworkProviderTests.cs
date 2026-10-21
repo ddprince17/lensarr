@@ -53,6 +53,7 @@ public sealed class ArtworkProviderTests
             "/System/Info" => """{"Id":"server","Version":"latest"}""",
             "/Library/VirtualFolders" => "[]",
             "/Users" => """[{"Id":"one","Name":"Viewer","PrimaryImageTag":"avatar-tag"},{"Id":"two","Name":"No avatar"}]""",
+            "/System/ActivityLog/Entries" => """{"Items":[],"TotalRecordCount":0}""",
             _ => throw new InvalidOperationException("Unexpected provider request")
         });
         using var http = new HttpClient(handler);
@@ -61,6 +62,6 @@ public sealed class ArtworkProviderTests
         Assert.AreEqual("avatar-tag", snapshot.Users[0].Avatar!.Revision);
         Assert.AreEqual("Users/one/Images/Primary?tag=avatar-tag", snapshot.Users[0].Avatar!.Url);
         Assert.IsNull(snapshot.Users[1].Avatar);
-        Assert.AreEqual(3, handler.Paths.Count);
+        Assert.AreEqual(5, handler.Paths.Count);
     }
 }

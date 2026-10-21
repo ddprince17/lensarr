@@ -25,6 +25,8 @@ public record ConnectorSnapshot
     public DateTimeOffset? DetailedHistoryFrom { get; init; }
     /// <summary>The provider history-import revision completed by this snapshot; null leaves the saved revision unchanged.</summary>
     public int? PlaybackHistoryVersion { get; init; }
+    /// <summary>The native activity-import revision completed atomically by this snapshot; null retains the saved revision.</summary>
+    public int? ActivityHistoryVersion { get; init; }
     /// <summary>Missing capabilities or incomplete evidence that require administrator review.</summary>
     public string[] Warnings { get; init; } = [];
 }
