@@ -15,7 +15,7 @@ internal static class ReportingSyncHistory
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         using var command = ReportingDb.Command(connection, null, "");
         command.CommandText = $"""
-            SELECT json_remove(json,'$.titles','$.people') summary,{cursor.Columns} FROM documents WHERE type='SyncRun'
+            SELECT json_remove(json,'$.titles','$.people','$.technicalDetails') summary,{cursor.Columns} FROM documents WHERE type='SyncRun'
               AND julianday(json_extract(json,'$.queuedAt')) >= $after AND {cursor.Predicate(command)}
               AND ($connection IS NULL OR json_extract(json,'$.connectionId')=$connection)
               AND ($status IS NULL OR json_extract(json,'$.status')=$status)

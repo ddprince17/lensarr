@@ -11,14 +11,16 @@ namespace DavidHome.MediaLibrary.Reporting.Core;
 /// <param name="runtime">Validated runtime retention and demo configuration.</param>
 /// <param name="clock">The clock used for run timestamps and expiration.</param>
 /// <param name="logger">Credential-safe diagnostic persistence logging.</param>
+/// <param name="secrets">Decrypts configured credentials solely to remove them from diagnostics.</param>
 public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore queries, ReportingRuntime runtime, TimeProvider clock,
-    ILogger<SyncHistoryService> logger)
+    ILogger<SyncHistoryService> logger, ISecretProtector secrets)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ISyncHistoryStore _queries = queries ?? throw new ArgumentNullException(nameof(queries));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     private readonly TimeProvider _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     private readonly ILogger<SyncHistoryService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
 
     /// <summary>The oldest queue timestamp visible within the configured diagnostic retention window.</summary>
     public DateTimeOffset Cutoff => _clock.GetUtcNow().AddDays(-_runtime.SyncHistoryRetentionDays);
@@ -72,7 +74,7 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
         await _store.WriteAsync(run, ct).ConfigureAwait(false);
     }
 
-    internal async Task FailAsync(Connection connection, SyncRun run, SyncFailure failure, CancellationToken ct)
+    internal async Task FailAsync(Connection connection, SyncRun run, SyncFailure failure, CancellationToken ct, Exception? exception = null)
     {
         connection.LastAttempt = run.StartedAt;
         connection.Error = failure.Message;
@@ -81,7 +83,16 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
         run.ErrorCode = failure.Code;
         run.Error = failure.Message;
         run.Remediation = failure.Remediation;
+        if (exception is not null) CaptureException(connection, run, exception);
         await _store.CommitAsync([ModelJson.Change(connection), ModelJson.Change(run)], ct).ConfigureAwait(false);
+    }
+
+    internal void CaptureException(Connection connection, SyncRun run, Exception exception)
+    {
+        run.TechnicalDetails = SyncDiagnosticFormatter.Format(exception, connection, _secrets);
+        // Logging the original exception would bypass credential redaction in its Message/ToString().
+        _logger.LogWarning("Import {SyncRunId} for {Provider} failed at {SyncStage} ({ErrorCode}). {TechnicalDetails}",
+            run.Id, run.Kind, run.Stage, run.ErrorCode, run.TechnicalDetails);
     }
 
     internal async Task FinishBatchAsync(SyncRun[] runs, bool completed, bool cancelled)

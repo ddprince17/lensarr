@@ -41,6 +41,8 @@ public sealed record SyncRun : Entity
     public string? ErrorCode { get; set; }
     /// <summary>A credential-safe failure description, never a raw upstream exception or response.</summary>
     public string? Error { get; set; }
+    /// <summary>Bounded, credential-redacted exception evidence for administrators; null for older attempts.</summary>
+    public string? TechnicalDetails { get; set; }
     /// <summary>Concrete suggestions appropriate to a known failure category.</summary>
     public string[] Remediation { get; set; } = [];
 }

@@ -17,8 +17,56 @@ module.exports = async function verifySyncStatus(page, artifactPath) {
   await expect(history.getByRole('row')).toHaveCount(2);
   await history.getByRole('button', { name: /^View import Seerr / }).click();
   await expect(detail.getByText('Verify the Seerr API key in Settings, then retry the connection.', { exact: true })).toBeVisible();
+  const technical = detail.getByRole('button', { name: 'Technical details', exact: true });
+  await expect(technical).toHaveAttribute('aria-expanded', 'false');
+  await expect(detail.getByLabel('Technical diagnostic transcript', { exact: true })).toHaveCount(0);
+  await technical.focus();
+  await technical.press('Enter');
+  await expect(technical).toHaveAttribute('aria-expanded', 'true');
+  const transcript = detail.getByLabel('Technical diagnostic transcript', { exact: true });
+  await expect(transcript).toContainText('HTTP status: 401 (Unauthorized)');
+  await expect(transcript).toContainText('Import ID:');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async text => { window.__syncCopiedText = text; },
+  } }));
+  await detail.getByRole('button', { name: 'Copy details', exact: true }).click();
+  await expect(detail.getByRole('status')).toContainText('Details copied.');
+  expect(await page.evaluate(() => window.__syncCopiedText)).toContain('HTTP status: 401');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async () => { throw new DOMException('Clipboard unavailable', 'NotAllowedError'); },
+  } }));
+  await detail.getByRole('button', { name: 'Copy details', exact: true }).click();
+  await expect(detail.getByRole('status')).toContainText('Select the details below and copy them.');
+  await expect(transcript).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toContain('HTTP status: 401');
+  await technical.click();
+  await technical.click();
+  await page.screenshot({ path: path.join(artifactPath, 'sync-failure-technical-desktop.png'), fullPage: true });
+  const initialTheme = await page.getByLabel('Theme', { exact: true }).inputValue();
+  await page.getByLabel('Theme', { exact: true }).selectOption('dark');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect(page.locator('.sidebar')).not.toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.screenshot({ path: path.join(artifactPath, 'sync-failure-technical-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.getByLabel('Theme', { exact: true }).selectOption(initialTheme);
   await page.screenshot({ path: path.join(artifactPath, 'sync-failure-guidance.png'), fullPage: true });
   await page.getByRole('button', { name: 'Close import details', exact: true }).click();
+  const legacyDetails = async route => {
+    const response = await route.fetch();
+    const run = await response.json();
+    await route.fulfill({ response, json: { ...run, technicalDetails: null } });
+  };
+  await page.route('**/api/v1/sync/runs/*', legacyDetails);
+  try {
+    await history.getByRole('button', { name: /^View import Seerr / }).click();
+    await expect(technical).toHaveAttribute('aria-expanded', 'false');
+    await technical.click();
+    await expect(detail.getByText('Exception details were not recorded for this import. Retry the connection after updating to capture the cause.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close import details', exact: true }).click();
+  } finally {
+    await page.unroute('**/api/v1/sync/runs/*', legacyDetails);
+  }
   await page.getByLabel('Filter sync connection', { exact: true }).selectOption('demo-plex');
   await expect(page.getByText('No matching imports', { exact: true })).toBeVisible();
   await page.getByLabel('Filter sync outcome', { exact: true }).selectOption('');

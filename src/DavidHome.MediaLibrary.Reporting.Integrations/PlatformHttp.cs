@@ -76,9 +76,9 @@ public sealed class PlatformHttp(HttpClient client, ISecretProtector secrets)
             return await content.ReadFromJsonAsync<TResponse>(ResponseOptions, ct).ConfigureAwait(false) ??
                 throw new ReportingException("The provider returned an empty JSON response.", 502);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            throw new ReportingException("The provider returned an invalid or incompatible JSON response.", 502);
+            throw new ReportingException("The provider returned an invalid or incompatible JSON response.", 502, exception);
         }
     }
 

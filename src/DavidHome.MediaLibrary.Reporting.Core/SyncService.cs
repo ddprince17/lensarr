@@ -89,16 +89,24 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         _status.Started();
         SyncRun[] runs = [];
         var completed = false;
+        var current = -1;
         try
         {
             runs = await _history.QueueAsync(connections, actor, trigger, ct).ConfigureAwait(false);
             for (var index = 0; index < connections.Length; index++)
             {
+                current = index;
                 _status.ConnectionStarted(connections[index].Id);
                 runs[index] = await RefreshConnectionUnlockedAsync(connections[index], runs[index], ct).ConfigureAwait(false);
             }
             await _catalog.ReconcileAsync(ct).ConfigureAwait(false);
             completed = true;
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            // Observe unexpected operation failures without swallowing or reclassifying them.
+            if (current >= 0) _history.CaptureException(connections[current], runs[current], exception);
+            throw;
         }
         finally
         {
@@ -119,7 +127,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
         catch (Exception ex) when (ProviderOperations.IsExpectedFailure(ex, ct))
         {
-            await _history.FailAsync(c, run, SyncFailure.From(ex, c.Kind), ct).ConfigureAwait(false);
+            await _history.FailAsync(c, run, SyncFailure.From(ex, c.Kind), ct, ex).ConfigureAwait(false);
             return run;
         }
 

@@ -4,6 +4,7 @@ import type { SynchronizationController } from '../controllers/synchronization-c
 import { icon } from '../templates/icon';
 import { syncOutcome, syncStage } from '../templates/sync-outcome';
 import { dateTime, number, titleCase } from '../utils/formatting';
+import './sync-technical-details';
 
 export class SyncRunDetail extends ControllerView<SynchronizationController> {
   override firstUpdated(): void {
@@ -61,11 +62,12 @@ export class SyncRunDetail extends ControllerView<SynchronizationController> {
                 ${
                   run.error
                     ? html`<div class="error mt-4">
-                        <strong>${run.error}</strong>
-                        <ul class="sync-remediation">
-                          ${run.remediation.map((tip) => html`<li>${tip}</li>`)}
-                        </ul>
-                      </div>`
+                          <strong>${run.error}</strong>
+                          <ul class="sync-remediation">
+                            ${run.remediation.map((tip) => html`<li>${tip}</li>`)}
+                          </ul>
+                        </div>
+                        <sync-technical-details .run=${run}></sync-technical-details>`
                     : nothing
                 }
                 <h3 class="mt-5">Records processed</h3>

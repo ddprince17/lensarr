@@ -484,6 +484,10 @@ public sealed class WebApplicationTests
         Assert.IsFalse(detail.GetRawText().Contains("/movies/", StringComparison.Ordinal));
         var failed = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync?connectionId=demo-seerr&status=failed");
         Assert.AreEqual(1, failed.GetProperty("history").GetProperty("items").GetArrayLength());
+        var failedSummary = failed.GetProperty("history").GetProperty("items")[0];
+        Assert.AreEqual(JsonValueKind.Null, failedSummary.GetProperty("technicalDetails").ValueKind);
+        var failureDetail = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync/runs/" + failedSummary.GetProperty("id").GetString());
+        StringAssert.Contains(failureDetail.GetProperty("technicalDetails").GetString()!, "HTTP status: 401");
         foreach (var query in new[] { "cursor=invalid", "pageSize=101", "status=unknown" })
         {
             using var invalid = await admin.GetAsync("/api/v1/sync?" + query);

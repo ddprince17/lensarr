@@ -23,5 +23,6 @@ export interface SyncRun {
   warnings: string[];
   errorCode: string | null;
   error: string | null;
+  technicalDetails?: string | null;
   remediation: string[];
 }

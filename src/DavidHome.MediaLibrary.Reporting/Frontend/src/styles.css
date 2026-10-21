@@ -1827,6 +1827,49 @@ sync-activity {
 .sync-remediation li + li {
   margin-top: 6px;
 }
+.sync-technical {
+  margin: 14px 0 24px;
+}
+.sync-technical-toggle .icon:last-child {
+  transition: transform 0.15s;
+}
+.sync-technical-toggle .expanded {
+  transform: rotate(180deg);
+}
+.sync-technical-panel {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.sync-technical-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sync-technical-toolbar p {
+  flex: 1 1 240px;
+}
+.sync-technical-panel pre {
+  max-height: 340px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 14px 0 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font:
+    12px/1.7 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  user-select: text;
+}
 .sync-previews {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));

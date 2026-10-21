@@ -138,5 +138,5 @@ public sealed class SynchronizationController(BackgroundOperations operations, I
         return Accepted();
     }
 
-    private static SyncRun Summary(SyncRun run) => run with { Titles = [], People = [] };
+    private static SyncRun Summary(SyncRun run) => run with { Titles = [], People = [], TechnicalDetails = null };
 }

@@ -75,6 +75,7 @@ public sealed class SyncHistoryTests
         Assert.AreEqual(SyncRunStatus.Failed, run.Status);
         Assert.AreEqual(SyncRunStage.Reading, run.Stage);
         Assert.AreEqual(category, run.ErrorCode);
+        StringAssert.Contains(run.TechnicalDetails!, $"HTTP status: {status}");
         Assert.IsTrue(run.Remediation.Length > 0);
         Assert.AreEqual(0, run.Counts.Movies);
         Assert.AreEqual(connection.LastSuccessfulSync, (await fixture.Store.ReadAsync<Connection>("plex"))!.LastSuccessfulSync);
@@ -86,7 +87,7 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteManyAsync(new[] { fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin) });
+        await fixture.Store.WriteManyAsync(new[] { fixture.Connection("plex") with { SecretCiphertext = "private-request-and-token" }, fixture.Connection("jellyfin", ProviderKind.Jellyfin) });
         fixture.Plex.ReadFailure = new HttpRequestException("private-request-and-token");
         fixture.Jellyfin.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [fixture.Movie("jellyfin")] };
 
@@ -142,7 +143,7 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex"));
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with { SecretCiphertext = "private-provider-details" });
         var failure = new InvalidOperationException("private-provider-details");
         fixture.Plex.ReadFailure = failure;
 
@@ -150,6 +151,7 @@ public sealed class SyncHistoryTests
 
         var run = (await fixture.Store.ReadAllAsync<SyncRun>()).Single();
         Assert.AreEqual(SyncRunStatus.Interrupted, run.Status);
+        StringAssert.Contains(run.TechnicalDetails!, "System.InvalidOperationException");
         Assert.IsFalse(JsonSerializer.Serialize(run).Contains("private-provider-details"));
         Assert.IsNull((await fixture.Store.ReadAsync<Connection>("plex"))!.Error);
     }

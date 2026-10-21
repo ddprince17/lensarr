@@ -70,6 +70,7 @@ public static class DemoSyncHistory
             Stage = SyncRunStage.Reading,
             ErrorCode = "authentication",
             Error = "Example: the provider rejected an earlier API credential.",
+            TechnicalDetails = "DavidHome.MediaLibrary.Reporting.Models.ProviderHttpException\nThe provider returned HTTP 401.\nHTTP status: 401 (Unauthorized)\nSimulated diagnostic example; no external request was sent.",
             Remediation = ["Verify the Seerr API key in Settings, then retry the connection."],
             Warnings = ["Simulated diagnostic example; the latest Seerr import succeeded."]
         });

@@ -41,7 +41,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         Parameters(count, connectionId, status, notBefore);
         var total = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT json FROM documents WHERE " + filter +
+        command.CommandText = "SELECT json_remove(json,'$.technicalDetails') FROM documents WHERE " + filter +
             " ORDER BY json_extract(json, '$.queuedAt') DESC, id DESC LIMIT $limit OFFSET $offset";
         Parameters(command, connectionId, status, notBefore);
         command.Parameters.AddWithValue("$limit", pageSize);
@@ -57,7 +57,7 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT json FROM (
+            SELECT json_remove(json,'$.technicalDetails') FROM (
                 SELECT json, ROW_NUMBER() OVER (
                     PARTITION BY json_extract(json, '$.connectionId')
                     ORDER BY json_extract(json, '$.queuedAt') DESC, id DESC) AS position

@@ -6,7 +6,6 @@ using DavidHome.MediaLibrary.Reporting.PlexSetup;
 using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DavidHome.MediaLibrary.Reporting.Tests;
 
@@ -27,6 +26,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public SyncStatus SyncStatus { get; } = new();
     public SqliteSyncHistoryStore HistoryStore { get; }
     public SyncHistoryService History { get; }
+    internal RecordingLogger<SyncHistoryService> SyncLogger { get; } = new();
     public CleanupService Cleanup { get; }
     public ReportService Reports { get; }
     public PlexSetupService PlexSetup { get; }
@@ -44,7 +44,7 @@ internal sealed class TestFixture : IAsyncDisposable
         Catalog = new CatalogService(Store);
         var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
-        History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, NullLogger<SyncHistoryService>.Instance);
+        History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, new PlainSecrets());
         Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli], runtime, SyncStatus, History);
         Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime);
         Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime);
