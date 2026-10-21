@@ -34,24 +34,7 @@ public sealed class PersonActivityService(AnalyticsService analytics)
             .Select(account => connections[account.ConnectionId]).Select(connection =>
                 connection.Kind is ProviderKind.Plex or ProviderKind.Jellyfin ? connection.Id : connection.MediaServerConnectionId)
             .OfType<string>().Concat(events.Select(play => play.MediaServerConnectionId)).ToHashSet();
-        var duration = new WatchTimeCalculator(snapshot, index.People);
-        var sources = snapshot.Connections.Where(connection => connection.Enabled && mediaIds.Contains(connection.Id) &&
-            connection.Kind is ProviderKind.Plex or ProviderKind.Jellyfin).OrderBy(connection => connection.Name).Select(connection =>
-        {
-            var selected = events.Where(play => play.MediaServerConnectionId == connection.Id).ToArray();
-            return new PersonActivitySource
-            {
-                ConnectionId = connection.Id,
-                Name = connection.Name,
-                Provider = connection.Kind,
-                EvidenceProviders = [.. selected.Select(play => connections[play.ConnectionId].Kind).Distinct().Order()],
-                RecordedPlays = selected.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds) +
-                    selected.Count(play => play.Evidence == EvidenceKind.NativeHistory),
-                WatchTime = duration.Calculate(selected, now, days, personId, connection.Id),
-                LastSuccessfulSync = connection.LastSuccessfulSync,
-                NeedsAttention = connection.Error is not null
-            };
-        }).ToArray();
+        var sources = WatchTimeService.Sources(snapshot, events, settings, now, days, personId, mediaIds);
         pageSize = Math.Clamp(pageSize, 1, 100);
         page = Math.Clamp(page, 1, Math.Max(1, (events.Length - 1) / pageSize + 1));
         var sourceItems = snapshot.Sources.ToDictionary(source => (source.ConnectionId, source.ExternalId));

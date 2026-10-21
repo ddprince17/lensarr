@@ -34,6 +34,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     const data = await response.json();
     const time = new URL(route.request().url()).searchParams.has('days') ? recent : estimated;
     await route.fulfill({ response, json: { ...annotate(data, time), measuredSessions: 1,
+      sources: data.sources.filter(source => source.provider === 'jellyfin').map(source => ({ ...source, watchTime: time })),
       topTitles: data.topTitles.map(item => annotate(item, time)),
       topPeople: data.topPeople.map(item => annotate(item, time)),
       timeline: data.timeline.map((day, index) => ({ ...day, hours: index === 0 ? 0.5 : 0,
@@ -93,8 +94,10 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     previousPeriod = await period.inputValue();
     await period.selectOption('');
     await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 3 hrs');
-    const details = page.locator('dashboard-page > .watch-time-estimate');
-    await expect(details).toContainText('1 known hrs + 2 estimated hrs');
+    await page.getByText('Watch time sources', { exact: true }).click();
+    await page.locator('watch-time-breakdown').getByText('How hours are calculated', { exact: true }).click();
+    const details = page.locator('watch-time-breakdown');
+    await expect(details).toContainText('1 known hours');
     await expect(details).toContainText('2 matched Jellyfin playback intervals. Elapsed time includes pauses');
     await expect(page.locator('.chart')).toHaveAttribute('aria-label', /0\.5 measured hours, 0\.3 estimated hours/);
     await page.screenshot({ path: path.join(artifactPath, 'jellyfin-estimated-watch-hours.png'), fullPage: true });
@@ -105,6 +108,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await expect(person).toContainText('Includes estimated time');
     await person.getByRole('button', { name: 'View activity', exact: true }).click();
     await page.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
+    await page.getByRole('dialog').getByText('How hours are calculated', { exact: true }).first().click();
     await expect(page.getByRole('dialog')).toContainText('Matched playback start/stop activity');
     await expect(page.getByRole('dialog')).toContainText('Elapsed time includes pauses');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
@@ -120,7 +124,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await page.getByLabel('Reporting period', { exact: true }).selectOption('30');
     await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 0.8 hrs');
-    await expect(page.locator('dashboard-page > .watch-time-estimate')).toContainText('1 matched Jellyfin playback interval.');
+    await expect(page.locator('watch-time-breakdown')).toContainText('1 matched Jellyfin playback interval.');
     await page.getByLabel('Reporting period', { exact: true }).selectOption(previousPeriod);
   } finally {
     await page.waitForLoadState('networkidle');

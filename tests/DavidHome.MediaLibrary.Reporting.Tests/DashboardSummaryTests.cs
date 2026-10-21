@@ -60,7 +60,7 @@ public sealed class DashboardSummaryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex"));
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with { Name = "Private server label", SecretCiphertext = "private-provider-token" });
         await fixture.SeedAsync(fixture.Movie("plex"));
         var store = new FaultingReportingStore(fixture.Store)
         {
@@ -75,6 +75,11 @@ public sealed class DashboardSummaryTests
 
         var response = (OkObjectResult)await controller.DashboardAsync(30, default);
         var json = JsonSerializer.SerializeToElement(response.Value, ModelJson.Options);
+        var source = json.GetProperty("sources").EnumerateArray().Single();
+        Assert.AreEqual(allowed ? "Private server label" : "Plex", source.GetProperty("name").GetString());
+        Assert.AreEqual("plex", source.GetProperty("provider").GetString());
+        Assert.IsFalse(source.TryGetProperty("secretCiphertext", out _));
+        Assert.IsFalse(source.TryGetProperty("baseUrl", out _));
         Assert.AreEqual(allowed ? JsonValueKind.Object : JsonValueKind.Null, json.GetProperty("cleanupSummary").ValueKind);
         if (allowed)
         {

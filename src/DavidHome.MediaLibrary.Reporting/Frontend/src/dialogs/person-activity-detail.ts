@@ -3,6 +3,7 @@ import { ControllerView } from '../components/controller-view';
 import type { PeopleController } from '../controllers/people-controller';
 import { avatar } from '../templates/avatar';
 import { personMetrics } from '../templates/person-metrics';
+import { watchTimeSummary } from '../templates/watch-time-summary';
 import { number } from '../utils/formatting';
 import '../components/person-source-details';
 import '../components/person-account-details';
@@ -29,12 +30,7 @@ export class PersonActivityDetail extends ControllerView<PeopleController> {
         </div>
       </div>
       ${personMetrics(person)}
-      <div class="person-duration-summary">
-        ${person.watchTime.knownHours != null ? html`<span>${number(person.watchTime.knownHours)} known hours</span>` : nothing}
-        ${person.watchTime.estimatedPlays ? html`<span>≈ ${number(person.watchTime.estimatedHours)} estimated hours</span>` : nothing}
-        ${person.watchTime.missingDurationPlays ? html`<span>${number(person.watchTime.missingDurationPlays)} ${person.watchTime.missingDurationPlays === 1 ? 'record' : 'records'} with unavailable duration</span>` : nothing}
-        ${person.watchHours == null ? html`<span>Watch time is unavailable for this period.</span>` : nothing}
-      </div>
+      <div class="person-duration-summary">${watchTimeSummary(person.watchTime)}</div>
       <div class="person-activity-tabs" role="group" aria-label="Activity sections">
         ${[
           ['history', 'Recent watches'],

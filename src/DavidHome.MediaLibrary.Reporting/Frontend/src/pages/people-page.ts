@@ -36,7 +36,7 @@ export class PeoplePage extends ControllerView<PeopleController> {
       ></listing-pagination>
       <p class="field-help">
         Each profile combines linked accounts using the selected period. Estimated hours are marked
-        ≈. View activity for recent watches, source details, and server-reported reference totals.
+        ≈. View activity for recent watches and the watch-time breakdown by connection.
       </p>`;
   }
 }

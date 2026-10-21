@@ -95,11 +95,13 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await dialog.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(dialog.locator('tbody tr')).toHaveCount(1);
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
-    await expect(dialog.locator('.person-source')).toHaveCount(2);
-    await dialog.getByText('Server-reported reference', { exact: true }).first().click();
+    await expect(dialog.locator('.watch-source')).toHaveCount(2);
+    await dialog.locator('.server-dashboard-total > summary').click();
     await expect(dialog).toContainText('all time and all server libraries');
-    await dialog.getByText('Server-reported reference', { exact: true }).nth(1).click();
-    await expect(dialog).toContainText('Unavailable in this connection');
+    const jellyfin = dialog.getByRole('region', { name: 'Home Jellyfin', exact: true });
+    await expect(jellyfin).toContainText('Imported playback history: Jellyfin');
+    await expect(jellyfin.locator('.server-dashboard-total')).toHaveCount(0);
+    await expect(dialog).not.toContainText('Unavailable in this connection');
     await page.screenshot({ path: path.join(artifactPath, 'people-source-details.png'), fullPage: true });
     await dialog.getByRole('button', { name: 'Linked accounts', exact: true }).click();
     await expect(dialog).toContainText('3 retained requests'); await expect(dialog).toContainText('Membership does not count as playback');
@@ -111,7 +113,7 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await page.screenshot({ path: path.join(artifactPath, 'people-compact-mobile.png'), fullPage: true });
     await cards.first().getByRole('button', { name: 'View activity', exact: true }).click();
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
-    await expect(dialog.locator('.person-source')).toHaveCount(2);
+    await expect(dialog.locator('.watch-source')).toHaveCount(2);
     const bounds = await dialog.boundingBox(); expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await page.screenshot({ path: path.join(artifactPath, 'people-activity-mobile-dark.png') });

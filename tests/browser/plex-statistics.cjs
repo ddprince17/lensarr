@@ -64,7 +64,7 @@ module.exports = async function verifyPlexStatistics(page, artifactPath) {
     await expect(owner.locator('.person-stats > div').first()).toContainText('49.2Watch hours');
     await owner.getByRole('button', { name: 'View activity', exact: true }).click();
     await page.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
-    await page.getByRole('dialog').getByText('Server-reported reference', { exact: true }).first().click();
+    await page.getByRole('dialog').locator('.server-dashboard-total > summary').first().click();
     await expect(page.getByRole('dialog')).toContainText('7.7 movie hrs');
     await expect(page.getByRole('dialog')).toContainText('41.5 TV hrs');
     await expect(page.getByRole('dialog')).toContainText('all time and all server libraries');

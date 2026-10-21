@@ -13,6 +13,7 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     const response = await route.fetch();
     const data = await response.json();
     await route.fulfill({ response, json: { ...annotate(data), watchTime: overviewTime, measuredSessions: 1,
+      sources: data.sources.filter(source => source.provider === 'plex').map(source => ({ ...source, watchTime: overviewTime })),
       topTitles: data.topTitles.map(annotate), topPeople: data.topPeople.map(annotate),
       timeline: data.timeline.map((day, index) => ({ ...day, hours: index === 0 ? 1 : 0,
         estimatedHours: index === 0 ? 2 : 0, estimatedPlays: index === 0 ? 2 : 0 })) } });
@@ -42,7 +43,7 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     await page.reload();
     await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 3 hrs');
     await expect(page.getByText('Watch hours, including estimates', { exact: true })).toBeVisible();
-    await expect(page.locator('dashboard-page > .watch-time-estimate')).toContainText('1 known hrs + 2 estimated hrs');
+    await expect(page.locator('watch-time-breakdown > details > summary .watch-time-summary')).toContainText('1 known hours');
     await expect(page.locator('.chart')).toHaveAttribute('aria-label', /1 measured hours, 2 estimated hours/);
     const period = page.getByLabel('Reporting period', { exact: true });
     const previousPeriod = await period.inputValue();
@@ -55,8 +56,10 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
       await allHistory;
     }
     await expect(page.locator('lens-stat[label="Time well spent"] .stat-value')).toHaveText('≈ 3 hrs');
-    await expect(page.locator('dashboard-page > .plex-watch-time')).toContainText('49.2 hrs');
-    await expect(page.locator('dashboard-page > .watch-time-estimate')).toContainText('2 estimated hrs');
+    await page.getByText('Watch time sources', { exact: true }).click();
+    await page.locator('watch-time-breakdown .server-dashboard-total > summary').click();
+    await expect(page.locator('watch-time-breakdown .server-dashboard-total')).toContainText('49.2 hrs');
+    await expect(page.locator('watch-time-breakdown > details > summary .watch-time-summary')).toContainText('2 estimated hours');
     await page.screenshot({ path: path.join(artifactPath, 'estimated-watch-hours-all-time.png'), fullPage: true });
     if (previousPeriod !== '') await period.selectOption(previousPeriod);
 
@@ -68,6 +71,7 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     await expect(page.getByRole('dialog').locator('.person-duration-summary')).toContainText('2 estimated hours');
     await expect(page.getByRole('dialog').locator('.person-duration-summary')).toContainText('1 record with unavailable duration');
     await page.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
+    await page.getByRole('dialog').getByText('How hours are calculated', { exact: true }).first().click();
     await expect(page.getByRole('dialog')).toContainText('Runtime estimates assume full viewing');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole('dialog')).toBeVisible();

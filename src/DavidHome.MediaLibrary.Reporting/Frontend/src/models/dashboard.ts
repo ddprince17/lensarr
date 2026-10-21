@@ -2,6 +2,7 @@ import type { Community } from './community';
 import type { Media } from './media';
 import type { Person } from './person';
 import type { WatchTime } from './watch-time';
+import type { PersonActivitySource } from './person-activity-source';
 export interface Dashboard {
   movies: number;
   series: number;
@@ -10,6 +11,7 @@ export interface Dashboard {
   nativeHistoryPlays: number;
   watchHours: number | null;
   watchTime: WatchTime;
+  sources: PersonActivitySource[];
   uniqueViewers: number;
   estimatedBytes: number;
   measuredSessions: number;

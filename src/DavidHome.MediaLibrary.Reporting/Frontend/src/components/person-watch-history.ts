@@ -33,8 +33,8 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
     const items = this.controller.activityListing.state.items;
     if (!items?.length)
       return html`<p class="field-help">
-        No retained playback records in this period. Source details may still contain
-        server-reported totals.
+        No retained playback records in this period. Sources & calculations may still show a
+        separate server dashboard total.
       </p>`;
     return html`<div class="table-wrap">
       <table>

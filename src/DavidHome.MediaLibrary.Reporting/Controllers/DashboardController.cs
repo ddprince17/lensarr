@@ -39,11 +39,19 @@ public sealed class DashboardController(IReportingStore store, AccountService ac
         var analytics = _analytics;
         var metrics = analytics.Titles(snapshot, settings, now, days);
         var people = analytics.People(snapshot, settings, now, days);
-        var watchTime = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), now, days);
+        var events = AnalyticsService.SelectEvents(snapshot);
+        var watchTime = WatchTimeService.Calculate(snapshot, events, now, days);
         var itemMap = AnalyticsService.ItemTitleMap(snapshot);
         var currentKeys = metrics.Select(x => x.Item.Key).ToHashSet();
-        var selected = AnalyticsService.SelectEvents(snapshot).Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
+        var selected = events.Where(x => days is null || x.StartedAt >= now.AddDays(-days.Value))
             .Where(x => currentKeys.Contains(itemMap.GetValueOrDefault(Identity.For(x.MediaServerConnectionId, x.ExternalItemId)) ?? "")).ToArray();
+        var recordedByServer = selected.GroupBy(play => play.MediaServerConnectionId).ToDictionary(group => group.Key,
+            group => group.Count(play => play.ActiveSeconds >= settings.MinimumPlaySeconds) + group.Count(play => play.Evidence == EvidenceKind.NativeHistory));
+        var sources = WatchTimeService.Sources(snapshot, events, settings, now, days).Select(source => source with
+        {
+            Name = IsAdministrator ? source.Name : source.Provider.ToString(),
+            RecordedPlays = recordedByServer.GetValueOrDefault(source.ConnectionId)
+        }).ToArray();
         var communities = IsAdministrator ? (await _store.ReadAllAsync<CommunitySnapshot>(ct))
             .Where(x => snapshot.Connections.Any(c => c.Id == x.ConnectionId && c.Enabled)).ToArray() : [];
         var personId = await _accounts.PersonIdAsync(HttpContext, ct);
@@ -73,6 +81,7 @@ public sealed class DashboardController(IReportingStore store, AccountService ac
             nativeHistoryPlays = metrics.Sum(x => x.NativeHistoryPlays),
             watchHours = watchTime.Hours,
             watchTime,
+            sources,
             measuredSessions = selected.Count(x => x.ActiveSeconds.HasValue),
             sessions = selected.Length,
             uniqueViewers = metrics.SelectMany(x => x.ViewerIds).Distinct().Count(),

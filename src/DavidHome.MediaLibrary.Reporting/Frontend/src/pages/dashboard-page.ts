@@ -6,8 +6,8 @@ import { empty } from '../templates/empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 import { periodPicker } from '../templates/period-picker';
-import { plexWatchTime } from '../templates/plex-watch-time';
-import { watchHours, watchTimeDetails } from '../templates/watch-hours';
+import '../components/watch-time-breakdown';
+import { watchHours } from '../templates/watch-hours';
 
 import { date, number, size } from '../utils/formatting';
 export class DashboardPage extends ControllerView<DashboardController> {
@@ -64,7 +64,7 @@ export class DashboardPage extends ControllerView<DashboardController> {
         ><lens-stat
           label="Time well spent"
           value=${d.watchHours == null ? '—' : `${d.watchTime?.estimatedPlays ? '≈ ' : ''}${number(d.watchHours)} hrs`}
-          detail=${d.watchTime?.source ?? `${number(d.measuredSessions)} sessions with measured duration`}
+          detail=${d.watchHours == null ? 'Duration unavailable' : d.watchTime?.estimatedPlays ? 'Includes estimated watch time' : 'From available watch-time data'}
           symbol="clock"
         ></lens-stat
         ><lens-stat
@@ -74,7 +74,7 @@ export class DashboardPage extends ControllerView<DashboardController> {
           symbol="people"
         ></lens-stat>
       </div>
-      ${watchTimeDetails(d.watchTime)}${plexWatchTime(d.watchTime)}
+      <watch-time-breakdown .time=${d.watchTime} .sources=${d.sources ?? []}></watch-time-breakdown>
       <div class="dashboard-middle">
         <section class="card">
           <div class="card-header">
@@ -219,14 +219,8 @@ export class DashboardPage extends ControllerView<DashboardController> {
         ${icon('info')}<span
           >Recorded plays combine qualified sessions and nonoverlapping native watch records.
           Qualified sessions require at least ${number(d.minimumPlaySeconds / 60)} minutes of active
-          viewing. Provider counters remain separate. Enabled Plex runtime estimates assume full
-          viewing and remain marked ≈ in every reporting period, including All recorded history.
-          Enabled Jellyfin estimates use matched playback start/stop activity and appear with ≈ in
-          every reporting period. They include pauses and are capped at runtime when known. Measured
-          sessions take precedence over overlapping estimates. Plex-reported all-time totals stay
-          separately labeled; they supply headline hours when no runtime estimate contributes from
-          that server. Duration sources from the same server are never added twice. Missing history
-          stays unknown.
+          viewing. Provider counters remain separate. Watch time uses available duration, with
+          estimates marked ≈. Expand Watch time sources for the breakdown by connection.
           ${this.workspace.admin && d.unmatchedAccounts ? `${d.unmatchedAccounts} external accounts need a reviewed person link.` : ''}</span
         >
       </div>`;
