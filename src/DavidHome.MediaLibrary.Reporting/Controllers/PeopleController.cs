@@ -70,7 +70,10 @@ public sealed class PeopleController(
     {
         ApiValidation.Days(request.Days);
         if (!IsAdministrator && await _accounts.PersonIdAsync(HttpContext, ct) != id)
+        {
             throw new ReportingException("Person not found.", 404);
+        }
+
         var report = await queries.PersonDetailsAsync(id, request, ct);
         var connections = await _store.ReadAllAsync<Connection>(ct);
         return Ok(new

@@ -105,7 +105,11 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         catch (Exception exception) when (!ct.IsCancellationRequested)
         {
             // Observe unexpected operation failures without swallowing or reclassifying them.
-            if (current >= 0) _history.CaptureException(connections[current], runs[current], exception);
+            if (current >= 0)
+            {
+                _history.CaptureException(connections[current], runs[current], exception);
+            }
+
             throw;
         }
         finally
@@ -347,7 +351,10 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var current = new HashSet<string>();
             foreach (var observation in observations)
             {
-                var observed = observation with { ExternalUserId = verifiedIds.GetValueOrDefault(observation.ExternalUserId) ?? observation.ExternalUserId };
+                var observed = observation with
+                {
+                    ExternalUserId = verifiedIds.GetValueOrDefault(observation.ExternalUserId) ?? observation.ExternalUserId
+                };
                 if (knownUsers.Add(observed.ExternalUserId))
                 {
                     var userId = Identity.For(c.Id, observed.ExternalUserId);

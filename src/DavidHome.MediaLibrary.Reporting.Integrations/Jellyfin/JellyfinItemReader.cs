@@ -22,7 +22,11 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
         [EnumeratorCancellation] CancellationToken ct)
     {
         var itemTypes = JellyfinMediaTypes.Filter(kinds);
-        if (itemTypes.Length == 0) yield break;
+        if (itemTypes.Length == 0)
+        {
+            yield break;
+        }
+
         var pageSize = userId is null ? 250 : 1000;
         var received = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);

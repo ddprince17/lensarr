@@ -24,11 +24,16 @@ public sealed class ConnectorTests
              "Genre":[{"tag":"Family"}],"Label":[{"tag":"Kids"}],"Collection":[{"tag":"Favourites"}],
              "Media":[{"Part":[{"file":"/movies/example/file.mkv","size":4294967296}]}]}
             """);
-        var item = PlexConnector.ParseItem(new() { Id = "p" }, new("1", "Movies", "movie"), json.RootElement);
-        Assert.AreEqual("123", item.ProviderIds["tmdb"]); Assert.AreEqual("456", item.ProviderIds["tvdb"]);
+        var item = PlexConnector.ParseItem(new()
+        {
+            Id = "p"
+        }, new("1", "Movies", "movie"), json.RootElement);
+        Assert.AreEqual("123", item.ProviderIds["tmdb"]);
+        Assert.AreEqual("456", item.ProviderIds["tvdb"]);
         Assert.AreEqual(4294967296L, item.Files.Single().SizeBytes);
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1700000000), item.SourceAddedAt);
-        CollectionAssert.Contains(item.Genres, "Family"); CollectionAssert.Contains(item.Tags, "Kids");
+        CollectionAssert.Contains(item.Genres, "Family");
+        CollectionAssert.Contains(item.Tags, "Kids");
     }
 
     [TestMethod]
@@ -39,10 +44,14 @@ public sealed class ConnectorTests
              "SeriesId":"92cd0d50-2c8f-436a-a8f9-22c0db35a934","SeriesName":"Series","ParentIndexNumber":1,"IndexNumber":2,
              "DateCreated":"2020-04-15T12:00:00Z","ProviderIds":{"Tmdb":"123"},"Path":"/media/tv/one.mkv","RunTimeTicks":27000000000}
             """);
-        var item = JellyfinConnector.ParseItem(new() { Id = "j" }, new("tv", "TV", "tvshows"), json.RootElement);
+        var item = JellyfinConnector.ParseItem(new()
+        {
+            Id = "j"
+        }, new("tv", "TV", "tvshows"), json.RootElement);
         Assert.AreEqual("52cd0d502c8f436aa8f922c0db35a934", item.ExternalId);
         Assert.AreEqual("92cd0d502c8f436aa8f922c0db35a934", item.SeriesExternalId);
-        Assert.IsNull(item.Files.Single().SizeBytes); Assert.AreEqual(2700d, item.RuntimeSeconds);
+        Assert.IsNull(item.Files.Single().SizeBytes);
+        Assert.AreEqual(2700d, item.RuntimeSeconds);
         Assert.AreEqual(MediaKind.Episode, item.Kind);
     }
 
@@ -60,7 +69,8 @@ public sealed class ConnectorTests
             {
                 return """{"response":{"result":"success","data":[{"user_id":42,"friendly_name":"Sam"}]}}""";
             }
-            Assert.IsTrue(uri.Contains("grouping=1")); Assert.IsTrue(uri.Contains("include_activity=0"));
+            Assert.IsTrue(uri.Contains("grouping=1"));
+            Assert.IsTrue(uri.Contains("include_activity=0"));
             Assert.AreEqual("secret", request.Headers.GetValues("X-Api-Key").Single());
             Assert.IsFalse(uri.Contains("apikey="));
             return """{"response":{"result":"success","data":{"recordsFiltered":1,"data":[{"row_id":9,"reference_id":7,"media_type":"movie","rating_key":1,"user_id":42,"started":1700000000,"stopped":1700001800,"play_duration":1500,"paused_counter":300,"percent_complete":90}]}}}""";
@@ -68,9 +78,18 @@ public sealed class ConnectorTests
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
         var connector = new TautulliConnector(http);
-        var snapshot = await connector.ReadAsync(new() { Id = "t", Kind = ProviderKind.Tautulli, BaseUrl = "https://local.test/base", SecretCiphertext = "secret", MediaServerConnectionId = "p" }, null, default);
-        Assert.AreEqual(1, snapshot.Events.Count); Assert.AreEqual("7", snapshot.Events[0].SessionGroupId);
-        Assert.AreEqual(1500d, snapshot.Events[0].ActiveSeconds); Assert.AreEqual("p", snapshot.Events[0].MediaServerConnectionId);
+        var snapshot = await connector.ReadAsync(new()
+        {
+            Id = "t",
+            Kind = ProviderKind.Tautulli,
+            BaseUrl = "https://local.test/base",
+            SecretCiphertext = "secret",
+            MediaServerConnectionId = "p"
+        }, null, default);
+        Assert.AreEqual(1, snapshot.Events.Count);
+        Assert.AreEqual("7", snapshot.Events[0].SessionGroupId);
+        Assert.AreEqual(1500d, snapshot.Events[0].ActiveSeconds);
+        Assert.AreEqual("p", snapshot.Events[0].MediaServerConnectionId);
         Assert.IsTrue(handler.Paths.All(x => x.StartsWith("/base/api/v2")));
     }
 
@@ -86,10 +105,20 @@ public sealed class ConnectorTests
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var snapshot = await new WizarrConnector(http).ReadAsync(new() { Id = "w", Kind = ProviderKind.Wizarr, BaseUrl = "https://local.test", SecretCiphertext = "key" }, null, default);
-        Assert.AreEqual(0, snapshot.Events.Count); Assert.AreEqual(0, snapshot.Counters.Count); Assert.AreEqual(0, snapshot.Items.Count);
-        Assert.AreEqual(2, snapshot.Community!.Members); Assert.AreEqual(1, snapshot.Community.AcceptedInvitations);
-        Assert.IsNotNull(snapshot.Users[0].JoinedAt); Assert.IsNull(snapshot.Users[0].MediaServerUserId);
+        var snapshot = await new WizarrConnector(http).ReadAsync(new()
+        {
+            Id = "w",
+            Kind = ProviderKind.Wizarr,
+            BaseUrl = "https://local.test",
+            SecretCiphertext = "key"
+        }, null, default);
+        Assert.AreEqual(0, snapshot.Events.Count);
+        Assert.AreEqual(0, snapshot.Counters.Count);
+        Assert.AreEqual(0, snapshot.Items.Count);
+        Assert.AreEqual(2, snapshot.Community!.Members);
+        Assert.AreEqual(1, snapshot.Community.AcceptedInvitations);
+        Assert.IsNotNull(snapshot.Users[0].JoinedAt);
+        Assert.IsNull(snapshot.Users[0].MediaServerUserId);
         Assert.IsFalse(JsonSerializer.Serialize(snapshot, ModelJson.Options).Contains("must-not-store"));
     }
 
@@ -103,7 +132,13 @@ public sealed class ConnectorTests
             """);
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var snapshot = await new SeerrConnector(http).ReadAsync(new() { Id = "s", Kind = ProviderKind.Seerr, BaseUrl = "https://local.test", SecretCiphertext = "key" }, null, default);
+        var snapshot = await new SeerrConnector(http).ReadAsync(new()
+        {
+            Id = "s",
+            Kind = ProviderKind.Seerr,
+            BaseUrl = "https://local.test",
+            SecretCiphertext = "key"
+        }, null, default);
         Assert.IsNull(snapshot.Users.Single().MediaServerUserId);
         Assert.AreEqual(MediaKind.Series, snapshot.Requests.Single().Kind);
         CollectionAssert.AreEqual(new[] { 2 }, snapshot.Requests.Single().Seasons);
@@ -132,13 +167,23 @@ public sealed class ConnectorTests
             {
                 return """[{"user_id":"labels_user","user_usage":{}},{"user_id":"user","user_usage":{"2025-04-03":1,"2025-04-04":0}}]""";
             }
-            if (path == "/System/ActivityLog/Entries") return """{"Items":[],"TotalRecordCount":0}""";
+            if (path == "/System/ActivityLog/Entries")
+            {
+                return """{"Items":[],"TotalRecordCount":0}""";
+            }
+
             Assert.AreEqual("/user_usage_stats/user/2025-04-03/GetItems", path);
             return """[{"RowId":"12","Time":"18:45:00","Id":"movie","Name":"Movie","Duration":"3600"}]""";
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var snapshot = await new JellyfinConnector(http).ReadAsync(new() { Id = "j", Kind = ProviderKind.Jellyfin, BaseUrl = "https://local.test", SecretCiphertext = "key" }, null, default);
+        var snapshot = await new JellyfinConnector(http).ReadAsync(new()
+        {
+            Id = "j",
+            Kind = ProviderKind.Jellyfin,
+            BaseUrl = "https://local.test",
+            SecretCiphertext = "key"
+        }, null, default);
         Assert.AreEqual(new DateTimeOffset(2025, 4, 3, 18, 45, 0, TimeSpan.Zero), snapshot.Events.Single().StartedAt);
         Assert.AreEqual(3600d, snapshot.Events.Single().ActiveSeconds);
         Assert.AreEqual(1, handler.Paths.Count(x => x.Contains("GetItems")));
@@ -157,7 +202,12 @@ public sealed class ConnectorTests
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
         await Assert.ThrowsExceptionAsync<ReportingException>(() => new JellyfinConnector(http).ReadAsync(new()
-        { Id = "j", Kind = ProviderKind.Jellyfin, BaseUrl = "https://local.test", SecretCiphertext = "key" }, null, default));
+        {
+            Id = "j",
+            Kind = ProviderKind.Jellyfin,
+            BaseUrl = "https://local.test",
+            SecretCiphertext = "key"
+        }, null, default));
     }
 
     [DataTestMethod]
@@ -184,7 +234,13 @@ public sealed class ConnectorTests
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
-        var read = new JellyfinConnector(http).ReadAsync(new() { Id = "j", Kind = ProviderKind.Jellyfin, BaseUrl = "https://local.test", SecretCiphertext = "key" }, null, default);
+        var read = new JellyfinConnector(http).ReadAsync(new()
+        {
+            Id = "j",
+            Kind = ProviderKind.Jellyfin,
+            BaseUrl = "https://local.test",
+            SecretCiphertext = "key"
+        }, null, default);
         if (pluginDiscovered)
         {
             await Assert.ThrowsExceptionAsync<PlatformResponseException>(() => read);

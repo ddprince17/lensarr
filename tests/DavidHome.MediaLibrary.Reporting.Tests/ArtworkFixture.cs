@@ -34,7 +34,11 @@ internal sealed class ArtworkFixture : IDisposable
     public static HttpResponseMessage Image(string? tag = null, DateTimeOffset? modified = null, byte[]? bytes = null)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes ?? Png) };
-        if (tag is not null) response.Headers.ETag = new EntityTagHeaderValue('"' + tag + '"');
+        if (tag is not null)
+        {
+            response.Headers.ETag = new EntityTagHeaderValue('"' + tag + '"');
+        }
+
         response.Content.Headers.LastModified = modified;
         return response;
     }
@@ -42,6 +46,9 @@ internal sealed class ArtworkFixture : IDisposable
     public void Dispose()
     {
         Http.Dispose();
-        if (Directory.Exists(Path)) Directory.Delete(Path, true);
+        if (Directory.Exists(Path))
+        {
+            Directory.Delete(Path, true);
+        }
     }
 }

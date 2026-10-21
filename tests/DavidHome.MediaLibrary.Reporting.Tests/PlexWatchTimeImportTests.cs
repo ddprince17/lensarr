@@ -16,7 +16,11 @@ public sealed class PlexWatchTimeImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { LastSuccessfulSync = null, EstimateWatchTime = true });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null,
+            EstimateWatchTime = true
+        });
         using var handler = new ResponseHandler(PlexImportPayloads.Read);
         using var client = new HttpClient(handler, false);
         var sync = Sync(fixture, client);
@@ -33,7 +37,10 @@ public sealed class PlexWatchTimeImportTests
         Assert.AreEqual(205, time.EstimatedPlays);
         Assert.IsNull(time.KnownHours);
         Assert.AreEqual(0, fixture.Analytics.Titles(snapshot, new(), fixture.Now).Single().Plays);
-        var disabled = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
+        var disabled = snapshot with
+        {
+            Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })]
+        };
         Assert.IsNull(WatchTimeService.Calculate(disabled, AnalyticsService.SelectEvents(disabled), fixture.Now).Hours);
     }
 
@@ -42,7 +49,10 @@ public sealed class PlexWatchTimeImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { LastSuccessfulSync = null });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null
+        });
         var statisticsRequests = 0;
         using var handler = new ResponseHandler(request =>
         {
@@ -95,7 +105,11 @@ public sealed class PlexWatchTimeImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { LastSuccessfulSync = null, SecretCiphertext = "private-token" });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null,
+            SecretCiphertext = "private-token"
+        });
         var fail = false;
         using var handler = new TestHttpHandler((request, _) =>
         {
@@ -185,7 +199,10 @@ public sealed class PlexWatchTimeImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { LastSuccessfulSync = null });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null
+        });
         var empty = false;
         using var handler = new ResponseHandler(request => request.RequestUri!.AbsolutePath == "/statistics/media" && !empty ? PlexWatchTimePayloads.Statistics : PlexImportPayloads.Read(request));
         using var client = new HttpClient(handler, false);

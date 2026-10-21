@@ -11,9 +11,17 @@ public sealed class ListingSafetyTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { EstimateWatchTime = true, HistoryReliableSince = null });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            EstimateWatchTime = true,
+            HistoryReliableSince = null
+        });
         var sources = Enumerable.Range(0, 12).Select(i => fixture.Movie("plex", i.ToString(), i.ToString()) with
-        { Title = "Title " + i, Files = [new($"/movies/{i}/film.mkv", 1000 + i)], RuntimeSeconds = 7200 }).ToArray();
+        {
+            Title = "Title " + i,
+            Files = [new($"/movies/{i}/film.mkv", 1000 + i)],
+            RuntimeSeconds = 7200
+        }).ToArray();
         sources[2].Files = sources[3].Files;
         sources[4].SourceAddedAt = fixture.Now.AddDays(-1);
         await fixture.SeedAsync(sources);
@@ -28,7 +36,12 @@ public sealed class ListingSafetyTests
         string? cursor = null;
         do
         {
-            var page = await fixture.Queries.CleanupAsync(policy, new() { PageSize = 3, ShowBlocked = true, Cursor = cursor });
+            var page = await fixture.Queries.CleanupAsync(policy, new()
+            {
+                PageSize = 3,
+                ShowBlocked = true,
+                Cursor = cursor
+            });
             foreach (var candidate in page.Items)
             {
                 Assert.IsTrue(seen.Add(candidate.Metrics.Item.Key));
@@ -38,11 +51,19 @@ public sealed class ListingSafetyTests
                 CollectionAssert.AreEqual(match.Warnings, candidate.Warnings);
             }
             cursor = page.NextCursor;
-        } while (cursor is not null);
+        }
+        while (cursor is not null);
         Assert.AreEqual(expected.Count, seen.Count);
-        var eligible = await fixture.Queries.CleanupAsync(policy, new() { PageSize = 100 });
+        var eligible = await fixture.Queries.CleanupAsync(policy, new()
+        {
+            PageSize = 100
+        });
         CollectionAssert.AreEquivalent(expected.Values.Where(candidate => candidate.Eligible).Select(candidate => candidate.Metrics.Item.Key).ToArray(), eligible.Items.Select(candidate => candidate.Metrics.Item.Key).ToArray());
-        var reasonSearch = await fixture.Queries.CleanupAsync(policy, new() { Search = "Family favourite", ShowBlocked = true });
+        var reasonSearch = await fixture.Queries.CleanupAsync(policy, new()
+        {
+            Search = "Family favourite",
+            ShowBlocked = true
+        });
         Assert.AreEqual(protectedKey, reasonSearch.Items.Single().Metrics.Item.Key);
     }
 
@@ -52,7 +73,11 @@ public sealed class ListingSafetyTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        var source = fixture.Movie("plex") with { RuntimeSeconds = 7200, Files = [.. Enumerable.Range(0, 70).Select(i => new MediaFile($"/movies/film/{i}.mkv", 1000))] };
+        var source = fixture.Movie("plex") with
+        {
+            RuntimeSeconds = 7200,
+            Files = [.. Enumerable.Range(0, 70).Select(i => new MediaFile($"/movies/film/{i}.mkv", 1000))]
+        };
         await fixture.SeedAsync(source);
         await fixture.Store.WriteAsync(new Person { Id = "viewer", Name = "Viewer" });
         await fixture.Store.WriteAsync(new ExternalUser { Id = "account", ConnectionId = "plex", ExternalId = "user", PersonId = "viewer" });
@@ -63,13 +88,20 @@ public sealed class ListingSafetyTests
         var expected = fixture.Analytics.Viewers(snapshot, key, new(), fixture.Now).Single();
         Assert.AreEqual(expected.RecordedPlays, viewers.Items.Single().RecordedPlays);
         Assert.AreEqual(expected.WatchHours, viewers.Items.Single().WatchHours);
-        var paths = new List<string>(); string? cursor = null;
+        var paths = new List<string>();
+        string? cursor = null;
         do
         {
-            var page = await fixture.Queries.FilesAsync(key, "plex", new() { PageSize = 12, Cursor = cursor });
+            var page = await fixture.Queries.FilesAsync(key, "plex", new()
+            {
+                PageSize = 12,
+                Cursor = cursor
+            });
             Assert.IsTrue(page.Items.Length <= 12);
-            paths.AddRange(page.Items.Select(file => file.Path)); cursor = page.NextCursor;
-        } while (cursor is not null);
+            paths.AddRange(page.Items.Select(file => file.Path));
+            cursor = page.NextCursor;
+        }
+        while (cursor is not null);
         CollectionAssert.AreEqual(source.Files.Select(file => file.Path).ToArray(), paths.ToArray());
     }
 
@@ -87,7 +119,10 @@ public sealed class ListingSafetyTests
         Assert.AreEqual(2 + 300d / 3600, person.WatchHours!.Value, 0.0000001);
         Assert.AreEqual(2, person.WatchTime.EstimatedPlays);
         Assert.AreEqual(10d, person.WatchTime.PlexAllTimeHours);
-        await fixture.Store.WriteAsync(seed.Connections[0] with { EstimateWatchTime = false });
+        await fixture.Store.WriteAsync(seed.Connections[0] with
+        {
+            EstimateWatchTime = false
+        });
         var changed = (await fixture.Queries.PeopleAsync(new())).Items.Single();
         Assert.AreEqual(10 + 300d / 3600, changed.WatchHours!.Value, 0.0000001);
         Assert.AreEqual(1, changed.WatchTime.EstimatedPlays);
@@ -96,18 +131,37 @@ public sealed class ListingSafetyTests
     [TestMethod]
     public async Task DocumentHistoryUsesStableTiesAndAppliesViewerAuthorizationBeforePaging()
     {
-        await using var fixture = new TestFixture(); await fixture.InitializeAsync();
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
         await fixture.Store.WriteManyAsync(Enumerable.Range(0, 45).Select(i => new KeepRequest
-        { Id = "keep-" + i.ToString("D2"), PersonId = i % 2 == 0 ? "own" : "other", Reason = "A favourite", CreatedAt = fixture.Now }));
-        var seen = new HashSet<string>(); string? cursor = null;
+        {
+            Id = "keep-" + i.ToString("D2"),
+            PersonId = i % 2 == 0 ? "own" : "other",
+            Reason = "A favourite",
+            CreatedAt = fixture.Now
+        }));
+        var seen = new HashSet<string>();
+        string? cursor = null;
         do
         {
-            var page = await fixture.Listings.ReadAsync<KeepRequest>(new() { PageSize = 4, Cursor = cursor }, "own");
-            foreach (var item in page.Items) { Assert.AreEqual("own", item.PersonId); Assert.IsTrue(seen.Add(item.Id)); }
+            var page = await fixture.Listings.ReadAsync<KeepRequest>(new()
+            {
+                PageSize = 4,
+                Cursor = cursor
+            }, "own");
+            foreach (var item in page.Items)
+            {
+                Assert.AreEqual("own", item.PersonId);
+                Assert.IsTrue(seen.Add(item.Id));
+            }
             cursor = page.NextCursor;
-        } while (cursor is not null);
+        }
+        while (cursor is not null);
         Assert.AreEqual(23, seen.Count);
-        var first = await fixture.Listings.ReadAsync<KeepRequest>(new() { PageSize = 1 }, "own");
+        var first = await fixture.Listings.ReadAsync<KeepRequest>(new()
+        {
+            PageSize = 1
+        }, "own");
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Listings.ReadAsync<KeepRequest>(new() { PageSize = 1, Cursor = first.NextCursor }, "other"));
     }
 }

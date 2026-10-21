@@ -22,7 +22,10 @@ public sealed class DashboardViewerRankingTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { EstimateWatchTime = estimates });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            EstimateWatchTime = estimates
+        });
         await fixture.SeedAsync(fixture.Movie("plex"));
         var viewers = new (string Id, int Plays, double? ActiveSeconds, double? RuntimeSeconds, int DaysAgo)[]
         {
@@ -66,7 +69,9 @@ public sealed class DashboardViewerRankingTests
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
-                { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) }
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test"))
+                }
             }
         };
 

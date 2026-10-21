@@ -71,5 +71,11 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
     }
 
     private static AuditEntry Audit(string actor, string action, string detail) =>
-        new() { At = DateTimeOffset.UtcNow, Actor = actor, Action = action, Detail = detail };
+        new()
+        {
+            At = DateTimeOffset.UtcNow,
+            Actor = actor,
+            Action = action,
+            Detail = detail
+        };
 }

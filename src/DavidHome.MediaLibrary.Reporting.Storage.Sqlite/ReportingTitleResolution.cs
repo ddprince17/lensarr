@@ -10,7 +10,11 @@ internal static class ReportingTitleResolution
     internal static async Task<PreservationTitle[]> ReadAsync(string connectionString, string[] keys, CancellationToken ct)
     {
         PreservationTitles.Validate(keys);
-        if (keys.Length == 0) return [];
+        if (keys.Length == 0)
+        {
+            return [];
+        }
+
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);

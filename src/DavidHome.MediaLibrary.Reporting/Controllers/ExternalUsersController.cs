@@ -53,6 +53,9 @@ public sealed class ExternalUsersController(
     public async Task<IActionResult> UnlinkAccountAsync([FromRoute] string id, [FromQuery] string personId, CancellationToken ct)
     {
         var person = await _links.UnlinkAsync(id, personId, Actor, ct);
-        return Ok(new { personId = person.Id });
+        return Ok(new
+        {
+            personId = person.Id
+        });
     }
 }

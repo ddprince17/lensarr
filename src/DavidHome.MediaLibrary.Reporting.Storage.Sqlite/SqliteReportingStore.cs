@@ -121,7 +121,11 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 await using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
                     ("$type", change.Type), ("$id", change.Id));
                 var before = await prior.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-                if (before == change.Json) continue;
+                if (before == change.Json)
+                {
+                    continue;
+                }
+
                 projection.Add(change, before);
                 await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
             }

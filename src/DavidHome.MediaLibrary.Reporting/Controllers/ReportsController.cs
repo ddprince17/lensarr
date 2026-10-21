@@ -40,11 +40,24 @@ public sealed class ReportsController(
     public async Task<IActionResult> ReportsForViewerAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
         var personId = await _accounts.PersonIdAsync(HttpContext, ct);
-        if (personId is null) return Ok(new CursorPage<RecipientReport>([], false, null, request.PageSize));
-        var batches = await listings.ReadAsync<CleanupBatch>(request with { Activity = "approved" }, cancellationToken: ct);
+        if (personId is null)
+        {
+            return Ok(new CursorPage<RecipientReport>([], false, null, request.PageSize));
+        }
+
+        var batches = await listings.ReadAsync<CleanupBatch>(request with
+        {
+            Activity = "approved"
+        }, cancellationToken: ct);
         var reports = new List<RecipientReport>();
         foreach (var batch in batches.Items)
-            reports.AddRange((await queries.ReportsAsync(batch.Id, new() { PageSize = 1 }, personId, ct)).Items);
+        {
+            reports.AddRange((await queries.ReportsAsync(batch.Id, new()
+            {
+                PageSize = 1
+            }, personId, ct)).Items);
+        }
+
         return Ok(new CursorPage<RecipientReport>([.. reports], batches.HasMore, batches.NextCursor, request.PageSize));
     }
 
@@ -66,7 +79,10 @@ public sealed class ReportsController(
         {
             return Forbid();
         }
-        var report = (await queries.ReportsAsync(batchId, new() { PageSize = 1 }, personId, ct)).Items.SingleOrDefault()
+        var report = (await queries.ReportsAsync(batchId, new()
+        {
+            PageSize = 1
+        }, personId, ct)).Items.SingleOrDefault()
             ?? throw new ReportingException("Person not found.", 404);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
         var csv = format == "csv";
@@ -111,6 +127,12 @@ public sealed class ReportsController(
     public async Task<IActionResult> DeliveriesAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
         var page = await listings.ReadAsync<ReportDelivery>(request, cancellationToken: ct);
-        return Ok(new { items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error }), page.HasMore, page.NextCursor, page.PageSize });
+        return Ok(new
+        {
+            items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error }),
+            page.HasMore,
+            page.NextCursor,
+            page.PageSize
+        });
     }
 }

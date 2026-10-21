@@ -80,9 +80,25 @@ public sealed class KeepRequestsController(
         foreach (var item in page.Items)
         {
             var person = await _store.ReadAsync<Person>(item.PersonId, ct);
-            items.Add(new { item.Id, item.BatchId, item.ItemKey, item.PersonId, item.Reason, item.Status, item.CreatedAt, personName = person?.Name });
+            items.Add(new
+            {
+                item.Id,
+                item.BatchId,
+                item.ItemKey,
+                item.PersonId,
+                item.Reason,
+                item.Status,
+                item.CreatedAt,
+                personName = person?.Name
+            });
         }
-        return Ok(new { items, page.HasMore, page.NextCursor, page.PageSize });
+        return Ok(new
+        {
+            items,
+            page.HasMore,
+            page.NextCursor,
+            page.PageSize
+        });
     }
 
     /// <summary>Records an administrator decision and preserves accepted titles.</summary>

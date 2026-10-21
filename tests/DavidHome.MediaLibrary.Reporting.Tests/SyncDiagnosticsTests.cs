@@ -16,7 +16,10 @@ public sealed class SyncDiagnosticsTests
         const string token = "configured api+\"token";
         const string owner = "configured-owner-token";
         await fixture.Store.WriteAsync(fixture.Connection("jellyfin", ProviderKind.Jellyfin) with
-        { SecretCiphertext = token, PlexAccountSecretCiphertext = owner });
+        {
+            SecretCiphertext = token,
+            PlexAccountSecretCiphertext = owner
+        });
         fixture.Jellyfin.ReadFailure = new HttpRequestException(HttpRequestError.ConnectionError,
             $"Connection refused to https://url-user:url-password@media.test/System/Info?api_key={Uri.EscapeDataString(token)}#fragment-data. " +
             $"Credential: {token}; escaped: {JsonEncodedText.Encode(token)}; owner: {owner}; encoded: {WebUtility.UrlEncode(token)}; base64: {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(token))}",
@@ -76,7 +79,11 @@ public sealed class SyncDiagnosticsTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         Exception exception = new IOException(new string('x', 50_000));
-        for (var index = 0; index < 10; index++) exception = new IOException("Failure " + index, exception);
+        for (var index = 0; index < 10; index++)
+        {
+            exception = new IOException("Failure " + index, exception);
+        }
+
         fixture.Plex.ReadFailure = exception;
 
         await fixture.Sync.RefreshAsync();

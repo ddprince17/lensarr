@@ -196,7 +196,10 @@ public sealed class AnalyticsService
                 {
                     var linkedAccounts = accounts[person.Id].ToArray();
                     var identityAccounts = linkedAccounts.Length > 0 ? linkedAccounts : [.. originalAccounts[person.Id]];
-                    if (!ImportedPerson.IsVisible(person, identityAccounts, evidence.Contains(person.Id))) return null;
+                    if (!ImportedPerson.IsVisible(person, identityAccounts, evidence.Contains(person.Id)))
+                    {
+                        return null;
+                    }
                     var plays = events[person.Id].ToArray();
                     var userCounters = counters[person.Id].ToArray();
                     var titlePlays = plays.Select(index.TitleFor).OfType<string>().GroupBy(key => key)

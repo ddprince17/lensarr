@@ -7,7 +7,9 @@ public static class ImportedPerson
 {
     internal static Person Enrich(Person person, ExternalUser? previous, ExternalUser current)
     {
-        var updated = person with { };
+        var updated = person with
+        {
+        };
         if (!person.NameOverridden && (string.IsNullOrWhiteSpace(person.Name) || person.Name == previous?.Name ||
             person.Name == "Account " + current.ExternalId || person.Name == "Plex account " + current.ExternalId))
         {

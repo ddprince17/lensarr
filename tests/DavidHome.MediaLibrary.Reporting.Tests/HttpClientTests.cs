@@ -65,7 +65,10 @@ public sealed class HttpClientTests
         var transport = new PlatformHttp(client, new PlainSecrets());
         var plex = Connection(ProviderKind.Plex, "plex");
         var jellyfin = Connection(ProviderKind.Jellyfin, "jellyfin");
-        var tautulli = Connection(ProviderKind.Tautulli, "tautulli") with { LegacyQueryApiKey = true };
+        var tautulli = Connection(ProviderKind.Tautulli, "tautulli") with
+        {
+            LegacyQueryApiKey = true
+        };
 
         foreach (var connection in new[] { plex, jellyfin, tautulli, plex })
         {

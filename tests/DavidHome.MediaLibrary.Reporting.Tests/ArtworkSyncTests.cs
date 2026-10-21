@@ -51,7 +51,9 @@ public sealed class ArtworkSyncTests
         Assert.IsFalse(poster.Contains("local.test"));
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
         var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Cleanup, fixture.Queries)
-        { ControllerContext = new() { HttpContext = context } };
+        {
+            ControllerContext = new() { HttpContext = context }
+        };
         var personResult = (OkObjectResult)await people.BrowseAsync(new(), default);
         using var personJson = JsonDocument.Parse(JsonSerializer.Serialize(personResult.Value, ModelJson.Options));
         Assert.IsTrue(personJson.RootElement.GetProperty("items")[0].GetProperty("avatarUrl").GetString()!.Contains(snapshot.Users[0].AvatarImage!.Key));

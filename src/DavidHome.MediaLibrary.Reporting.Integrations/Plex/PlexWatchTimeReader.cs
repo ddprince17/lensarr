@@ -82,7 +82,11 @@ internal sealed class PlexWatchTimeReader(PlatformHttp http)
             var name = accounts.GetValueOrDefault(first.AccountId!.Value)?.Name?.Trim();
             if (!string.IsNullOrWhiteSpace(name) && users.TryGetValue(group.Key, out var existing) && !existing.IdentityResolved)
             {
-                users[group.Key] = existing with { Name = name, IdentityResolved = true };
+                users[group.Key] = existing with
+                {
+                    Name = name,
+                    IdentityResolved = true
+                };
             }
             users.TryAdd(group.Key, new ExternalUser
             {

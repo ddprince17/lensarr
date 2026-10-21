@@ -24,7 +24,8 @@ internal static class ReportingFiles
             ) SELECT *,{cursor.Columns} FROM inventory WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
-        command.Parameters.AddWithValue("$title", key); command.Parameters.AddWithValue("$connection", connectionId);
+        command.Parameters.AddWithValue("$title", key);
+        command.Parameters.AddWithValue("$connection", connectionId);
         return await SqliteReportingQueries.PageAsync(command, request, cursor,
             reader => JsonSerializer.Deserialize<MediaFile>((string)reader["json"], ModelJson.Options)!, ct).ConfigureAwait(false);
     }

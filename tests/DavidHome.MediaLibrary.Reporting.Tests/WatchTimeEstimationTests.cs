@@ -45,7 +45,10 @@ public sealed class WatchTimeEstimationTests
     {
         var snapshot = Enable(Snapshot());
         var movie = snapshot.Events[0];
-        snapshot = snapshot with { Events = [.. snapshot.Events, movie with { Id = "repeat-import" }, movie with { Id = "replay", ExternalEventId = "another-play", StartedAt = Now.AddDays(-2) }] };
+        snapshot = snapshot with
+        {
+            Events = [.. snapshot.Events, movie with { Id = "repeat-import" }, movie with { Id = "replay", ExternalEventId = "another-play", StartedAt = Now.AddDays(-2) }]
+        };
         var time = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
         Assert.AreEqual(4.5d, time.Hours);
         Assert.AreEqual(3, time.EstimatedPlays);
@@ -57,8 +60,18 @@ public sealed class WatchTimeEstimationTests
     {
         var snapshot = Enable(Snapshot());
         var movie = snapshot.Events[0];
-        var observed = movie with { Id = "observed", ExternalEventId = "sample", Evidence = EvidenceKind.ObservedSession, ActiveSeconds = 900, EndedAt = movie.StartedAt.AddMinutes(15) };
-        snapshot = snapshot with { Events = [.. snapshot.Events, observed] };
+        var observed = movie with
+        {
+            Id = "observed",
+            ExternalEventId = "sample",
+            Evidence = EvidenceKind.ObservedSession,
+            ActiveSeconds = 900,
+            EndedAt = movie.StartedAt.AddMinutes(15)
+        };
+        snapshot = snapshot with
+        {
+            Events = [.. snapshot.Events, observed]
+        };
         var selected = AnalyticsService.SelectEvents(snapshot);
         Assert.AreEqual(2, selected.Length);
         var time = WatchTimeService.Calculate(snapshot, selected, Now);
@@ -108,7 +121,10 @@ public sealed class WatchTimeEstimationTests
         Assert.AreEqual(2.5d, allPeople.Single().WatchHours);
         Assert.AreEqual(2, allPeople.Single().WatchTime.EstimatedPlays);
 
-        var disabled = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
+        var disabled = snapshot with
+        {
+            Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })]
+        };
         var reported = WatchTimeService.Calculate(disabled, selected, Now);
         Assert.AreEqual(3d, reported.Hours);
         Assert.AreEqual(3d, reported.KnownHours);
@@ -129,7 +145,10 @@ public sealed class WatchTimeEstimationTests
         };
         if (measured)
         {
-            snapshot = snapshot with { Events = [.. snapshot.Events.Select(play => play with { ActiveSeconds = 900 })] };
+            snapshot = snapshot with
+            {
+                Events = [.. snapshot.Events.Select(play => play with { ActiveSeconds = 900 })]
+            };
         }
         var time = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
         Assert.AreEqual(3d, time.Hours);
@@ -190,9 +209,16 @@ public sealed class WatchTimeEstimationTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var connection = fixture.Connection("plex") with { ServerIdentity = "pms", EstimateWatchTime = true };
+        var connection = fixture.Connection("plex") with
+        {
+            ServerIdentity = "pms",
+            EstimateWatchTime = true
+        };
         await fixture.Store.WriteAsync(connection);
-        await fixture.SeedAsync(fixture.Movie("plex") with { RuntimeSeconds = 7200 });
+        await fixture.SeedAsync(fixture.Movie("plex") with
+        {
+            RuntimeSeconds = 7200
+        });
         await fixture.Store.WriteAsync(new Person { Id = "viewer", Name = "Viewer" });
         await fixture.Store.WriteAsync(new ExternalUser { Id = "user", ConnectionId = "plex", ExternalId = "1", PersonId = "viewer" });
         var play = new PlayEvent
@@ -221,7 +247,9 @@ public sealed class WatchTimeEstimationTests
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
-                { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) }
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test"))
+                }
             }
         };
         foreach (var days in new int?[] { null, 365, 30 })
@@ -235,7 +263,10 @@ public sealed class WatchTimeEstimationTests
             Assert.AreEqual("Runtime estimates (full viewing assumed)", time.GetProperty("source").GetString());
             Assert.AreEqual(days is null ? 2 : 1, dashboard.GetProperty("topPeople")[0].GetProperty("watchTime").GetProperty("estimatedPlays").GetInt32());
         }
-        await fixture.Store.WriteAsync(connection with { EstimateWatchTime = false });
+        await fixture.Store.WriteAsync(connection with
+        {
+            EstimateWatchTime = false
+        });
         var disabled = (OkObjectResult)await controller.DashboardAsync(null, default);
         var plain = JsonSerializer.SerializeToElement(disabled.Value, ModelJson.Options);
         Assert.AreEqual(7d, plain.GetProperty("watchHours").GetDouble());
@@ -246,13 +277,23 @@ public sealed class WatchTimeEstimationTests
     public void RuntimeFromHistorySurvivesMissingCatalogAndDoesNotBecomeMeasuredDuration()
     {
         var snapshot = Enable(Snapshot());
-        var play = snapshot.Events[0] with { ExternalItemId = "removed", RuntimeSeconds = 3600 };
-        snapshot = snapshot with { Events = [play] };
+        var play = snapshot.Events[0] with
+        {
+            ExternalItemId = "removed",
+            RuntimeSeconds = 3600
+        };
+        snapshot = snapshot with
+        {
+            Events = [play]
+        };
         var time = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
         Assert.AreEqual(1d, time.EstimatedHours);
         Assert.IsNull(time.KnownHours);
         Assert.IsNull(play.ActiveSeconds);
-        var zero = play with { ActiveSeconds = 0 };
+        var zero = play with
+        {
+            ActiveSeconds = 0
+        };
         var measured = new SessionWatchTimeCalculator(snapshot).Calculate([zero]);
         Assert.AreEqual(0d, measured.Hours, "A measured zero must not be replaced by a full runtime.");
         Assert.AreEqual(0, measured.EstimatedPlays);
@@ -285,14 +326,23 @@ public sealed class WatchTimeEstimationTests
         var snapshot = Enable(Snapshot());
         Assert.IsNull(WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now, personId: "other").Hours);
         Assert.IsNull(WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now.AddDays(60), 30).Hours);
-        var movies = snapshot with { Connections = [snapshot.Connections[0] with { LibraryIds = ["movies"] }] };
+        var movies = snapshot with
+        {
+            Connections = [snapshot.Connections[0] with { LibraryIds = ["movies"] }]
+        };
         Assert.AreEqual(2d, WatchTimeService.Calculate(movies, AnalyticsService.SelectEvents(movies), Now).Hours);
         foreach (var connection in new[] { snapshot.Connections[0] with { Kind = ProviderKind.Jellyfin }, snapshot.Connections[0] with { Enabled = false } })
         {
-            var changed = snapshot with { Connections = [connection] };
+            var changed = snapshot with
+            {
+                Connections = [connection]
+            };
             Assert.IsNull(WatchTimeService.Calculate(changed, AnalyticsService.SelectEvents(changed), Now).Hours);
         }
-        var missing = snapshot with { Sources = [] };
+        var missing = snapshot with
+        {
+            Sources = []
+        };
         Assert.IsNull(WatchTimeService.Calculate(missing, AnalyticsService.SelectEvents(missing), Now).Hours);
     }
 
@@ -302,16 +352,28 @@ public sealed class WatchTimeEstimationTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         var controller = new ConnectionsController(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
-        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
         var input = JsonSerializer.Deserialize<ConnectionInput>("""{"kind":"plex","baseUrl":"http://local.test","enabled":false,"libraryIds":[],"storageRoots":[]}""", ModelJson.Options)!;
         Assert.IsFalse(input.EstimateWatchTime);
-        await controller.SaveConnectionAsync("plex", input with { EstimateWatchTime = true }, default);
+        await controller.SaveConnectionAsync("plex", input with
+        {
+            EstimateWatchTime = true
+        }, default);
         Assert.IsTrue((await fixture.Store.ReadAsync<Connection>("plex"))!.EstimateWatchTime);
         var response = (OkObjectResult)await controller.ListAsync(default);
         Assert.IsTrue(JsonSerializer.SerializeToElement(response.Value, ModelJson.Options)[0].GetProperty("estimateWatchTime").GetBoolean());
-        await controller.SaveConnectionAsync("jf", input with { Kind = ProviderKind.Jellyfin, EstimateWatchTime = true }, default);
+        await controller.SaveConnectionAsync("jf", input with
+        {
+            Kind = ProviderKind.Jellyfin,
+            EstimateWatchTime = true
+        }, default);
         Assert.IsTrue((await fixture.Store.ReadAsync<Connection>("jf"))!.EstimateWatchTime);
-        await controller.SaveConnectionAsync("jf", input with { Kind = ProviderKind.Jellyfin }, default);
+        await controller.SaveConnectionAsync("jf", input with
+        {
+            Kind = ProviderKind.Jellyfin
+        }, default);
         Assert.IsFalse((await fixture.Store.ReadAsync<Connection>("jf"))!.EstimateWatchTime);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.SaveConnectionAsync("tautulli", input with { Kind = ProviderKind.Tautulli, EstimateWatchTime = true }, default));
         await controller.SaveConnectionAsync("plex", input, default);
@@ -323,8 +385,14 @@ public sealed class WatchTimeEstimationTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { EstimateWatchTime = true });
-        await fixture.SeedAsync(fixture.Movie("plex") with { RuntimeSeconds = 7200 });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            EstimateWatchTime = true
+        });
+        await fixture.SeedAsync(fixture.Movie("plex") with
+        {
+            RuntimeSeconds = 7200
+        });
         await fixture.Store.WriteAsync(new Person { Id = "viewer", Name = "Viewer" });
         await fixture.Store.WriteAsync(new ExternalUser { Id = "user", ConnectionId = "plex", ExternalId = "1", PersonId = "viewer" });
         await fixture.Store.WriteAsync(new PlayEvent
@@ -339,7 +407,10 @@ public sealed class WatchTimeEstimationTests
             Evidence = EvidenceKind.NativeHistory
         });
         var snapshot = await fixture.Catalog.ReadAsync();
-        var off = snapshot with { Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })] };
+        var off = snapshot with
+        {
+            Connections = [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = false })]
+        };
         foreach (var maximum in new[] { 0, 1 })
         {
             var policy = new CleanupPolicy { MaximumPlays = maximum };
@@ -354,7 +425,9 @@ public sealed class WatchTimeEstimationTests
         }
 
         var controller = new LibraryController(fixture.Queries)
-        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
         var titles = (OkObjectResult)await controller.LibraryAsync(new());
         var title = JsonSerializer.SerializeToElement(titles.Value, ModelJson.Options).GetProperty("items")[0];
         Assert.AreEqual(2d, title.GetProperty("watchTime").GetProperty("estimatedHours").GetDouble());
@@ -364,7 +437,9 @@ public sealed class WatchTimeEstimationTests
         Assert.AreEqual(1, viewer.GetProperty("watchTime").GetProperty("estimatedPlays").GetInt32());
     }
 
-    private static LibrarySnapshot Enable(LibrarySnapshot snapshot) => snapshot with { Connections =
+    private static LibrarySnapshot Enable(LibrarySnapshot snapshot) => snapshot with
+    {
+        Connections =
         [.. snapshot.Connections.Select(connection => connection with { EstimateWatchTime = true })]
     };
 

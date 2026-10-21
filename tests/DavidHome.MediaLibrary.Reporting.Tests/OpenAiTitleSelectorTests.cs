@@ -41,7 +41,11 @@ public sealed class OpenAiTitleSelectorTests
                 using var data = JsonDocument.Parse(input);
                 var catalog = data.RootElement.GetProperty("catalog");
                 Assert.IsTrue(catalog.GetArrayLength() <= 200);
-                foreach (var title in catalog.EnumerateArray()) seen.Add(title.GetProperty("title").GetString()!);
+                foreach (var title in catalog.EnumerateArray())
+                {
+                    seen.Add(title.GetProperty("title").GetString()!);
+                }
+
                 var allowed = payload.RootElement.GetProperty("text").GetProperty("format").GetProperty("schema").GetProperty("properties")
                     .GetProperty("selections").GetProperty("items").GetProperty("properties").GetProperty("candidateIndex").GetProperty("enum");
                 Assert.AreEqual(catalog.GetArrayLength(), allowed.GetArrayLength());
@@ -54,7 +58,10 @@ public sealed class OpenAiTitleSelectorTests
                     unresolvedTerms = Array.Empty<string>()
                 });
             }
-            finally { Interlocked.Decrement(ref active); }
+            finally
+            {
+                Interlocked.Decrement(ref active);
+            }
         });
         using var http = new HttpClient(handler);
         var candidates = Enumerable.Range(0, 405).Select(index => Candidate(index) with { Genres = index % 7 == 0 ? ["Family"] : ["Drama"] }).ToArray();
@@ -78,7 +85,12 @@ public sealed class OpenAiTitleSelectorTests
             Assert.IsTrue(input.Length < 84000);
             using var data = JsonDocument.Parse(input);
             Interlocked.Add(ref seen, data.RootElement.GetProperty("catalog").GetArrayLength());
-            return Response(new { selections = Array.Empty<object>(), explanation = "No matches", unresolvedTerms = Array.Empty<string>() });
+            return Response(new
+            {
+                selections = Array.Empty<object>(),
+                explanation = "No matches",
+                unresolvedTerms = Array.Empty<string>()
+            });
         });
         using var http = new HttpClient(handler);
         var labels = Enumerable.Repeat(new string('x', 400), 24).ToArray();
@@ -120,14 +132,28 @@ public sealed class OpenAiTitleSelectorTests
     public async Task CancellationStopsTheCatalogOperation()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var handler = new TestHttpHandler(async (_, ct) => { started.TrySetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, ct); return Response(new { }); });
+        using var handler = new TestHttpHandler(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return Response(new
+            {
+            });
+        });
         using var http = new HttpClient(handler);
         using var cancellation = new CancellationTokenSource();
         var work = new OpenAiTitleSelector(http, new PlainSecrets()).SelectAsync("Keep family movies", [.. Enumerable.Range(0, 405).Select(Candidate)], Settings(), cancellation.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
-        try { await work; Assert.Fail("The AI operation must be cancelled."); }
-        catch (OperationCanceledException) { Assert.IsTrue(cancellation.IsCancellationRequested); }
+        try
+        {
+            await work;
+            Assert.Fail("The AI operation must be cancelled.");
+        }
+        catch (OperationCanceledException)
+        {
+            Assert.IsTrue(cancellation.IsCancellationRequested);
+        }
     }
 
     [TestMethod]
@@ -138,7 +164,12 @@ public sealed class OpenAiTitleSelectorTests
         {
             calls++;
             Assert.AreEqual("key-" + calls, request.Headers.Authorization!.Parameter);
-            return Task.FromResult(Response(new { selections = new[] { new { candidateIndex = 0, reason = "Family film" } }, explanation = "Review", unresolvedTerms = Array.Empty<string>() }));
+            return Task.FromResult(Response(new
+            {
+                selections = new[] { new { candidateIndex = 0, reason = "Family film" } },
+                explanation = "Review",
+                unresolvedTerms = Array.Empty<string>()
+            }));
         });
         var services = new ServiceCollection();
         services.AddSingleton<ISecretProtector, PlainSecrets>();
@@ -148,7 +179,10 @@ public sealed class OpenAiTitleSelectorTests
         var selector = provider.GetRequiredService<IExceptionTitleSelector>();
         foreach (var key in new[] { "key-1", "key-2" })
         {
-            var result = await selector.SelectAsync("Keep family movies", [Candidate(0)], Settings() with { AiKeyCiphertext = key }, default);
+            var result = await selector.SelectAsync("Keep family movies", [Candidate(0)], Settings() with
+            {
+                AiKeyCiphertext = key
+            }, default);
             Assert.AreEqual("canonical-key-0", result.Selections.Single().ItemKey);
         }
         Assert.IsInstanceOfType<OpenAiTitleSelector>(selector);

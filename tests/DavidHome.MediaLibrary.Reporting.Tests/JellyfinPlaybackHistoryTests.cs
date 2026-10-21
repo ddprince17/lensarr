@@ -60,7 +60,11 @@ public sealed class JellyfinPlaybackHistoryTests
         await using var stored = new TestFixture();
         using var fixture = new JellyfinImportFixture { HistoryTime = "10:16 PM" };
         await stored.InitializeAsync();
-        var legacy = fixture.Connection with { LastSuccessfulSync = stored.Now, DetailedHistoryFrom = stored.Now.AddYears(-10) };
+        var legacy = fixture.Connection with
+        {
+            LastSuccessfulSync = stored.Now,
+            DetailedHistoryFrom = stored.Now.AddYears(-10)
+        };
         await stored.Store.WriteAsync(legacy);
         // An old timestamp with a stable plugin row ID must be replaced during the corrective import.
         var oldId = Identity.For("jellyfin", "plugin", "user0:2020-01-02");
@@ -111,7 +115,11 @@ public sealed class JellyfinPlaybackHistoryTests
         await using var stored = new TestFixture();
         using var fixture = new JellyfinImportFixture();
         await stored.InitializeAsync();
-        await stored.Store.WriteAsync(fixture.Connection with { LastSuccessfulSync = stored.Now, ImportPlaybackReporting = !disabled });
+        await stored.Store.WriteAsync(fixture.Connection with
+        {
+            LastSuccessfulSync = stored.Now,
+            ImportPlaybackReporting = !disabled
+        });
         if (!disabled)
         {
             fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/PlayActivity")
@@ -124,7 +132,10 @@ public sealed class JellyfinPlaybackHistoryTests
         Assert.AreEqual(0, pending.PlaybackHistoryVersion);
         Assert.AreEqual(0, (await stored.Store.ReadAllAsync<PlayEvent>()).Length);
         fixture.OverrideResponse = null;
-        await stored.Store.WriteAsync(pending with { ImportPlaybackReporting = true });
+        await stored.Store.WriteAsync(pending with
+        {
+            ImportPlaybackReporting = true
+        });
         await sync.RefreshAsync();
 
         Assert.AreEqual(1, (await stored.Store.ReadAsync<Connection>("jellyfin"))!.PlaybackHistoryVersion);
@@ -140,7 +151,10 @@ public sealed class JellyfinPlaybackHistoryTests
         await using var stored = new TestFixture();
         using var fixture = new JellyfinImportFixture();
         await stored.InitializeAsync();
-        await stored.Store.WriteAsync(fixture.Connection with { LastSuccessfulSync = stored.Now });
+        await stored.Store.WriteAsync(fixture.Connection with
+        {
+            LastSuccessfulSync = stored.Now
+        });
         if (!storageFailure)
         {
             fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/GetItems")

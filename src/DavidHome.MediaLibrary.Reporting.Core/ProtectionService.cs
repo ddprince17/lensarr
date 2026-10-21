@@ -96,7 +96,11 @@ public static class ProtectionService
         var legacyConditions = rule.Genres.Length + rule.Tags.Length + rule.Collections.Length + rule.Ratings.Length + rule.LibraryIds.Length + rule.Kinds.Length;
         if (rule.Expression is not null)
         {
-            if (legacyConditions > 0) throw new ReportingException("Use either a grouped expression or legacy metadata selections, not both.");
+            if (legacyConditions > 0)
+            {
+                throw new ReportingException("Use either a grouped expression or legacy metadata selections, not both.");
+            }
+
             var count = 0;
             ValidateCondition(rule.Expression, vocabulary, 1, ref count);
             return;
@@ -122,17 +126,34 @@ public static class ProtectionService
     private static void ValidateCondition(MetadataCondition? node, RuleVocabulary vocabulary, int depth, ref int count)
     {
         if (node is null || depth > MaximumConditionDepth || ++count > MaximumConditions)
+        {
             throw new ReportingException($"Use at most {MaximumConditions} conditions and {MaximumConditionDepth} levels of grouping.");
-        if (node.Conditions is null) throw new ReportingException("Condition groups must contain a list of conditions.");
+        }
+
+        if (node.Conditions is null)
+        {
+            throw new ReportingException("Condition groups must contain a list of conditions.");
+        }
+
         if (node.Field is null)
         {
             if (node.Value is not null || node.Match is not ("all" or "any") || node.Conditions.Length == 0)
+            {
                 throw new ReportingException("Each group needs AND or OR and at least one condition.");
-            foreach (var child in node.Conditions) ValidateCondition(child, vocabulary, depth + 1, ref count);
+            }
+
+            foreach (var child in node.Conditions)
+            {
+                ValidateCondition(child, vocabulary, depth + 1, ref count);
+            }
+
             return;
         }
         if (node.Match is not null || node.Conditions.Length > 0 || string.IsNullOrWhiteSpace(node.Value) || node.Value.Length > 1000)
+        {
             throw new ReportingException("Each condition needs one metadata field and one exact value.");
+        }
+
         var allowed = node.Field switch
         {
             "genre" => vocabulary.Genres,
@@ -144,7 +165,9 @@ public static class ProtectionService
             _ => throw new ReportingException("Choose Genre, Tag, Collection, Rating, Library or Media type.")
         };
         if (!allowed.Contains(node.Value, StringComparer.OrdinalIgnoreCase))
+        {
             throw new ReportingException("The rule contains values that are not present in the library metadata.");
+        }
     }
 
     private static bool MatchCondition(MetadataCondition node, CatalogTitle item, int depth, ref int count)
@@ -168,13 +191,20 @@ public static class ProtectionService
             };
             return node.Value is not null && actual.Contains(node.Value, StringComparer.OrdinalIgnoreCase);
         }
-        if (node.Conditions is null || node.Conditions.Length == 0 || node.Match is not ("all" or "any")) return false;
+        if (node.Conditions is null || node.Conditions.Length == 0 || node.Match is not ("all" or "any"))
+        {
+            return false;
+        }
         // Evaluate each bounded child so limits cannot be bypassed by short-circuiting a malformed saved expression.
         var result = node.Match == "all";
         foreach (var child in node.Conditions)
         {
             var matches = child is not null && MatchCondition(child, item, depth + 1, ref count);
-            if (count > MaximumConditions) return false;
+            if (count > MaximumConditions)
+            {
+                return false;
+            }
+
             result = node.Match == "all" ? result && matches : result || matches;
         }
         return result;

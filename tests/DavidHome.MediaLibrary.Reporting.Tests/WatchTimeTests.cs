@@ -29,14 +29,18 @@ public sealed class WatchTimeTests
         var recent = WatchTimeService.Calculate(snapshot, events, DateTimeOffset.UtcNow, 30);
         Assert.AreEqual(1.5d, recent.Hours);
         Assert.AreEqual(3d, recent.PlexAllTimeHours, "Separately labeled server totals can still be shown alongside a recent-period view.");
-        var restricted = snapshot with { Connections =
+        var restricted = snapshot with
+        {
+            Connections =
             [.. snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["movies"] } : connection)]
         };
         var filtered = WatchTimeService.Calculate(restricted, events, DateTimeOffset.UtcNow);
         Assert.AreEqual(1.5d, filtered.Hours);
         Assert.AreEqual("Measured sessions", filtered.Source);
         Assert.AreEqual(3d, filtered.PlexAllTimeHours);
-        var otherLibrary = snapshot with { Connections =
+        var otherLibrary = snapshot with
+        {
+            Connections =
             [.. snapshot.Connections.Select(connection => connection.Id == "plex" ? connection with { LibraryIds = ["another-library"] } : connection)]
         };
         Assert.AreEqual(0.5d, WatchTimeService.Calculate(otherLibrary, events, DateTimeOffset.UtcNow).Hours,
@@ -47,13 +51,24 @@ public sealed class WatchTimeTests
     public void DisabledOrReplacedServersCannotSupplyDurationAndDuplicateSnapshotsAreNotAdded()
     {
         var snapshot = Snapshot();
-        var old = snapshot.WatchTimes.Single() with { Id = "old", ObservedAt = DateTimeOffset.UtcNow.AddYears(-1), Users = [new() { ExternalUserId = "1", MovieSeconds = 999999 }] };
-        var duplicate = snapshot with { WatchTimes = [old, .. snapshot.WatchTimes] };
+        var old = snapshot.WatchTimes.Single() with
+        {
+            Id = "old",
+            ObservedAt = DateTimeOffset.UtcNow.AddYears(-1),
+            Users = [new() { ExternalUserId = "1", MovieSeconds = 999999 }]
+        };
+        var duplicate = snapshot with
+        {
+            WatchTimes = [old, .. snapshot.WatchTimes]
+        };
         Assert.AreEqual(3.5d, WatchTimeService.Calculate(duplicate, AnalyticsService.SelectEvents(duplicate), DateTimeOffset.UtcNow).Hours);
 
         foreach (var connection in new[] { snapshot.Connections[0] with { Enabled = false }, snapshot.Connections[0] with { ServerIdentity = "replacement" } })
         {
-            var changed = snapshot with { Connections = [connection, .. snapshot.Connections.Skip(1)] };
+            var changed = snapshot with
+            {
+                Connections = [connection, .. snapshot.Connections.Skip(1)]
+            };
             Assert.IsNull(WatchTimeService.Calculate(changed, AnalyticsService.SelectEvents(changed), DateTimeOffset.UtcNow).PlexAllTimeHours);
         }
     }

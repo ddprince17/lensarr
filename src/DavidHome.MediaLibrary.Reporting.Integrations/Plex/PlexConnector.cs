@@ -94,7 +94,15 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         }).ToList();
         await EnrichUsersAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
         var watchTime = await ReadWatchTimeAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
-        return new ConnectorSnapshot { Probe = probe, Items = items, Users = [.. users.Values], Events = events, WatchTime = watchTime, CatalogComplete = true, Warnings =
+        return new ConnectorSnapshot
+        {
+            Probe = probe,
+            Items = items,
+            Users = [.. users.Values],
+            Events = events,
+            WatchTime = watchTime,
+            CatalogComplete = true,
+            Warnings =
             [.. warnings]
         };
     }

@@ -32,10 +32,16 @@ public sealed class JellyfinWatchTimeEstimationTests
     [TestMethod]
     public void PartialActivityIsOptInAndNeverBecomesMeasuredTimeOrACompletedViewing()
     {
-        var snapshot = Snapshot() with { Events = [Activity("movie", 300)] };
+        var snapshot = Snapshot() with
+        {
+            Events = [Activity("movie", 300)]
+        };
         Assert.IsNull(Time(snapshot).Hours);
         Assert.AreEqual(1, Time(snapshot).MissingDurationPlays);
-        snapshot = snapshot with { Connections = [snapshot.Connections[0] with { EstimateWatchTime = true }] };
+        snapshot = snapshot with
+        {
+            Connections = [snapshot.Connections[0] with { EstimateWatchTime = true }]
+        };
         var time = Time(snapshot);
         Assert.AreEqual(300d / 3600, time.Hours);
         Assert.AreEqual(time.Hours, time.ActivityEstimatedHours);
@@ -69,7 +75,10 @@ public sealed class JellyfinWatchTimeEstimationTests
             ActivityEstimatedSeconds = null,
             ActiveSeconds = seconds
         };
-        var snapshot = Snapshot(true) with { Events = [activity, measured, measured with { Id = "reimported" }] };
+        var snapshot = Snapshot(true) with
+        {
+            Events = [activity, measured, measured with { Id = "reimported" }]
+        };
         Assert.AreEqual(seconds / 3600, Time(snapshot).Hours);
         Assert.AreEqual(seconds / 3600, Time(snapshot).KnownHours);
         Assert.AreEqual(0, Time(snapshot).EstimatedPlays);
@@ -79,7 +88,11 @@ public sealed class JellyfinWatchTimeEstimationTests
     [TestMethod]
     public void PluginRetentionDoesNotEraseOlderActivityOrUnmatchedLiveSamples()
     {
-        var activity = Activity("movie", 300) with { StartedAt = Now.AddYears(-1), EndedAt = Now.AddYears(-1).AddMinutes(5) };
+        var activity = Activity("movie", 300) with
+        {
+            StartedAt = Now.AddYears(-1),
+            EndedAt = Now.AddYears(-1).AddMinutes(5)
+        };
         var observed = Activity("movie", 0) with
         {
             Id = "sample",
@@ -102,8 +115,15 @@ public sealed class JellyfinWatchTimeEstimationTests
     [TestMethod]
     public void ActualPlaybackDatesApplyToEveryReportingPeriod()
     {
-        var older = Activity("episode", 900) with { StartedAt = Now.AddDays(-400), EndedAt = Now.AddDays(-400).AddMinutes(15) };
-        var snapshot = Snapshot(true) with { Events = [Activity("movie", 1800), older] };
+        var older = Activity("episode", 900) with
+        {
+            StartedAt = Now.AddDays(-400),
+            EndedAt = Now.AddDays(-400).AddMinutes(15)
+        };
+        var snapshot = Snapshot(true) with
+        {
+            Events = [Activity("movie", 1800), older]
+        };
         Assert.AreEqual(0.75d, Time(snapshot).Hours);
         foreach (var days in new[] { 30, 365 })
         {
@@ -131,8 +151,17 @@ public sealed class JellyfinWatchTimeEstimationTests
     public void DuplicateRowsAreOneIntervalAndActualReplaysRemainSeparate()
     {
         var play = Activity("movie", 300);
-        var replay = play with { Id = "replay", ExternalEventId = "replay", StartedAt = Now.AddDays(-2), EndedAt = Now.AddDays(-2).AddMinutes(5) };
-        var snapshot = Snapshot(true) with { Events = [play, play with { Id = "duplicate" }, replay] };
+        var replay = play with
+        {
+            Id = "replay",
+            ExternalEventId = "replay",
+            StartedAt = Now.AddDays(-2),
+            EndedAt = Now.AddDays(-2).AddMinutes(5)
+        };
+        var snapshot = Snapshot(true) with
+        {
+            Events = [play, play with { Id = "duplicate" }, replay]
+        };
         Assert.AreEqual(600d / 3600, Time(snapshot).Hours);
         Assert.AreEqual(2, Time(snapshot).ActivityEstimatedPlays);
     }
@@ -156,16 +185,35 @@ public sealed class JellyfinWatchTimeEstimationTests
     [TestMethod]
     public void LibraryAndEnabledConnectionFiltersApplyBeforeEstimating()
     {
-        var snapshot = Snapshot(true) with { Events = [Activity("movie", 1800), Activity("episode", 900)] };
+        var snapshot = Snapshot(true) with
+        {
+            Events = [Activity("movie", 1800), Activity("episode", 900)]
+        };
         foreach (var connection in new[]
         {
             snapshot.Connections[0] with { Enabled = false },
             snapshot.Connections[0] with { EstimateWatchTime = false },
             snapshot.Connections[0] with { LibraryIds = ["another-library"] }
-        }) Assert.IsNull(Time(snapshot with { Connections = [connection] }).Hours);
-        Assert.AreEqual(0.5d, Time(snapshot with { Connections = [snapshot.Connections[0] with { LibraryIds = ["movies"] }] }).Hours);
-        Assert.AreEqual(0.25d, Time(snapshot with { Connections = [snapshot.Connections[0] with { LibraryIds = ["tv"] }] }).Hours);
-        Assert.IsNull(Time(snapshot with { Sources = [] }).Hours);
+        })
+        {
+            Assert.IsNull(Time(snapshot with
+            {
+                Connections = [connection]
+            }).Hours);
+        }
+
+        Assert.AreEqual(0.5d, Time(snapshot with
+        {
+            Connections = [snapshot.Connections[0] with { LibraryIds = ["movies"] }]
+        }).Hours);
+        Assert.AreEqual(0.25d, Time(snapshot with
+        {
+            Connections = [snapshot.Connections[0] with { LibraryIds = ["tv"] }]
+        }).Hours);
+        Assert.IsNull(Time(snapshot with
+        {
+            Sources = []
+        }).Hours);
     }
 
     [TestMethod]
@@ -195,13 +243,23 @@ public sealed class JellyfinWatchTimeEstimationTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var connection = fixture.Connection("jf", ProviderKind.Jellyfin) with { EstimateWatchTime = true };
+        var connection = fixture.Connection("jf", ProviderKind.Jellyfin) with
+        {
+            EstimateWatchTime = true
+        };
         await fixture.Store.WriteAsync(connection);
-        await fixture.SeedAsync(fixture.Movie("jf") with { RuntimeSeconds = 7200 });
+        await fixture.SeedAsync(fixture.Movie("jf") with
+        {
+            RuntimeSeconds = 7200
+        });
         await fixture.Store.WriteAsync(new Person { Id = "person", Name = "Viewer" });
         await fixture.Store.WriteAsync(new ExternalUser { Id = "user", ConnectionId = "jf", ExternalId = "user", PersonId = "person" });
         var started = DateTimeOffset.UtcNow.AddHours(-1);
-        await fixture.Store.WriteAsync(Activity("1", 300) with { StartedAt = started, EndedAt = started.AddMinutes(5) });
+        await fixture.Store.WriteAsync(Activity("1", 300) with
+        {
+            StartedAt = started,
+            EndedAt = started.AddMinutes(5)
+        });
         var context = new ControllerContext
         {
             HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) }
@@ -218,13 +276,19 @@ public sealed class JellyfinWatchTimeEstimationTests
             Assert.AreEqual(300d / 3600, response.GetProperty("timeline").EnumerateArray().Sum(day => day.GetProperty("estimatedHours").GetDouble()));
             Assert.AreEqual(1, response.GetProperty("recordedPlays").GetInt32());
             Assert.AreEqual(0, response.GetProperty("plays").GetInt32());
-            var titles = Json((OkObjectResult)await library.LibraryAsync(new() { Days = days }));
+            var titles = Json((OkObjectResult)await library.LibraryAsync(new()
+            {
+                Days = days
+            }));
             Assert.AreEqual(1, titles.GetProperty("items")[0].GetProperty("watchTime").GetProperty("activityEstimatedPlays").GetInt32());
         }
         var snapshot = await fixture.Catalog.ReadAsync();
         var watchers = Json((OkObjectResult)await library.WatchersAsync(snapshot.Titles.Single().Key, new(), default));
         Assert.AreEqual(300d / 3600, watchers.GetProperty("items")[0].GetProperty("watchHours").GetDouble());
-        var off = snapshot with { Connections = [connection with { EstimateWatchTime = false }] };
+        var off = snapshot with
+        {
+            Connections = [connection with { EstimateWatchTime = false }]
+        };
         var policy = new CleanupPolicy { MaximumPlays = 3 };
         var before = fixture.Cleanup.Evaluate(off, new(), policy, [], fixture.Now).Single();
         var after = fixture.Cleanup.Evaluate(snapshot, new(), policy, [], fixture.Now).Single();
@@ -244,9 +308,16 @@ public sealed class JellyfinWatchTimeEstimationTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("jf", ProviderKind.Jellyfin) with
-        { Enabled = false, ImportPlaybackReporting = false, ActivityHistoryVersion = 1, PlaybackHistoryVersion = 1 });
+        {
+            Enabled = false,
+            ImportPlaybackReporting = false,
+            ActivityHistoryVersion = 1,
+            PlaybackHistoryVersion = 1
+        });
         var controller = new ConnectionsController(fixture.Gate, fixture.Store, new(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
-        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
         await controller.SaveConnectionAsync("jf", new ConnectionInput(ProviderKind.Jellyfin, null, "http://local.test", null,
             false, null, change == "libraries" ? ["movies"] : [], [], null, false, false, false,
             ImportPlaybackReporting: change == "plugin", HistoryImportDays: change == "lookback" ? 4000 : 3650,

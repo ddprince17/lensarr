@@ -24,16 +24,28 @@ public sealed class ReportingIndexTests
         seed.Events[1].StartedAt = DateTimeOffset.UtcNow.AddDays(-30).AddHours(-1);
         await SeedAsync(fixture, seed);
         await AssertParityAsync(fixture, 30);
-        await fixture.Store.WriteAsync(seed.People[1] with { MergedIntoId = seed.People[0].Id });
+        await fixture.Store.WriteAsync(seed.People[1] with
+        {
+            MergedIntoId = seed.People[0].Id
+        });
         await AssertParityAsync(fixture);
-        await fixture.Store.WriteAsync(seed.Connections[0] with { Enabled = false });
+        await fixture.Store.WriteAsync(seed.Connections[0] with
+        {
+            Enabled = false
+        });
         await AssertParityAsync(fixture);
         await fixture.Store.WriteAsync(seed.Connections[0]);
-        await fixture.Store.WriteAsync(seed.Sources[0] with { RuntimeSeconds = 3600 });
+        await fixture.Store.WriteAsync(seed.Sources[0] with
+        {
+            RuntimeSeconds = 3600
+        });
         await AssertParityAsync(fixture);
         await fixture.Store.DeleteAsync<PlayEvent>(seed.Events[0].Id);
         await AssertParityAsync(fixture);
-        await fixture.Store.WriteAsync(seed.Counters[0] with { PlayCount = 9 });
+        await fixture.Store.WriteAsync(seed.Counters[0] with
+        {
+            PlayCount = 9
+        });
         await AssertParityAsync(fixture);
     }
 
@@ -45,9 +57,25 @@ public sealed class ReportingIndexTests
         var seed = AnalyticsScalabilityFixture.Create(1, 1);
         var now = DateTimeOffset.UtcNow;
         var tautulli = fixture.Connection("tautulli", ProviderKind.Tautulli) with
-        { MediaServerConnectionId = "plex", DetailedHistoryFrom = now.AddDays(-365), LastSuccessfulSync = now };
-        var account = seed.Users[0] with { Id = "tautulli-user", ConnectionId = tautulli.Id };
-        var rich = seed.Events[0] with { Id = "rich", ConnectionId = tautulli.Id, ExternalEventId = "rich", SessionGroupId = "group", Evidence = EvidenceKind.DetailedSession, ActiveSeconds = 180 };
+        {
+            MediaServerConnectionId = "plex",
+            DetailedHistoryFrom = now.AddDays(-365),
+            LastSuccessfulSync = now
+        };
+        var account = seed.Users[0] with
+        {
+            Id = "tautulli-user",
+            ConnectionId = tautulli.Id
+        };
+        var rich = seed.Events[0] with
+        {
+            Id = "rich",
+            ConnectionId = tautulli.Id,
+            ExternalEventId = "rich",
+            SessionGroupId = "group",
+            Evidence = EvidenceKind.DetailedSession,
+            ActiveSeconds = 180
+        };
         var events = seed.Events.Concat([
             rich,
             rich with { Id = "rich-split", ExternalEventId = "split", ActiveSeconds = 240 },
@@ -56,10 +84,18 @@ public sealed class ReportingIndexTests
             seed.Events[1] with { Id = "jellyfin-measured", ExternalEventId = "measured", Evidence = EvidenceKind.DetailedSession, ActiveSeconds = 120 },
             seed.Events[1] with { Id = "jellyfin-unknown", ExternalEventId = "unknown", StartedAt = now.AddDays(-8), EndedAt = null, ActivityEstimatedSeconds = null }
         ]).ToArray();
-        await SeedAsync(fixture, seed with { Connections = [.. seed.Connections, tautulli], Users = [.. seed.Users, account], Events = events });
+        await SeedAsync(fixture, seed with
+        {
+            Connections = [.. seed.Connections, tautulli],
+            Users = [.. seed.Users, account],
+            Events = events
+        });
         var snapshot = await fixture.Catalog.ReadAsync();
         var expected = AnalyticsService.SelectEvents(snapshot).Select(play => play.Id).Order().ToArray();
-        var actual = await fixture.Queries.ActivityAsync("person-0", new() { PageSize = 100 });
+        var actual = await fixture.Queries.ActivityAsync("person-0", new()
+        {
+            PageSize = 100
+        });
         CollectionAssert.AreEqual(expected, actual.Items.Select(play => play.Id).Order().ToArray());
         await AssertParityAsync(fixture);
     }
@@ -81,7 +117,10 @@ public sealed class ReportingIndexTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await SeedAsync(fixture, AnalyticsScalabilityFixture.Create(3, 3));
-        var first = await fixture.Queries.PeopleAsync(new() { PageSize = 1 });
+        var first = await fixture.Queries.PeopleAsync(new()
+        {
+            PageSize = 1
+        });
         var malformed = JsonNode.Parse(Convert.FromBase64String(first.NextCursor!))!;
         malformed["values"] = null;
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.PeopleAsync(new()
@@ -90,7 +129,10 @@ public sealed class ReportingIndexTests
             Cursor = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(malformed))
         }));
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.PeopleAsync(new() { PageSize = 1, Search = "Viewer", Cursor = first.NextCursor }));
-        var history = await fixture.Queries.ActivityAsync("person-0", new() { PageSize = 1 });
+        var history = await fixture.Queries.ActivityAsync("person-0", new()
+        {
+            PageSize = 1
+        });
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityAsync("person-1", new() { PageSize = 1, Cursor = history.NextCursor }));
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.PeopleAsync(new() { Cursor = "invalid" }));
     }
@@ -112,10 +154,16 @@ public sealed class ReportingIndexTests
         });
         await SeedAsync(fixture, seed);
         await fixture.Store.WriteManyAsync(plays);
-        await fixture.Queries.PeopleAsync(new() { PageSize = 12 });
+        await fixture.Queries.PeopleAsync(new()
+        {
+            PageSize = 12
+        });
         var before = GC.GetTotalAllocatedBytes(true);
         var watch = Stopwatch.StartNew();
-        var page = await fixture.Queries.PeopleAsync(new() { PageSize = 12 });
+        var page = await fixture.Queries.PeopleAsync(new()
+        {
+            PageSize = 12
+        });
         watch.Stop();
         var allocated = GC.GetTotalAllocatedBytes(true) - before;
         Assert.AreEqual(12, page.Items.Length);
@@ -140,10 +188,13 @@ public sealed class ReportingIndexTests
             await using var transaction = connection.BeginTransaction();
             foreach (var change in changes)
             {
-                await using var command = connection.CreateCommand(); command.Transaction = transaction;
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
                 command.CommandText = "INSERT INTO documents VALUES($type,$id,$json,$at)";
-                command.Parameters.AddWithValue("$type", change.Type); command.Parameters.AddWithValue("$id", change.Id);
-                command.Parameters.AddWithValue("$json", change.Json); command.Parameters.AddWithValue("$at", "original");
+                command.Parameters.AddWithValue("$type", change.Type);
+                command.Parameters.AddWithValue("$id", change.Id);
+                command.Parameters.AddWithValue("$json", change.Json);
+                command.Parameters.AddWithValue("$at", "original");
                 await command.ExecuteNonQueryAsync();
             }
             transaction.Commit();
@@ -153,7 +204,8 @@ public sealed class ReportingIndexTests
         await fixture.Store.InitializeAsync(); // Restart is idempotent.
         await using var check = new SqliteConnection($"Data Source={fixture.DatabasePath}");
         await check.OpenAsync();
-        await using var query = check.CreateCommand(); query.CommandText = "SELECT count(*) FROM documents WHERE updated_at='original'";
+        await using var query = check.CreateCommand();
+        query.CommandText = "SELECT count(*) FROM documents WHERE updated_at='original'";
         Assert.AreEqual(changes.Length, Convert.ToInt32(await query.ExecuteScalarAsync()));
     }
 
@@ -165,7 +217,11 @@ public sealed class ReportingIndexTests
     {
         var snapshot = await fixture.Catalog.ReadAsync();
         var expected = fixture.Analytics.People(snapshot, new(), DateTimeOffset.UtcNow, days).ToDictionary(person => person.Person.Id);
-        var actual = await fixture.Queries.PeopleAsync(new() { Days = days, PageSize = 100 });
+        var actual = await fixture.Queries.PeopleAsync(new()
+        {
+            Days = days,
+            PageSize = 100
+        });
         Assert.AreEqual(expected.Count, actual.Items.Length);
         foreach (var person in actual.Items)
         {
@@ -177,7 +233,11 @@ public sealed class ReportingIndexTests
             Assert.AreEqual(match.WatchTime.EstimatedPlays, person.WatchTime.EstimatedPlays);
             Assert.AreEqual(match.WatchTime.MissingDurationPlays, person.WatchTime.MissingDurationPlays);
         }
-        var titles = await fixture.Queries.TitlesAsync(new() { Days = days, PageSize = 100 });
+        var titles = await fixture.Queries.TitlesAsync(new()
+        {
+            Days = days,
+            PageSize = 100
+        });
         foreach (var title in fixture.Analytics.Titles(snapshot, new(), DateTimeOffset.UtcNow, days))
         {
             var match = titles.Items.Single(metric => metric.Item.Key == title.Item.Key);

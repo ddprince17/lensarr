@@ -52,12 +52,17 @@ internal sealed class JellyfinImportFixture : IDisposable
             do
             {
                 previous = Volatile.Read(ref _peak);
-            } while (active > previous && Interlocked.CompareExchange(ref _peak, active, previous) != previous);
+            }
+            while (active > previous && Interlocked.CompareExchange(ref _peak, active, previous) != previous);
             try
             {
                 Assert.AreEqual("MediaBrowser Token=\"api-key\"", request.Headers.Authorization?.ToString());
                 Assert.IsTrue(request.RequestUri!.AbsolutePath.StartsWith("/jellyfin/"));
-                if (BeforeResponseAsync is not null) await BeforeResponseAsync(request, ct);
+                if (BeforeResponseAsync is not null)
+                {
+                    await BeforeResponseAsync(request, ct);
+                }
+
                 ct.ThrowIfCancellationRequested();
                 return OverrideResponse?.Invoke(request) ?? Respond(request);
             }
@@ -77,7 +82,11 @@ internal sealed class JellyfinImportFixture : IDisposable
         switch (path)
         {
             case "System/Info":
-                body = new { Id = "server", Version = "12.0.0" };
+                body = new
+                {
+                    Id = "server",
+                    Version = "12.0.0"
+                };
                 break;
             case "Library/VirtualFolders":
                 var libraries = new[] { new { ItemId = "library", Name = "All media", CollectionType } };
@@ -87,7 +96,11 @@ internal sealed class JellyfinImportFixture : IDisposable
                 body = Enumerable.Range(0, Users).Select(index => new { Id = "user" + index, Name = "Person " + index, PrimaryImageTag = "avatar-" + index }).ToArray();
                 break;
             case "System/ActivityLog/Entries":
-                body = new { Items = Array.Empty<object>(), TotalRecordCount = 0 };
+                body = new
+                {
+                    Items = Array.Empty<object>(),
+                    TotalRecordCount = 0
+                };
                 break;
             case "Items":
                 var userId = query.GetValueOrDefault("userId").ToString();
@@ -100,7 +113,11 @@ internal sealed class JellyfinImportFixture : IDisposable
                 var size = Math.Min(ServerPageLimit, int.Parse(query["limit"].ToString(), CultureInfo.InvariantCulture));
                 var items = indices.Skip(offset).Take(size).Select(index => Item(index, userId)).ToArray();
                 var page = new Dictionary<string, object> { ["Items"] = items };
-                if (!OmitTotals) page["TotalRecordCount"] = indices.Length;
+                if (!OmitTotals)
+                {
+                    page["TotalRecordCount"] = indices.Length;
+                }
+
                 body = page;
                 break;
             case "user_usage_stats/PlayActivity":
@@ -116,7 +133,11 @@ internal sealed class JellyfinImportFixture : IDisposable
                     user_id = "user" + index,
                     user_usage = dates.ToDictionary(date => date, _ => 1)
                         .Append(new KeyValuePair<string, int>("2000-01-01", 0)).ToDictionary(pair => pair.Key, pair => pair.Value)
-                }).Append(new { user_id = "labels_user", user_usage = new Dictionary<string, int>() }).ToArray();
+                }).Append(new
+                {
+                    user_id = "labels_user",
+                    user_usage = new Dictionary<string, int>()
+                }).ToArray();
                 break;
             default:
                 if (path.StartsWith("user_usage_stats/") && path.EndsWith("/GetItems"))
@@ -165,9 +186,15 @@ internal sealed class JellyfinImportFixture : IDisposable
             item["Genres"] = new[] { "Animation", "Family" };
             item["Tags"] = new[] { "Preserve" };
             item["OfficialRating"] = "PG";
-            item["ProviderIds"] = new { Tmdb = number.ToString(CultureInfo.InvariantCulture) };
+            item["ProviderIds"] = new
+            {
+                Tmdb = number.ToString(CultureInfo.InvariantCulture)
+            };
             item["RunTimeTicks"] = 36000000000L;
-            item["ImageTags"] = new { Primary = "poster-" + id };
+            item["ImageTags"] = new
+            {
+                Primary = "poster-" + id
+            };
             item["Path"] = "/media/" + id + ".mkv";
             item["MediaSources"] = new[] { new { Path = "/media/" + id + ".mkv", Size = 123456789L, Name = "HD" } };
             if (kind == "Episode")

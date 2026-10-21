@@ -64,7 +64,10 @@ public sealed class SynchronizationController(BackgroundOperations operations, I
                 connection.Error,
                 lastRun = latest.TryGetValue(connection.Id, out var run) ? Summary(run) : null
             }),
-            history = result with { Items = [.. result.Items.Select(Summary)] }
+            history = result with
+            {
+                Items = [.. result.Items.Select(Summary)]
+            }
         });
     }
 

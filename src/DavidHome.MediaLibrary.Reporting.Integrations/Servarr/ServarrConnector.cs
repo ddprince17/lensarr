@@ -20,7 +20,10 @@ public sealed class ServarrConnector(PlatformHttp http, ProviderKind kind) : Pla
 
     /// <inheritdoc />
     public override async Task<ConnectorSnapshot> ReadAsync(Connection c, DateTimeOffset? since, CancellationToken ct) =>
-        new() { Probe = await ProbeAsync(c, ct).ConfigureAwait(false) };
+        new()
+        {
+            Probe = await ProbeAsync(c, ct).ConfigureAwait(false)
+        };
 
     /// <inheritdoc />
     public override async Task UnmonitorAsync(Connection c, SourceItem item, CancellationToken ct)

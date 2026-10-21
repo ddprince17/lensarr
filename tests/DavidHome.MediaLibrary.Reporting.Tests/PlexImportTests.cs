@@ -16,7 +16,12 @@ public sealed class PlexImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var connection = fixture.Connection("plex") with { LastSuccessfulSync = null, SecretCiphertext = "server-token", PlexAccountSecretCiphertext = "owner-token" };
+        var connection = fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null,
+            SecretCiphertext = "server-token",
+            PlexAccountSecretCiphertext = "owner-token"
+        };
         await fixture.Store.WriteAsync(connection);
         var starts = new List<int>();
         using var handler = new ResponseHandler(request =>
@@ -68,7 +73,10 @@ public sealed class PlexImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var connection = fixture.Connection("plex") with { SecretCiphertext = "token" };
+        var connection = fixture.Connection("plex") with
+        {
+            SecretCiphertext = "token"
+        };
         await fixture.Store.WriteAsync(connection);
         var floors = new List<string>();
         using var handler = new ResponseHandler(request =>
@@ -95,7 +103,11 @@ public sealed class PlexImportTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { LastSuccessfulSync = null, SecretCiphertext = "private-token" });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            LastSuccessfulSync = null,
+            SecretCiphertext = "private-token"
+        });
         using var handler = new TestHttpHandler((request, _) => Task.FromResult(new HttpResponseMessage(request.RequestUri!.Host == "plex.tv" ? HttpStatusCode.Unauthorized : HttpStatusCode.OK)
         {
             Content = new StringContent(request.RequestUri.Host == "plex.tv" ? "private-token" : PlexImportPayloads.Read(request), Encoding.UTF8, "application/json")

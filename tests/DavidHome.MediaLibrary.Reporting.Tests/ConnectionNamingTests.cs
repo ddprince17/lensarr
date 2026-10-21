@@ -22,8 +22,14 @@ public sealed class ConnectionNamingTests
 
         await Task.WhenAll(
             controller.SaveConnectionAsync("first", omitted, default),
-            controller.SaveConnectionAsync("second", omitted with { Name = "  " }, default),
-            controller.SaveConnectionAsync("third", omitted with { Name = null }, default));
+            controller.SaveConnectionAsync("second", omitted with
+            {
+                Name = "  "
+            }, default),
+            controller.SaveConnectionAsync("third", omitted with
+            {
+                Name = null
+            }, default));
 
         var saved = await fixture.Store.ReadAllAsync<Connection>();
         CollectionAssert.AreEquivalent(new[] { "Plex", "Plex 2", "Plex 3" }, saved.Select(x => x.Name).ToArray());
@@ -40,8 +46,14 @@ public sealed class ConnectionNamingTests
         var input = new ConnectionInput(ProviderKind.Plex, "", "http://local.test", null, false, null, [], [], null, false, false, false);
 
         await controller.SaveConnectionAsync("editable", input, default);
-        await controller.SaveConnectionAsync("editable", input with { Name = " " }, default);
-        await controller.SaveConnectionAsync("jellyfin", input with { Kind = ProviderKind.Jellyfin }, default);
+        await controller.SaveConnectionAsync("editable", input with
+        {
+            Name = " "
+        }, default);
+        await controller.SaveConnectionAsync("jellyfin", input with
+        {
+            Kind = ProviderKind.Jellyfin
+        }, default);
 
         Assert.AreEqual("Plex 2", (await fixture.Store.ReadAsync<Connection>("editable"))!.Name);
         Assert.AreEqual("Jellyfin", (await fixture.Store.ReadAsync<Connection>("jellyfin"))!.Name);

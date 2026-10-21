@@ -81,11 +81,20 @@ public sealed class PersonAccountTests
     {
         await using var fixture = new TestFixture();
         await InitializeAsync(fixture);
-        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<Person>("original"))! with { MergedIntoId = "destination" });
+        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<Person>("original"))! with
+        {
+            MergedIntoId = "destination"
+        });
         var detachedPersonId = detachAlias ? "original" : "destination";
         var remainingPersonId = detachAlias ? "destination" : "original";
-        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<ExternalUser>("account"))! with { PersonId = detachedPersonId });
-        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<ExternalUser>("other-account"))! with { PersonId = remainingPersonId });
+        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<ExternalUser>("account"))! with
+        {
+            PersonId = detachedPersonId
+        });
+        await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<ExternalUser>("other-account"))! with
+        {
+            PersonId = remainingPersonId
+        });
         var links = new PersonAccountService(fixture.Store, fixture.Gate);
 
         var separate = await links.UnlinkAsync("account", "destination", "admin", default);
@@ -106,7 +115,10 @@ public sealed class PersonAccountTests
         {
             await fixture.Store.WriteAsync(new Person { Id = "alias", Name = "Merged", MergedIntoId = "destination" });
         }
-        var account = (await fixture.Store.ReadAsync<ExternalUser>("account"))! with { PersonId = mergedAlias ? "alias" : "destination" };
+        var account = (await fixture.Store.ReadAsync<ExternalUser>("account"))! with
+        {
+            PersonId = mergedAlias ? "alias" : "destination"
+        };
         await fixture.Store.WriteAsync(account);
         var peopleCount = (await fixture.Store.ReadAllAsync<Person>()).Length;
         var links = new PersonAccountService(fixture.Store, fixture.Gate);

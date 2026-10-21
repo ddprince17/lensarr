@@ -36,7 +36,10 @@ public sealed class AuthController(AccountService accounts, IAntiforgery antifor
         return Ok(new
         {
             authenticated = HttpContext.User.Identity?.IsAuthenticated ?? false,
-            setupRequired = (await listings.ReadAsync<LocalAccount>(new() { PageSize = 1 }, cancellationToken: ct)).Items.Length == 0,
+            setupRequired = (await listings.ReadAsync<LocalAccount>(new()
+            {
+                PageSize = 1
+            }, cancellationToken: ct)).Items.Length == 0,
             username = HttpContext.User.Identity?.Name,
             role = IsAdministrator ? "admin" : "viewer",
             personId = await _accounts.PersonIdAsync(HttpContext, ct),
@@ -56,7 +59,10 @@ public sealed class AuthController(AccountService accounts, IAntiforgery antifor
     {
         var account = await _accounts.SetupAsync(input.Username, input.Password, ct);
         await AccountService.SignInAsync(HttpContext, account);
-        return Ok(new { username = account.Username });
+        return Ok(new
+        {
+            username = account.Username
+        });
     }
 
     /// <summary>Authenticates a local account and issues the session cookie.</summary>
@@ -70,7 +76,10 @@ public sealed class AuthController(AccountService accounts, IAntiforgery antifor
     {
         var account = await _accounts.LoginAsync(input.Username, input.Password, ct);
         await AccountService.SignInAsync(HttpContext, account);
-        return Ok(new { username = account.Username });
+        return Ok(new
+        {
+            username = account.Username
+        });
     }
 
     /// <summary>Ends the current authenticated session.</summary>

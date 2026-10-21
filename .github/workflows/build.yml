@@ -52,6 +52,7 @@ jobs:
       - name: Check file organization and formatting
         run: |
           python3 scripts/check-file-organization.py
+          dotnet format style DavidHome.MediaLibrary.Reporting.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
           dotnet format whitespace DavidHome.MediaLibrary.Reporting.sln --no-restore --verify-no-changes
       - name: Publish web host
         run: dotnet publish src/DavidHome.MediaLibrary.Reporting --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true

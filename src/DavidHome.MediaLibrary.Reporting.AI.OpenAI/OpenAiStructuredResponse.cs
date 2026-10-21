@@ -30,20 +30,47 @@ internal sealed class OpenAiStructuredResponse(HttpClient client, ISecretProtect
             max_output_tokens = maximumOutputTokens,
             instructions,
             input,
-            text = new { format = new { type = "json_schema", name = schemaName, strict = true, schema } }
+            text = new
+            {
+                format = new
+                {
+                    type = "json_schema",
+                    name = schemaName,
+                    strict = true,
+                    schema
+                }
+            }
         }, options: ModelJson.Options);
         using var response = await _client.SendAsync(request, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
+        {
             throw new ReportingException($"OpenAI returned HTTP {(int)response.StatusCode}. Verify the model, credential and account limits.", 502);
+        }
+
         var result = await ReadAsync(response.Content, ct).ConfigureAwait(false);
-        if (result.Status != "completed") throw new ReportingException("OpenAI did not complete the proposal. No exception was saved.", 502);
+        if (result.Status != "completed")
+        {
+            throw new ReportingException("OpenAI did not complete the proposal. No exception was saved.", 502);
+        }
+
         foreach (var output in result.Output ?? [])
         {
-            if (output is null) throw new ReportingException("OpenAI returned invalid output. No exception was saved.", 502);
+            if (output is null)
+            {
+                throw new ReportingException("OpenAI returned invalid output. No exception was saved.", 502);
+            }
+
             foreach (var part in output.Content ?? [])
             {
-                if (part is null || part.Type == "refusal") throw new ReportingException("OpenAI declined or returned invalid content. No exception was saved.", 502);
-                if (part.Type == "output_text") return Deserialize<T>(part.Text);
+                if (part is null || part.Type == "refusal")
+                {
+                    throw new ReportingException("OpenAI declined or returned invalid content. No exception was saved.", 502);
+                }
+
+                if (part.Type == "output_text")
+                {
+                    return Deserialize<T>(part.Text);
+                }
             }
         }
         throw new ReportingException("OpenAI returned no usable proposal. No exception was saved.", 502);
@@ -52,7 +79,9 @@ internal sealed class OpenAiStructuredResponse(HttpClient client, ISecretProtect
     internal static void Validate(AppSettings settings)
     {
         if (!settings.AiEnabled || string.IsNullOrWhiteSpace(settings.AiModel) || string.IsNullOrWhiteSpace(settings.AiKeyCiphertext))
+        {
             throw new ReportingException("Enable OpenAI and configure its model and API key in settings.");
+        }
     }
 
     private static async Task<OpenAiResponse> ReadAsync(HttpContent content, CancellationToken ct)
@@ -62,16 +91,26 @@ internal sealed class OpenAiStructuredResponse(HttpClient client, ISecretProtect
             return await content.ReadFromJsonAsync<OpenAiResponse>(Options, ct).ConfigureAwait(false) ??
                 throw new ReportingException("OpenAI returned an empty response. No exception was saved.", 502);
         }
-        catch (JsonException error) { throw new ReportingException("OpenAI returned an incompatible response. No exception was saved.", 502, error); }
+        catch (JsonException error)
+        {
+            throw new ReportingException("OpenAI returned an incompatible response. No exception was saved.", 502, error);
+        }
     }
 
     private static T Deserialize<T>(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) throw new ReportingException("OpenAI returned an empty proposal. No exception was saved.", 502);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ReportingException("OpenAI returned an empty proposal. No exception was saved.", 502);
+        }
+
         try
         {
             return JsonSerializer.Deserialize<T>(text, Options) ?? throw new ReportingException("OpenAI returned an empty proposal. No exception was saved.", 502);
         }
-        catch (JsonException error) { throw new ReportingException("OpenAI returned an incompatible proposal. No exception was saved.", 502, error); }
+        catch (JsonException error)
+        {
+            throw new ReportingException("OpenAI returned an incompatible proposal. No exception was saved.", 502, error);
+        }
     }
 }

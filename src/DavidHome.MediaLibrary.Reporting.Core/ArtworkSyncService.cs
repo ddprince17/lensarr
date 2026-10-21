@@ -34,9 +34,19 @@ public sealed class ArtworkSyncService(IArtworkCache cache)
             {
                 var result = await _cache.UpdateAsync(entry.Key, connection, entry.Reference, token).ConfigureAwait(false);
                 entry.Apply(result.Image);
-                if (result.Downloaded) Interlocked.Increment(ref downloaded);
-                else if (result.Image is not null) Interlocked.Increment(ref reused);
-                if (result.Warning is not null) Interlocked.Increment(ref failed);
+                if (result.Downloaded)
+                {
+                    Interlocked.Increment(ref downloaded);
+                }
+                else if (result.Image is not null)
+                {
+                    Interlocked.Increment(ref reused);
+                }
+
+                if (result.Warning is not null)
+                {
+                    Interlocked.Increment(ref failed);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ReportingException or HttpRequestException ||
                 error is OperationCanceledException && !token.IsCancellationRequested)

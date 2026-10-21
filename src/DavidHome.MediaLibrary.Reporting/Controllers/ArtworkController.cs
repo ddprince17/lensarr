@@ -28,9 +28,17 @@ public sealed class ArtworkController(IReportingQueries queries, AccountService 
     {
         var personId = IsAdministrator ? null : await _accounts.PersonIdAsync(HttpContext, ct);
         var allowed = await queries.CanReadArtworkAsync(key, personId, IsAdministrator, ct);
-        if (!allowed) return NotFound();
+        if (!allowed)
+        {
+            return NotFound();
+        }
+
         var image = await _files.OpenAsync(key, ct);
-        if (image is null) return NotFound();
+        if (image is null)
+        {
+            return NotFound();
+        }
+
         Response.Headers.CacheControl = "private, max-age=86400";
         return File(image.Value.Content, image.Value.Entry.ContentType, image.Value.Entry.DownloadedAt,
             new EntityTagHeaderValue('"' + image.Value.Entry.Image.Hash + '"'));

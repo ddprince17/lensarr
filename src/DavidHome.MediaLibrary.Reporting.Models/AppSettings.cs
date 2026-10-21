@@ -4,7 +4,10 @@ namespace DavidHome.MediaLibrary.Reporting.Models;
 public record AppSettings : Entity
 {
     /// <summary>Creates editable application defaults with the singleton settings document identifier.</summary>
-    public AppSettings() { Id = "settings"; }
+    public AppSettings()
+    {
+        Id = "settings";
+    }
     /// <summary>The interval between complete provider synchronization attempts.</summary>
     public int SyncMinutes { get; set; } = 60;
     /// <summary>The active viewing threshold for a qualified session play.</summary>

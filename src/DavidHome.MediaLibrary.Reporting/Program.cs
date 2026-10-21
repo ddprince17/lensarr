@@ -55,7 +55,10 @@ builder.Services.AddControllersWithViews().AddJsonOptions(o =>
     o.JsonSerializerOptions.RespectNullableAnnotations = true;
     o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase));
 }).ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = _ =>
-    new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new { error = "The request has invalid or missing fields." }));
+    new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new
+    {
+        error = "The request has invalid or missing fields."
+    }));
 builder.Services.AddScoped<IReportRenderer, RazorReportRenderer>();
 builder.Services.AddProblemDetails();
 builder.Services.AddApiVersioning(o =>
@@ -126,17 +129,26 @@ app.Use(async (context, next) =>
     catch (AntiforgeryValidationException)
     {
         context.Response.StatusCode = 400;
-        await context.Response.WriteAsJsonAsync(new { error = "Security token expired. Refresh the page and try again." });
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "Security token expired. Refresh the page and try again."
+        });
     }
     catch (ReportingException ex)
     {
         context.Response.StatusCode = ex.StatusCode;
-        await context.Response.WriteAsJsonAsync(new { error = ex.Message });
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = ex.Message
+        });
     }
     catch (BadHttpRequestException ex)
     {
         context.Response.StatusCode = ex.StatusCode;
-        await context.Response.WriteAsJsonAsync(new { error = "The request has invalid or missing fields." });
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "The request has invalid or missing fields."
+        });
     }
     catch (Exception ex) when (!context.Response.HasStarted && ex is not OperationCanceledException)
     {
@@ -144,7 +156,11 @@ app.Use(async (context, next) =>
         app.Logger.LogError("Request failed ({ExceptionType}), trace {TraceId}. {StackTrace}",
             ex.GetType().Name, context.TraceIdentifier, ex.StackTrace);
         context.Response.StatusCode = 500;
-        await context.Response.WriteAsJsonAsync(new { error = "The operation failed. Check configuration and connection health.", traceId = context.TraceIdentifier });
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "The operation failed. Check configuration and connection health.",
+            traceId = context.TraceIdentifier
+        });
     }
 });
 app.UseAuthentication();

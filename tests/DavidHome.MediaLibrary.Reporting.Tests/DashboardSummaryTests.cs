@@ -20,7 +20,9 @@ public sealed class DashboardSummaryTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         var movies = Enumerable.Range(1, 3).Select(index => fixture.Movie("plex", index.ToString(), index.ToString()) with
-        { Files = [new($"/movies/{index}/movie.mkv", 1000)] }).ToArray();
+        {
+            Files = [new($"/movies/{index}/movie.mkv", 1000)]
+        }).ToArray();
         await fixture.SeedAsync(movies);
         await fixture.Store.WriteManyAsync(movies.Select(movie => new UsageCounter
         {
@@ -39,7 +41,9 @@ public sealed class DashboardSummaryTests
             Targets = [new() { ItemKey = snapshot.Titles[1].Key, Status = TargetStatus.Uncertain }]
         });
         var store = new FaultingReportingStore(fixture.Store)
-        { ForbiddenReads = [typeof(SourceItem), typeof(UsageCounter), typeof(PlayEvent), typeof(Connection), typeof(ContentIdentity)] };
+        {
+            ForbiddenReads = [typeof(SourceItem), typeof(UsageCounter), typeof(PlayEvent), typeof(Connection), typeof(ContentIdentity)]
+        };
         var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false));
         var summary = await cleanup.SummarizeAsync(snapshot, new(), fixture.Now, default);
         var preview = (await fixture.Cleanup.PreviewAsync(new())).Where(candidate => candidate.Eligible).ToArray();
@@ -59,15 +63,22 @@ public sealed class DashboardSummaryTests
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         await fixture.SeedAsync(fixture.Movie("plex"));
         var store = new FaultingReportingStore(fixture.Store)
-        { ForbiddenReads = allowed ? [] : [typeof(KeepRequest), typeof(CleanupBatch)] };
+        {
+            ForbiddenReads = allowed ? [] : [typeof(KeepRequest), typeof(CleanupBatch)]
+        };
         var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false));
         var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
         var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, cleanup)
-        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test")) } } };
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test")) } }
+        };
 
         var response = (OkObjectResult)await controller.DashboardAsync(30, default);
         var json = JsonSerializer.SerializeToElement(response.Value, ModelJson.Options);
         Assert.AreEqual(allowed ? JsonValueKind.Object : JsonValueKind.Null, json.GetProperty("cleanupSummary").ValueKind);
-        if (allowed) Assert.AreEqual(0, json.GetProperty("cleanupSummary").GetProperty("eligibleTitles").GetInt32());
+        if (allowed)
+        {
+            Assert.AreEqual(0, json.GetProperty("cleanupSummary").GetProperty("eligibleTitles").GetInt32());
+        }
     }
 }

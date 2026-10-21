@@ -38,7 +38,12 @@ public sealed class CleanupController(OperationGate gate, IReportingStore store,
         return Ok(new
         {
             items = page.Items.Select(candidate => new
-            { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings }),
+            {
+                item = ApiResponseMapping.TitleDto(candidate.Metrics, true),
+                candidate.Eligible,
+                candidate.Reasons,
+                candidate.Warnings
+            }),
             page.HasMore,
             page.NextCursor,
             page.PageSize

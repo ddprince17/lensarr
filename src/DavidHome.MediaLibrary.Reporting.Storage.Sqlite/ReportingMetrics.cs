@@ -17,10 +17,25 @@ internal static class ReportingMetrics
         var primary = person && Number(reader, "plex_primary") > 0;
         var measured = person ? Number(reader, "measured_n") : known;
         var parts = new List<string>();
-        if (primary) parts.Add(measured > 0 ? "Plex server totals and measured sessions on other servers" : "Plex server totals (all time)");
-        else if (known > 0) parts.Add("Measured sessions");
-        if (runtime > 0) parts.Add("Runtime estimates (full viewing assumed)");
-        if (activity > 0) parts.Add("Jellyfin playback activity estimates (elapsed time; includes pauses)");
+        if (primary)
+        {
+            parts.Add(measured > 0 ? "Plex server totals and measured sessions on other servers" : "Plex server totals (all time)");
+        }
+        else if (known > 0)
+        {
+            parts.Add("Measured sessions");
+        }
+
+        if (runtime > 0)
+        {
+            parts.Add("Runtime estimates (full viewing assumed)");
+        }
+
+        if (activity > 0)
+        {
+            parts.Add("Jellyfin playback activity estimates (elapsed time; includes pauses)");
+        }
+
         return new WatchTimeMetrics
         {
             Hours = known + runtime + activity > 0 ? (Hours(reader, "known") ?? 0) + (Hours(reader, "runtime") ?? 0) + (Hours(reader, "activity") ?? 0) : null,

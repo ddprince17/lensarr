@@ -68,15 +68,27 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
         {
             return await ReuseAsync(cached, reference.Revision, ct).ConfigureAwait(false);
         }
-        if (!response.IsSuccessStatusCode) throw new PlatformResponseException(response.StatusCode);
-        if (response.Content.Headers.ContentLength > MaximumBytes) throw new ReportingException("Artwork exceeds the supported image size.");
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new PlatformResponseException(response.StatusCode);
+        }
+
+        if (response.Content.Headers.ContentLength > MaximumBytes)
+        {
+            throw new ReportingException("Artwork exceeds the supported image size.");
+        }
+
         await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var output = new MemoryStream();
         var block = new byte[65536];
         int read;
         while ((read = await input.ReadAsync(block, ct).ConfigureAwait(false)) > 0)
         {
-            if (output.Length + read > MaximumBytes) throw new ReportingException("Artwork exceeds the supported image size.");
+            if (output.Length + read > MaximumBytes)
+            {
+                throw new ReportingException("Artwork exceeds the supported image size.");
+            }
+
             await output.WriteAsync(block.AsMemory(0, read), ct).ConfigureAwait(false);
         }
         var bytes = output.ToArray();
@@ -97,7 +109,14 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
 
     private async Task<(CachedImage? Image, bool Downloaded, string? Warning)> ReuseAsync(ArtworkCacheEntry cached, string? revision, CancellationToken ct)
     {
-        if (revision != cached.Revision) await _files.SaveAsync(cached with { Revision = revision }, null, ct).ConfigureAwait(false);
+        if (revision != cached.Revision)
+        {
+            await _files.SaveAsync(cached with
+            {
+                Revision = revision
+            }, null, ct).ConfigureAwait(false);
+        }
+
         return (cached.Image, false, null);
     }
 
@@ -107,9 +126,16 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
         for (var redirects = 0; redirects <= 3; redirects++)
         {
             if (location.Scheme is not ("http" or "https") || location.UserInfo.Length > 0)
+            {
                 throw new ReportingException("Unsupported artwork redirect location.");
+            }
+
             var authenticated = origin.Scheme == location.Scheme && origin.Authority == location.Authority;
-            if (!authenticated && !PublicImageLocation(location)) throw new ReportingException("Unsupported external artwork location.");
+            if (!authenticated && !PublicImageLocation(location))
+            {
+                throw new ReportingException("Unsupported external artwork location.");
+            }
+
             using var request = new HttpRequestMessage(method, location);
             request.Headers.Accept.ParseAdd("image/avif,image/webp,image/png,image/jpeg,image/gif");
             if (authenticated)
@@ -125,8 +151,16 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
                     request.Headers.TryAddWithoutValidation(header, secret);
                 }
             }
-            if (cached?.EntityTag is string tag && EntityTagHeaderValue.TryParse(tag, out var entityTag)) request.Headers.IfNoneMatch.Add(entityTag);
-            if (cached?.LastModified is DateTimeOffset modified) request.Headers.IfModifiedSince = modified;
+            if (cached?.EntityTag is string tag && EntityTagHeaderValue.TryParse(tag, out var entityTag))
+            {
+                request.Headers.IfNoneMatch.Add(entityTag);
+            }
+
+            if (cached?.LastModified is DateTimeOffset modified)
+            {
+                request.Headers.IfModifiedSince = modified;
+            }
+
             var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and <= 399 && response.StatusCode != HttpStatusCode.NotModified && response.Headers.Location is Uri next)
             {
@@ -145,7 +179,10 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
         var origin = new Uri(connection.BaseUrl.TrimEnd('/') + "/");
         var valueWithoutRoot = reference.Url.StartsWith('/') ? reference.Url.TrimStart('/') : reference.Url;
         if (!Uri.TryCreate(origin, valueWithoutRoot, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
+        {
             throw new ReportingException("Invalid artwork location.");
+        }
+
         return uri;
     }
 
@@ -154,19 +191,47 @@ public sealed class ArtworkHttpClient(HttpClient http, ISecretProtector secrets,
 
     private static bool? Unchanged(HttpResponseMessage response, ArtworkCacheEntry cached)
     {
-        if (response.Headers.ETag is { } tag && cached.EntityTag is not null) return tag.ToString() == cached.EntityTag;
-        if (response.Content.Headers.LastModified is DateTimeOffset date && cached.LastModified is DateTimeOffset previous) return date == previous;
+        if (response.Headers.ETag is { } tag && cached.EntityTag is not null)
+        {
+            return tag.ToString() == cached.EntityTag;
+        }
+
+        if (response.Content.Headers.LastModified is DateTimeOffset date && cached.LastModified is DateTimeOffset previous)
+        {
+            return date == previous;
+        }
+
         return null;
     }
 
     private static string? ContentType(byte[] bytes)
     {
         var data = bytes.AsSpan();
-        if (data.StartsWith(new byte[] { 0xff, 0xd8, 0xff })) return "image/jpeg";
-        if (data.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return "image/png";
-        if (data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8)) return "image/gif";
-        if (data.Length >= 12 && data[..4].SequenceEqual("RIFF"u8) && data[8..12].SequenceEqual("WEBP"u8)) return "image/webp";
-        if (data.Length >= 12 && data[4..8].SequenceEqual("ftyp"u8) && (data[8..12].SequenceEqual("avif"u8) || data[8..12].SequenceEqual("avis"u8))) return "image/avif";
+        if (data.StartsWith(new byte[] { 0xff, 0xd8, 0xff }))
+        {
+            return "image/jpeg";
+        }
+
+        if (data.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+        {
+            return "image/png";
+        }
+
+        if (data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8))
+        {
+            return "image/gif";
+        }
+
+        if (data.Length >= 12 && data[..4].SequenceEqual("RIFF"u8) && data[8..12].SequenceEqual("WEBP"u8))
+        {
+            return "image/webp";
+        }
+
+        if (data.Length >= 12 && data[4..8].SequenceEqual("ftyp"u8) && (data[8..12].SequenceEqual("avif"u8) || data[8..12].SequenceEqual("avis"u8)))
+        {
+            return "image/avif";
+        }
+
         return null;
     }
 }

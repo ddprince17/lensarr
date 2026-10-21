@@ -51,7 +51,14 @@ public sealed class StatusController(
             lastSuccessfulSync = connections.Where(connection => connection.Enabled).Select(connection => connection.LastSuccessfulSync).Max(),
             error = IsAdministrator ? jobs.LastError : null,
             connections = connections.Select(x => new
-            { x.Id, x.Name, x.Kind, x.Enabled, x.LastSuccessfulSync, error = IsAdministrator ? x.Error : null })
+            {
+                x.Id,
+                x.Name,
+                x.Kind,
+                x.Enabled,
+                x.LastSuccessfulSync,
+                error = IsAdministrator ? x.Error : null
+            })
         });
     }
 }

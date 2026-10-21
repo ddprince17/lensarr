@@ -49,7 +49,10 @@ public sealed class CleanupHistoryTests
         await using var fixture = new TestFixture();
         await InitializeAsync(fixture);
         var connection = (await fixture.Store.ReadAsync<Connection>("media"))!;
-        await fixture.Store.WriteAsync(connection with { HistoryReliableSince = fixture.Now.AddDays(-30) });
+        await fixture.Store.WriteAsync(connection with
+        {
+            HistoryReliableSince = fixture.Now.AddDays(-30)
+        });
 
         var candidate = (await fixture.Cleanup.PreviewAsync(new())).Single();
 
@@ -107,7 +110,10 @@ public sealed class CleanupHistoryTests
         await using var fixture = new TestFixture();
         await InitializeAsync(fixture, estimates: true);
         await fixture.Store.WriteAsync(fixture.Connection("tautulli", ProviderKind.Tautulli) with
-        { MediaServerConnectionId = "media", DetailedHistoryFrom = fixture.Now.AddYears(-3) });
+        {
+            MediaServerConnectionId = "media",
+            DetailedHistoryFrom = fixture.Now.AddYears(-3)
+        });
         var detailed = new PlayEvent
         {
             Id = "detailed",
@@ -130,7 +136,10 @@ public sealed class CleanupHistoryTests
         Assert.AreEqual(0, recent.Metrics.NativeHistoryPlays);
         Assert.AreEqual(0, recent.Metrics.WatchTime.EstimatedPlays);
 
-        await fixture.Store.WriteAsync(detailed with { StartedAt = fixture.Now.AddDays(-400) });
+        await fixture.Store.WriteAsync(detailed with
+        {
+            StartedAt = fixture.Now.AddDays(-400)
+        });
         var inactive = (await fixture.Cleanup.PreviewAsync(new())).Single();
         Assert.IsTrue(inactive.Eligible);
         Assert.AreEqual(0, inactive.Warnings.Length);
@@ -166,8 +175,15 @@ public sealed class CleanupHistoryTests
     private static async Task InitializeAsync(TestFixture fixture, ProviderKind kind = ProviderKind.Plex, bool estimates = false, bool played = true)
     {
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("media", kind) with { HistoryReliableSince = null, EstimateWatchTime = estimates });
-        var item = fixture.Movie("media") with { RuntimeSeconds = 7200 };
+        await fixture.Store.WriteAsync(fixture.Connection("media", kind) with
+        {
+            HistoryReliableSince = null,
+            EstimateWatchTime = estimates
+        });
+        var item = fixture.Movie("media") with
+        {
+            RuntimeSeconds = 7200
+        };
         await fixture.SeedAsync(item);
         if (played)
         {

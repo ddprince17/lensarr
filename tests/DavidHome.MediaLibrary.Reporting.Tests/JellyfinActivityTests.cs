@@ -26,7 +26,10 @@ public sealed class JellyfinActivityTests
             Entry(index * 2 + 2, "VideoPlaybackStopped", Started.AddMinutes(index * 10 + 1))
         }).ToArray();
         fixture.OverrideResponse = request => ActivityPage(request, entries, substringFilter);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
 
         Assert.AreEqual(10, snapshot.Events.Count);
         Assert.AreEqual(600d, snapshot.Events.Sum(play => play.ActivityEstimatedSeconds));
@@ -49,7 +52,10 @@ public sealed class JellyfinActivityTests
         using var fixture = new JellyfinImportFixture();
         fixture.OverrideResponse = request => ActivityPage(request,
             [Entry(1, "VideoPlayback", Started), Entry(2, "VideoPlaybackStopped", Started.AddSeconds(elapsed))]);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.AreEqual(expected, snapshot.Events.Single().ActivityEstimatedSeconds);
         Assert.IsNull(snapshot.Events.Single().ActiveSeconds);
     }
@@ -69,7 +75,10 @@ public sealed class JellyfinActivityTests
             Entry(7, "VideoPlaybackStopped", Started.AddHours(1).AddMinutes(5)),
             Entry(8, "VideoPlayback", Started.AddHours(2))
         ]);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.AreEqual(4, snapshot.Events.Count);
         Assert.AreEqual(1, snapshot.Events.Count(play => play.ActivityEstimatedSeconds.HasValue));
         Assert.AreEqual(300d, snapshot.Events.Sum(play => play.ActivityEstimatedSeconds));
@@ -88,7 +97,10 @@ public sealed class JellyfinActivityTests
             Entry(4, "SessionEnded", Started.AddHours(2), item: null),
             Entry(5, "UserDataSaved", Started.AddMinutes(6))
         ], ignoreFilters: true);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.AreEqual(1, snapshot.Events.Count);
         Assert.AreEqual(300d, snapshot.Events.Single().ActivityEstimatedSeconds);
     }
@@ -109,7 +121,10 @@ public sealed class JellyfinActivityTests
             Entry(8, "VideoPlaybackStopped", Started.AddHours(2), item: "deleted"),
             Entry(9, "VideoPlayback", Started.AddHours(1), user: null)
         ]);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.AreEqual(1, snapshot.Events.Count);
         Assert.AreEqual(300d, snapshot.Events.Single().ActivityEstimatedSeconds);
     }
@@ -121,10 +136,18 @@ public sealed class JellyfinActivityTests
         var old = Started.AddYears(-2);
         fixture.OverrideResponse = request => ActivityPage(request,
             [Entry(1, "VideoPlayback", old), Entry(2, "VideoPlaybackStopped", old.AddMinutes(5))]);
-        var connection = fixture.Connection with { ImportPlaybackReporting = false, PlaybackHistoryVersion = 1, LastSuccessfulSync = DateTimeOffset.UtcNow };
+        var connection = fixture.Connection with
+        {
+            ImportPlaybackReporting = false,
+            PlaybackHistoryVersion = 1,
+            LastSuccessfulSync = DateTimeOffset.UtcNow
+        };
         var first = await fixture.Connector.ReadAsync(connection, Started, default);
         Assert.AreEqual(old, first.Events.Single().StartedAt);
-        var second = await fixture.Connector.ReadAsync(connection with { ActivityHistoryVersion = first.ActivityHistoryVersion!.Value }, Started, default);
+        var second = await fixture.Connector.ReadAsync(connection with
+        {
+            ActivityHistoryVersion = first.ActivityHistoryVersion!.Value
+        }, Started, default);
         Assert.AreEqual(0, second.Events.Count);
         var requests = fixture.Requests.Where(uri => uri.AbsolutePath.EndsWith("/Entries")).ToArray();
         var lastFrom = DateTimeOffset.Parse(QueryHelpers.ParseQuery(requests[^1].Query)["minDate"].ToString(), CultureInfo.InvariantCulture);
@@ -137,7 +160,11 @@ public sealed class JellyfinActivityTests
         await using var stored = new TestFixture();
         using var fixture = new JellyfinImportFixture();
         await stored.InitializeAsync();
-        await stored.Store.WriteAsync(fixture.Connection with { ImportPlaybackReporting = false, EstimateWatchTime = true });
+        await stored.Store.WriteAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false,
+            EstimateWatchTime = true
+        });
         var entries = new List<JsonElement> { Entry(1, "VideoPlayback", Started) };
         fixture.OverrideResponse = request => ActivityPage(request, entries);
         var sync = new SyncService(stored.Store, stored.Catalog, stored.Gate, [fixture.Connector], new(false), stored.SyncStatus, stored.History);
@@ -165,7 +192,10 @@ public sealed class JellyfinActivityTests
         using var fixture = new JellyfinImportFixture();
         fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/Entries")
             ? new HttpResponseMessage((HttpStatusCode)status) : null;
-        var read = fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var read = fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         if (!optional)
         {
             await Assert.ThrowsExceptionAsync<PlatformResponseException>(() => read);
@@ -190,7 +220,11 @@ public sealed class JellyfinActivityTests
         await stored.InitializeAsync();
         var original = stored.Movie("jellyfin", "original");
         await stored.SeedAsync(original);
-        var connection = fixture.Connection with { ImportPlaybackReporting = false, LastSuccessfulSync = Started };
+        var connection = fixture.Connection with
+        {
+            ImportPlaybackReporting = false,
+            LastSuccessfulSync = Started
+        };
         await stored.Store.WriteAsync(connection);
         fixture.OverrideResponse = request => request.RequestUri!.AbsolutePath.EndsWith("/Entries")
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) } : null;
@@ -223,7 +257,10 @@ public sealed class JellyfinActivityTests
             Entry(index * 2 + 2, "VideoPlaybackStopped", Started.AddMinutes(index * 10 + 1))
         });
         fixture.OverrideResponse = request => ActivityPage(request, entries, omitTotals: true);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.AreEqual(3, snapshot.Events.Count);
         Assert.AreEqual(180d, snapshot.Events.Sum(play => play.ActivityEstimatedSeconds));
         Assert.AreEqual(7, fixture.Requests.Count(uri => uri.AbsolutePath.EndsWith("/Entries")));
@@ -239,9 +276,15 @@ public sealed class JellyfinActivityTests
                 ? new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = JsonContent.Create(new
-                    { Items = new[] { new { Id = "movie0", Type = "Movie", Name = "Unknown runtime" } }, TotalRecordCount = 1 })
+                    {
+                        Items = new[] { new { Id = "movie0", Type = "Movie", Name = "Unknown runtime" } },
+                        TotalRecordCount = 1
+                    })
                 } : null);
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
         Assert.IsNull(snapshot.Events.Single().RuntimeSeconds);
         Assert.AreEqual(300d, snapshot.Events.Single().ActivityEstimatedSeconds);
     }
@@ -255,11 +298,22 @@ public sealed class JellyfinActivityTests
         var active = 0;
         fixture.BeforeResponseAsync = async (request, ct) =>
         {
-            if (!request.RequestUri!.AbsolutePath.EndsWith("/Entries")) return;
-            if (Interlocked.Increment(ref active) == 2) started.TrySetResult();
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/Entries"))
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref active) == 2)
+            {
+                started.TrySetResult();
+            }
+
             await Task.Delay(Timeout.Infinite, ct);
         };
-        var connection = fixture.Connection with { ImportPlaybackReporting = false };
+        var connection = fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        };
         var read = fixture.Connector.ReadAsync(connection, null, cancellation.Token);
         try
         {
@@ -270,10 +324,16 @@ public sealed class JellyfinActivityTests
                 await read;
                 Assert.Fail("A cancelled activity import must not return a partial snapshot.");
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+
+            }
             Assert.AreEqual(0, fixture.ActiveRequests);
         }
-        finally { cancellation.Cancel(); }
+        finally
+        {
+            cancellation.Cancel();
+        }
         fixture.BeforeResponseAsync = null;
         Assert.AreEqual(1, (await fixture.Connector.ReadAsync(connection, null, default)).ActivityHistoryVersion);
     }
@@ -292,7 +352,11 @@ public sealed class JellyfinActivityTests
     private static HttpResponseMessage? ActivityPage(HttpRequestMessage request, IEnumerable<JsonElement> entries,
         bool substring = true, bool ignoreFilters = false, bool omitTotals = false)
     {
-        if (!request.RequestUri!.AbsolutePath.EndsWith("/Entries")) return null;
+        if (!request.RequestUri!.AbsolutePath.EndsWith("/Entries"))
+        {
+            return null;
+        }
+
         var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
         var type = query["type"].ToString();
         var from = DateTimeOffset.Parse(query["minDate"].ToString(), CultureInfo.InvariantCulture);

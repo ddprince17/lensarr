@@ -56,7 +56,11 @@ internal sealed class WatchTimeCalculator
             (false, true) => "Measured sessions",
             _ => "Duration unavailable"
         };
-        if (sessions.EstimatedPlays > 0) source = hasPlex ? source + " and " + sessions.Source : sessions.Source;
+        if (sessions.EstimatedPlays > 0)
+        {
+            source = hasPlex ? source + " and " + sessions.Source : sessions.Source;
+        }
+
         return sessions with
         {
             Hours = hasPlex || sessions.Hours.HasValue ? Hours(applicable.SelectMany(total => total.Users)) + (sessions.Hours ?? 0) : null,

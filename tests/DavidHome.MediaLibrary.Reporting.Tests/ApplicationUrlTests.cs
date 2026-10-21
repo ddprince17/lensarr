@@ -101,7 +101,10 @@ public sealed class ApplicationUrlTests
         var restored = Response(await editable.SettingsAsync(default));
         Assert.AreEqual("https://saved.example.test", restored.GetProperty("applicationUrl").GetString());
         Assert.IsFalse(restored.GetProperty("applicationUrlManaged").GetBoolean());
-        await editable.SaveSettingsAsync(input with { ApplicationUrl = "https://edited.example.test/" }, default);
+        await editable.SaveSettingsAsync(input with
+        {
+            ApplicationUrl = "https://edited.example.test/"
+        }, default);
         Assert.AreEqual("https://edited.example.test", (await fixture.Store.ReadAsync<AppSettings>("settings"))!.ApplicationUrl);
     }
 
@@ -148,7 +151,9 @@ public sealed class ApplicationUrlTests
 
     private static SettingsController Controller(TestFixture fixture, ReportingRuntime runtime) =>
         new(fixture.Gate, fixture.Store, fixture.Cleanup, new PlainSecrets(), runtime)
-        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
 
     private static JsonElement Response(IActionResult result) => JsonSerializer.SerializeToElement(((OkObjectResult)result).Value, ModelJson.Options);
 }

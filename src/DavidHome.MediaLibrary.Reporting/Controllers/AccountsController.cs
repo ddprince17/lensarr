@@ -42,9 +42,23 @@ public sealed class AccountsController(
         foreach (var account in page.Items)
         {
             var person = account.PersonId is null ? null : await _store.ReadAsync<Person>(account.PersonId, ct);
-            items.Add(new { account.Id, account.Username, account.Role, account.PersonId, account.Disabled, personName = person?.Name });
+            items.Add(new
+            {
+                account.Id,
+                account.Username,
+                account.Role,
+                account.PersonId,
+                account.Disabled,
+                personName = person?.Name
+            });
         }
-        return Ok(new { items, page.HasMore, page.NextCursor, page.PageSize });
+        return Ok(new
+        {
+            items,
+            page.HasMore,
+            page.NextCursor,
+            page.PageSize
+        });
     }
 
     /// <summary>Creates or updates an account while preserving an enabled administrator.</summary>

@@ -81,7 +81,10 @@ internal sealed class TestFixture : IAsyncDisposable
         Kind = MediaKind.Movie,
         Title = "A film",
         Year = 2020,
-        ProviderIds = new() { ["tmdb"] = tmdb },
+        ProviderIds = new()
+        {
+            ["tmdb"] = tmdb
+        },
         Genres = ["Drama"],
         Files = [new("/movies/film/movie.mkv", 1000)],
         SourceAddedAt = Now.AddYears(-3),
@@ -97,7 +100,11 @@ internal sealed class TestFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        Store.Dispose(); Gate.Dispose(); setupCache.Dispose(); accountClient.Dispose(); SqliteConnection.ClearAllPools();
+        Store.Dispose();
+        Gate.Dispose();
+        setupCache.Dispose();
+        accountClient.Dispose();
+        SqliteConnection.ClearAllPools();
         if (Directory.Exists(path))
         {
             Directory.Delete(path, true);

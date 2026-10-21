@@ -17,7 +17,11 @@ public sealed class SqliteReportingQueries : IReportingQueries
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         connectionString = new SqliteConnectionStringBuilder
-        { DataSource = path, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 30 }.ToString();
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            DefaultTimeout = 30
+        }.ToString();
     }
 
     /// <inheritdoc />
@@ -43,7 +47,10 @@ public sealed class SqliteReportingQueries : IReportingQueries
             _ => throw new ReportingException("Choose a valid people sort.")
         };
         if (request.Activity is not ("all" or "active" or "inactive") || request.Platform is { } platform && !Enum.IsDefined(platform))
+        {
             throw new ReportingException("Choose a valid activity and platform filter.");
+        }
+
         var cursor = new ListingCursor(request, "people:" + authorizedPersonId, order);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
@@ -73,8 +80,14 @@ public sealed class SqliteReportingQueries : IReportingQueries
         }, cancellationToken).ConfigureAwait(false);
         var enriched = new List<PersonMetrics>();
         foreach (var person in page.Items)
+        {
             enriched.Add(await EnrichPersonAsync(connection, transaction, person, request, cursor, cancellationToken).ConfigureAwait(false));
-        return page with { Items = [.. enriched] };
+        }
+
+        return page with
+        {
+            Items = [.. enriched]
+        };
     }
 
     /// <inheritdoc />
@@ -271,8 +284,15 @@ public sealed class SqliteReportingQueries : IReportingQueries
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 var title = JsonSerializer.Deserialize<CatalogTitle>(reader.GetString(0), ModelJson.Options)!;
-                if (title.Kind == MediaKind.Movie) movie = title.Title;
-                else series = title.Title;
+                if (title.Kind == MediaKind.Movie)
+                {
+                    movie = title.Title;
+                }
+                else
+                {
+                    series = title.Title;
+                }
+
                 fromEvents |= Convert.ToInt32(reader["watched"]) > 0;
             }
         }
@@ -317,7 +337,11 @@ public sealed class SqliteReportingQueries : IReportingQueries
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            if (items.Count == request.PageSize) { more = true; break; }
+            if (items.Count == request.PageSize)
+            {
+                more = true;
+                break;
+            }
             items.Add(map(reader));
             boundary = cursor.Boundary(reader);
         }
@@ -330,8 +354,13 @@ public sealed class SqliteReportingQueries : IReportingQueries
         try
         {
             await connection.OpenAsync(ct).ConfigureAwait(false);
-            await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false); return connection;
+            await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+            return connection;
         }
-        catch { await connection.DisposeAsync().ConfigureAwait(false); throw; }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 }

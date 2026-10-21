@@ -17,7 +17,11 @@ internal static class ReportingDb
         var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
         return command;
     }
 
@@ -35,7 +39,10 @@ internal static class ReportingDb
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var rows = new List<T>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
             rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), ModelJson.Options)!);
+        }
+
         return [.. rows];
     }
 
@@ -45,7 +52,11 @@ internal static class ReportingDb
         await using var command = Command(connection, transaction, sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var rows = new List<string>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false)) rows.Add(reader.GetString(0));
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            rows.Add(reader.GetString(0));
+        }
+
         return [.. rows];
     }
 

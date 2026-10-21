@@ -10,7 +10,11 @@ internal static class ReportingCleanup
     internal static async Task<CursorPage<CleanupCandidate>> ReadAsync(string connectionString, CleanupPolicy policy, ListingRequest request, CancellationToken ct)
     {
         CleanupService.Validate(policy);
-        if (request.Days is not null) throw new ReportingException("Cleanup uses all retained playback history.");
+        if (request.Days is not null)
+        {
+            throw new ReportingException("Cleanup uses all retained playback history.");
+        }
+
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
@@ -29,11 +33,19 @@ internal static class ReportingCleanup
         while (true)
         {
             var page = await SqliteReportingQueries.TitlesPageAsync(connection, transaction,
-                request with { PageSize = 100, Search = null }, cursor, ct).ConfigureAwait(false);
+                request with
+                {
+                    PageSize = 100,
+                    Search = null
+                }, cursor, ct).ConfigureAwait(false);
             foreach (var metric in page.Items)
             {
                 var title = metric.Item;
-                if (!policy.Kinds.Contains(title.Kind) || policy.LibraryIds.Length > 0 && !policy.LibraryIds.Intersect(title.LibraryIds).Any()) continue;
+                if (!policy.Kinds.Contains(title.Kind) || policy.LibraryIds.Length > 0 && !policy.LibraryIds.Intersect(title.LibraryIds).Any())
+                {
+                    continue;
+                }
+
                 var protections = await ReportingDb.ReadAsync<Protection>(connection, transaction, """
                     SELECT d.json FROM reporting_protections p JOIN documents d ON d.type='Protection' AND d.id=p.rule WHERE p.title=$id
                     """, ct, ("$id", title.Key)).ConfigureAwait(false);
@@ -49,18 +61,39 @@ internal static class ReportingCleanup
                     """, ct, ("$id", title.Key)).ConfigureAwait(false);
                 await using var overlap = ReportingDb.Command(connection, transaction, "SELECT partial_overlap FROM reporting_titles WHERE id=$id", ("$id", title.Key));
                 var partial = Convert.ToInt32(await overlap.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0;
-                var assessed = CleanupService.Assess(metric with { Item = title with { AssetKeys = duplicates } }, connections, protections,
+                var assessed = CleanupService.Assess(metric with
+                {
+                    Item = title with
+                    {
+                        AssetKeys = duplicates
+                    }
+                }, connections, protections,
                     settings, policy, keep, cursor.AsOf, [.. duplicates], uncertain, partial);
                 var search = request.Search?.Trim();
                 if (!request.ShowBlocked && !assessed.Eligible || !string.IsNullOrEmpty(search) &&
                     !string.Join(' ', new[] { title.Title, title.Year?.ToString(), title.Kind.ToString() }.Concat(assessed.Reasons).Concat(assessed.Warnings))
-                        .Contains(search, StringComparison.OrdinalIgnoreCase)) continue;
-                if (items.Count == request.PageSize) { more = true; break; }
+                        .Contains(search, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (items.Count == request.PageSize)
+                {
+                    more = true;
+                    break;
+                }
                 items.Add(assessed);
                 boundary = cursor.Encode([metric.LastPlayedAt is { } last ? ReportingDb.Date(last) : -1e100, title.EstimatedBytes ?? -1, title.Key]);
             }
-            if (more || !page.HasMore) break;
-            cursor = new ListingCursor(request with { Cursor = page.NextCursor }, scope, order);
+            if (more || !page.HasMore)
+            {
+                break;
+            }
+
+            cursor = new ListingCursor(request with
+            {
+                Cursor = page.NextCursor
+            }, scope, order);
         }
         return new([.. items], more, more ? boundary : null, request.PageSize);
     }

@@ -129,7 +129,10 @@ public sealed partial class AccountService(IReportingStore store, IPasswordHashe
         var current = account.PersonId;
         var visited = new HashSet<string>();
         while (visited.Add(current) && await _store.ReadAsync<Person>(current, ct) is { MergedIntoId: { } next })
+        {
             current = next;
+        }
+
         return current;
     }
 

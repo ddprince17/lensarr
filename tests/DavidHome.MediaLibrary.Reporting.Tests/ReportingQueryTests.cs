@@ -20,7 +20,11 @@ public sealed class ReportingQueryTests
         var seen = new HashSet<string>();
         do
         {
-            var page = await fixture.Queries.PeopleAsync(new() { PageSize = 3, Cursor = cursor });
+            var page = await fixture.Queries.PeopleAsync(new()
+            {
+                PageSize = 3,
+                Cursor = cursor
+            });
             Assert.IsTrue(page.Items.Length <= 3);
             foreach (var person in page.Items)
             {
@@ -33,9 +37,13 @@ public sealed class ReportingQueryTests
                 Assert.AreEqual(match.UniqueTitles, person.UniqueTitles);
             }
             cursor = page.NextCursor;
-        } while (cursor is not null);
+        }
+        while (cursor is not null);
         Assert.AreEqual(expected.Count, seen.Count);
-        var titles = await fixture.Queries.TitlesAsync(new() { PageSize = 20 });
+        var titles = await fixture.Queries.TitlesAsync(new()
+        {
+            PageSize = 20
+        });
         var expectedTitles = fixture.Analytics.Titles(snapshot, new(), DateTimeOffset.UtcNow).ToDictionary(title => title.Item.Key);
         Assert.AreEqual(expectedTitles.Count, titles.Items.Length);
         foreach (var title in titles.Items)
@@ -46,10 +54,17 @@ public sealed class ReportingQueryTests
             Assert.AreEqual(match.WatchHours, title.WatchHours);
             Assert.AreEqual(match.UniqueViewers, title.UniqueViewers);
         }
-        var activity = await fixture.Queries.ActivityAsync("person-0", new() { PageSize = 1 });
+        var activity = await fixture.Queries.ActivityAsync("person-0", new()
+        {
+            PageSize = 1
+        });
         Assert.AreEqual(1, activity.Items.Length);
         Assert.IsTrue(activity.HasMore);
-        var next = await fixture.Queries.ActivityAsync("person-0", new() { PageSize = 1, Cursor = activity.NextCursor });
+        var next = await fixture.Queries.ActivityAsync("person-0", new()
+        {
+            PageSize = 1,
+            Cursor = activity.NextCursor
+        });
         Assert.AreNotEqual(activity.Items[0].Id, next.Items[0].Id);
     }
 }

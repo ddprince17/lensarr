@@ -65,7 +65,11 @@ public sealed class AnalyticsScalabilityTests
                 var expected = analytics.Titles(snapshot, new(), AnalyticsScalabilityFixture.Now, days, person.Id).Single(metric => metric.Item.Key == title.Key);
                 var visible = expected.Plays > 0 || expected.NativeHistoryPlays > 0 || expected.ProviderPlayCount > 0 || expected.LastPlayedAt.HasValue;
                 Assert.AreEqual(visible, actual.ContainsKey(person.Id));
-                if (!visible) continue;
+                if (!visible)
+                {
+                    continue;
+                }
+
                 var viewer = actual[person.Id];
                 Assert.AreEqual(expected.RecordedPlays, viewer.RecordedPlays);
                 Assert.AreEqual(expected.Plays, viewer.Plays);
@@ -105,7 +109,10 @@ public sealed class AnalyticsScalabilityTests
     [TestMethod]
     public void RetainedIdentityEvidenceSurvivesMissingSourceMetadata()
     {
-        var snapshot = AnalyticsScalabilityFixture.Create(1, 1) with { Sources = [] };
+        var snapshot = AnalyticsScalabilityFixture.Create(1, 1) with
+        {
+            Sources = []
+        };
         var analytics = new AnalyticsService();
         var title = analytics.Titles(snapshot, new(), AnalyticsScalabilityFixture.Now).Single();
         Assert.AreEqual(2, title.RecordedPlays);

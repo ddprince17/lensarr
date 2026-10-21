@@ -86,11 +86,27 @@ public sealed class SessionWatchTimeCalculator
 
     private static string Source(int known, int runtime, int activity)
     {
-        if (known + runtime + activity == 0) return "Duration unavailable";
+        if (known + runtime + activity == 0)
+        {
+            return "Duration unavailable";
+        }
+
         var parts = new List<string>();
-        if (known > 0) parts.Add("Measured sessions");
-        if (runtime > 0) parts.Add("Runtime estimates (full viewing assumed)");
-        if (activity > 0) parts.Add("Jellyfin playback activity estimates (elapsed time; includes pauses)");
+        if (known > 0)
+        {
+            parts.Add("Measured sessions");
+        }
+
+        if (runtime > 0)
+        {
+            parts.Add("Runtime estimates (full viewing assumed)");
+        }
+
+        if (activity > 0)
+        {
+            parts.Add("Jellyfin playback activity estimates (elapsed time; includes pauses)");
+        }
+
         return string.Join(" and ", parts);
     }
 }

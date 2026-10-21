@@ -24,8 +24,16 @@ internal static class JellyfinActivityMatcher
             {
                 var date = entry.Date!.Value;
                 // A missing stop must not poison unrelated playbacks indefinitely.
-                while (pending.TryPeek(out var stale) && date - stale.StartedAt > MaximumInterval) pending.Dequeue();
-                if (pending.Count == 0) ambiguous = false;
+                while (pending.TryPeek(out var stale) && date - stale.StartedAt > MaximumInterval)
+                {
+                    pending.Dequeue();
+                }
+
+                if (pending.Count == 0)
+                {
+                    ambiguous = false;
+                }
+
                 if (entry.Type == "VideoPlayback")
                 {
                     var source = sources[Normalize(entry.ItemId!)];

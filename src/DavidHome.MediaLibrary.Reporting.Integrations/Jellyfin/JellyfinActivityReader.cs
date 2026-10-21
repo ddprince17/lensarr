@@ -33,7 +33,10 @@ internal sealed class JellyfinActivityReader(PlatformHttp http)
         var entries = pages.SelectMany(page => page).GroupBy(entry => entry.Id).Select(group =>
         {
             if (group.Distinct().Count() != 1)
+            {
                 throw new ReportingException("Jellyfin returned conflicting activity identifiers; the previous history is preserved.", 502);
+            }
+
             return group.First();
         });
         var events = JellyfinActivityMatcher.Match(connection, entries, items);
@@ -57,27 +60,47 @@ internal sealed class JellyfinActivityReader(PlatformHttp http)
                 "&maxDate=" + Uri.EscapeDataString(until.ToString("O", CultureInfo.InvariantCulture));
             var page = await _http.GetAsync<JellyfinActivityLogPage>(connection, path, ct).ConfigureAwait(false);
             if (page.Items is null || page.TotalRecordCount is < 0)
+            {
                 throw new ReportingException("Unsupported Jellyfin activity page; the previous history is preserved.", 502);
+            }
+
             if (page.Items.Length == 0)
             {
                 if (page.TotalRecordCount > received)
+                {
                     throw new ReportingException("Jellyfin returned an incomplete activity page; the previous history is preserved.", 502);
+                }
+
                 return [.. result];
             }
             received += page.Items.Length;
             if (received > MaximumEntries)
+            {
                 throw new ReportingException("Jellyfin activity pagination exceeded the supported import size.", 502);
+            }
+
             foreach (var entry in page.Items)
             {
                 ct.ThrowIfCancellationRequested();
                 if (entry is null || entry.Id <= 0 || entry.Date is null || string.IsNullOrWhiteSpace(entry.Type))
+                {
                     throw new ReportingException("Unsupported Jellyfin activity entry; the previous history is preserved.", 502);
+                }
+
                 if (!seen.Add(entry.Id))
+                {
                     throw new ReportingException("Jellyfin repeated an activity page or identifier; the previous history is preserved.", 502);
+                }
                 // Do not trust substring filters or servers that ignore the requested date bounds.
-                if (entry.Type == type && entry.Date >= from && entry.Date <= until) result.Add(entry);
+                if (entry.Type == type && entry.Date >= from && entry.Date <= until)
+                {
+                    result.Add(entry);
+                }
             }
-            if (page.TotalRecordCount.HasValue && received >= page.TotalRecordCount) return [.. result];
+            if (page.TotalRecordCount.HasValue && received >= page.TotalRecordCount)
+            {
+                return [.. result];
+            }
         }
         throw new ReportingException("Jellyfin activity pagination exceeded the supported import size.", 502);
     }

@@ -50,7 +50,10 @@ public sealed class JellyfinCollectionTypeTests
     {
         using var fixture = new JellyfinImportFixture { Users = 1, CollectionType = collectionType };
 
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { LibraryIds = ["library"] }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            LibraryIds = ["library"]
+        }, null, default);
 
         Assert.AreEqual(0, snapshot.Probe!.Libraries.Length);
         Assert.AreEqual(0, snapshot.Items.Count);
@@ -65,7 +68,10 @@ public sealed class JellyfinCollectionTypeTests
     {
         using var fixture = new JellyfinImportFixture { CollectionType = "tvshows", IncludeOtherLibrary = true, Users = 1 };
 
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { LibraryIds = ["library"] }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            LibraryIds = ["library"]
+        }, null, default);
 
         Assert.IsTrue(snapshot.Items.All(item => item.Kind is MediaKind.Series or MediaKind.Episode));
         Assert.IsTrue(snapshot.Counters.All(counter => counter.ExternalItemId.StartsWith("episode")));

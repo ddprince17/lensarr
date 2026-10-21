@@ -34,7 +34,9 @@ public sealed class WebApplicationTests
         temporaryPath = Path.Combine(Path.GetTempPath(), "library-web-tests-" + Guid.NewGuid().ToString("N"));
         dataPath = OperatingSystem.IsLinux() ? Path.Combine(temporaryPath, "LibraryLens") : temporaryPath;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start(); var port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop();
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
         baseUrl = "http://127.0.0.1:" + port;
         publishedPath = Environment.GetEnvironmentVariable("LIBRARY_WEB_TEST_PUBLISH_PATH");
         var start = new ProcessStartInfo("dotnet")
@@ -61,9 +63,28 @@ public sealed class WebApplicationTests
         start.Environment["Logging__LogLevel__Default"] = "Warning";
         server = Process.Start(start) ?? throw new InvalidOperationException("Could not start web application.");
         var logs = new System.Text.StringBuilder();
-        server.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (logs) { logs.AppendLine(e.Data); } } };
-        server.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (logs) { logs.AppendLine(e.Data); } } };
-        server.BeginOutputReadLine(); server.BeginErrorReadLine();
+        server.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (logs)
+                {
+                    logs.AppendLine(e.Data);
+                }
+            }
+        };
+        server.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (logs)
+                {
+                    logs.AppendLine(e.Data);
+                }
+            }
+        };
+        server.BeginOutputReadLine();
+        server.BeginErrorReadLine();
         admin = Client(adminCookies);
         var ready = false;
         for (var i = 0; i < 150; i++)
@@ -72,7 +93,14 @@ public sealed class WebApplicationTests
             {
                 break;
             }
-            try { ready = (await admin.GetAsync("/health")).IsSuccessStatusCode; } catch (HttpRequestException) { }
+            try
+            {
+                ready = (await admin.GetAsync("/health")).IsSuccessStatusCode;
+            }
+            catch (HttpRequestException)
+            {
+
+            }
             if (ready)
             {
                 break;
@@ -87,17 +115,29 @@ public sealed class WebApplicationTests
             Assert.AreEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(dataPath));
         }
         adminCsrf = await CsrfAsync(admin);
-        using var missingCsrf = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new { username = "admin", password = AdminPassword }, null);
+        using var missingCsrf = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new
+        {
+            username = "admin",
+            password = AdminPassword
+        }, null);
         Assert.AreEqual(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
         if (Environment.GetEnvironmentVariable("LIBRARY_BROWSER_TESTS") == "1" || context.Properties["BrowserTests"]?.ToString() == "true")
         {
             await RunBrowserAsync("tests/browser/setup.cjs", context);
-            using var login = await SendAsync(admin, "/api/v1/auth/login", HttpMethod.Post, new { username = "admin", password = AdminPassword }, adminCsrf);
+            using var login = await SendAsync(admin, "/api/v1/auth/login", HttpMethod.Post, new
+            {
+                username = "admin",
+                password = AdminPassword
+            }, adminCsrf);
             Assert.AreEqual(HttpStatusCode.OK, login.StatusCode, await login.Content.ReadAsStringAsync());
         }
         else
         {
-            using var setup = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new { username = "admin", password = AdminPassword }, adminCsrf);
+            using var setup = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new
+            {
+                username = "admin",
+                password = AdminPassword
+            }, adminCsrf);
             Assert.AreEqual(HttpStatusCode.OK, setup.StatusCode, await setup.Content.ReadAsStringAsync());
         }
         adminCsrf = await CsrfAsync(admin);
@@ -110,7 +150,10 @@ public sealed class WebApplicationTests
     private static readonly CookieContainer adminCookies = new();
 
     private static HttpClient Client(CookieContainer? cookies = null) => new(new HttpClientHandler { CookieContainer = cookies ?? new CookieContainer(), AllowAutoRedirect = false })
-    { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(60) };
+    {
+        BaseAddress = new Uri(baseUrl),
+        Timeout = TimeSpan.FromSeconds(60)
+    };
 
     [TestMethod]
     public async Task FrontendBundlesUseContentHashesCompressionAndImmutableCaching()
@@ -202,11 +245,17 @@ public sealed class WebApplicationTests
 
         using var missing = await client.GetAsync("/dist/missing.js");
         Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
-        using var invalidScope = await SendAsync(admin, "/api/v1/sync/demo-seerr?fullHistory=true", HttpMethod.Post, new { }, adminCsrf);
+        using var invalidScope = await SendAsync(admin, "/api/v1/sync/demo-seerr?fullHistory=true", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.BadRequest, invalidScope.StatusCode);
-        using var invalidBoolean = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=invalid", HttpMethod.Post, new { }, adminCsrf);
+        using var invalidBoolean = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=invalid", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.BadRequest, invalidBoolean.StatusCode);
-        using var rescan = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=true", HttpMethod.Post, new { }, adminCsrf);
+        using var rescan = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=true", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.Accepted, rescan.StatusCode);
         Assert.IsFalse(missing.Headers.CacheControl?.Public ?? false);
     }
@@ -235,7 +284,9 @@ public sealed class WebApplicationTests
     [TestMethod]
     public async Task UnsupportedApiVersionCannotRunAnActionAndReturnsJson()
     {
-        using var response = await SendAsync(admin, "/api/v2/auth/logout", HttpMethod.Post, new { }, adminCsrf);
+        using var response = await SendAsync(admin, "/api/v2/auth/logout", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
         Assert.AreEqual("application/json", response.Content.Headers.ContentType!.MediaType);
         Assert.AreEqual("API route not found.", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
@@ -287,9 +338,17 @@ public sealed class WebApplicationTests
     {
         using var anonymous = Client();
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/dashboard")).StatusCode);
-        var noCsrf = await SendAsync(anonymous, "/api/v1/auth/login", HttpMethod.Post, new { username = "admin", password = AdminPassword }, null);
+        var noCsrf = await SendAsync(anonymous, "/api/v1/auth/login", HttpMethod.Post, new
+        {
+            username = "admin",
+            password = AdminPassword
+        }, null);
         Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
-        var repeatedSetup = await SendAsync(anonymous, "/api/v1/auth/setup", HttpMethod.Post, new { username = "second", password = AdminPassword }, await CsrfAsync(anonymous));
+        var repeatedSetup = await SendAsync(anonymous, "/api/v1/auth/setup", HttpMethod.Post, new
+        {
+            username = "second",
+            password = AdminPassword
+        }, await CsrfAsync(anonymous));
         Assert.AreEqual(HttpStatusCode.Conflict, repeatedSetup.StatusCode);
     }
 
@@ -297,13 +356,25 @@ public sealed class WebApplicationTests
     public async Task PlexSetupUsesVersionedAdminRoutesCsrfAndDemoIsolation()
     {
         using var anonymous = Client();
-        using var unauthorized = await SendAsync(anonymous, "/api/v1/connections/plex/setup", HttpMethod.Post, new { connectionId = "new-plex" }, null);
+        using var unauthorized = await SendAsync(anonymous, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, null);
         Assert.AreEqual(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
-        using var noCsrf = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new { connectionId = "new-plex" }, null);
+        using var noCsrf = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, null);
         Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
-        using var unknownVersion = await SendAsync(admin, "/api/v2/connections/plex/setup", HttpMethod.Post, new { connectionId = "new-plex" }, adminCsrf);
+        using var unknownVersion = await SendAsync(admin, "/api/v2/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.NotFound, unknownVersion.StatusCode);
-        using var isolated = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new { connectionId = "new-plex" }, adminCsrf);
+        using var isolated = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.BadRequest, isolated.StatusCode);
         Assert.IsTrue((await isolated.Content.ReadAsStringAsync()).Contains("isolated demo"));
     }
@@ -335,7 +406,9 @@ public sealed class WebApplicationTests
         var saved = await SendAsync(admin, "/api/v1/settings", HttpMethod.Put, input, adminCsrf);
         Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
         var text = await saved.Content.ReadAsStringAsync();
-        Assert.IsFalse(text.Contains("test-key-never-return")); Assert.IsFalse(text.Contains("test-mail-password")); Assert.IsFalse(text.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(text.Contains("test-key-never-return"));
+        Assert.IsFalse(text.Contains("test-mail-password"));
+        Assert.IsFalse(text.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase));
         var settings = await admin.GetFromJsonAsync<JsonElement>("/api/v1/settings");
         Assert.IsTrue(settings.GetProperty("hasAiKey").GetBoolean());
         var blank = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(settings.GetRawText())!;
@@ -358,26 +431,38 @@ public sealed class WebApplicationTests
         }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.OK, created.StatusCode);
         using var viewer = Client();
-        var login = await SendAsync(viewer, "/api/v1/auth/login", HttpMethod.Post, new { username = "viewer", password = "test-viewer-password-123" }, await CsrfAsync(viewer));
+        var login = await SendAsync(viewer, "/api/v1/auth/login", HttpMethod.Post, new
+        {
+            username = "viewer",
+            password = "test-viewer-password-123"
+        }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/settings")).StatusCode);
-        using var plexSetup = await SendAsync(viewer, "/api/v1/connections/plex/setup", HttpMethod.Post, new { connectionId = "new-plex" }, await CsrfAsync(viewer));
+        using var plexSetup = await SendAsync(viewer, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.Forbidden, plexSetup.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync/runs/example")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/connections")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/external-users")).StatusCode);
-        using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new { }, await CsrfAsync(viewer));
+        using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new
+        {
+        }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.Forbidden, unlink.StatusCode);
         var people = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/people");
-        Assert.AreEqual(1, people.GetProperty("items").GetArrayLength()); Assert.AreEqual("Alex Morgan", people.GetProperty("items")[0].GetProperty("name").GetString());
+        Assert.AreEqual(1, people.GetProperty("items").GetArrayLength());
+        Assert.AreEqual("Alex Morgan", people.GetProperty("items")[0].GetProperty("name").GetString());
         var library = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/library");
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("sources").GetArrayLength() == 0));
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("viewerIds").GetArrayLength() == 0));
         var dashboard = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/dashboard");
         Assert.AreEqual(0, dashboard.GetProperty("topPeople").GetArrayLength());
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/reports/anything/demo-sam/export")).StatusCode);
-        var mutation = await SendAsync(viewer, "/api/v1/cleanup/batches", HttpMethod.Post, new { }, await CsrfAsync(viewer));
+        var mutation = await SendAsync(viewer, "/api/v1/cleanup/batches", HttpMethod.Post, new
+        {
+        }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.Forbidden, mutation.StatusCode);
     }
 
@@ -395,13 +480,23 @@ public sealed class WebApplicationTests
         Assert.IsFalse(accounts.GetRawText().Contains("secret", StringComparison.OrdinalIgnoreCase));
         var id = account.GetProperty("id").GetString();
         var personId = account.GetProperty("personId").GetString();
-        using var noCsrf = await SendAsync(admin, $"/api/v1/external-users/{id}/person?personId={personId}", HttpMethod.Delete, new { }, null);
+        using var noCsrf = await SendAsync(admin, $"/api/v1/external-users/{id}/person?personId={personId}", HttpMethod.Delete, new
+        {
+        }, null);
         Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
-        using var missingProfile = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Delete, new { }, adminCsrf);
+        using var missingProfile = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Delete, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.BadRequest, missingProfile.StatusCode);
-        using var missingAccount = await SendAsync(admin, $"/api/v1/external-users/missing/person?personId={personId}", HttpMethod.Delete, new { }, adminCsrf);
+        using var missingAccount = await SendAsync(admin, $"/api/v1/external-users/missing/person?personId={personId}", HttpMethod.Delete, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.NotFound, missingAccount.StatusCode);
-        using var stale = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Put, new { personId, previousPersonId = "stale" }, adminCsrf);
+        using var stale = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Put, new
+        {
+            personId,
+            previousPersonId = "stale"
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
@@ -409,7 +504,8 @@ public sealed class WebApplicationTests
     public async Task DashboardDeduplicatesSharedDemoCatalogAndWizarrDoesNotAddPlays()
     {
         var dashboard = await admin.GetFromJsonAsync<JsonElement>("/api/v1/dashboard");
-        Assert.AreEqual(30, dashboard.GetProperty("movies").GetInt32()); Assert.AreEqual(8, dashboard.GetProperty("series").GetInt32());
+        Assert.AreEqual(30, dashboard.GetProperty("movies").GetInt32());
+        Assert.AreEqual(8, dashboard.GetProperty("series").GetInt32());
         Assert.AreEqual(3, dashboard.GetProperty("uniqueViewers").GetInt32());
         Assert.AreEqual(1, dashboard.GetProperty("communities").GetArrayLength());
         Assert.AreEqual(0, dashboard.GetProperty("nativeHistoryPlays").GetInt32());
@@ -426,7 +522,12 @@ public sealed class WebApplicationTests
         var key = preview.GetProperty("items").EnumerateArray().First(x => x.GetProperty("eligible").GetBoolean())
             .GetProperty("item").GetProperty("key").GetString()!;
         using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post,
-            new { name = "MVC export verification", policy, itemKeys = new[] { key } }, adminCsrf);
+            new
+            {
+                name = "MVC export verification",
+                policy,
+                itemKeys = new[] { key }
+            }, adminCsrf);
         created.EnsureSuccessStatusCode();
         var batchId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         try
@@ -451,7 +552,9 @@ public sealed class WebApplicationTests
         }
         finally
         {
-            using var cancelled = await SendAsync(admin, $"/api/v1/cleanup/batches/{batchId}/cancel", HttpMethod.Post, new { }, adminCsrf);
+            using var cancelled = await SendAsync(admin, $"/api/v1/cleanup/batches/{batchId}/cancel", HttpMethod.Post, new
+            {
+            }, adminCsrf);
             cancelled.EnsureSuccessStatusCode();
         }
     }
@@ -459,7 +562,9 @@ public sealed class WebApplicationTests
     [TestMethod]
     public async Task QueuedSyncRunsAfterRequestScopeEnds()
     {
-        var response = await SendAsync(admin, "/api/v1/sync", HttpMethod.Post, new { }, adminCsrf);
+        var response = await SendAsync(admin, "/api/v1/sync", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
         await Task.Delay(2200);
         var status = await admin.GetFromJsonAsync<JsonElement>("/api/v1/status");
@@ -494,9 +599,13 @@ public sealed class WebApplicationTests
             using var invalid = await admin.GetAsync("/api/v1/sync?" + query);
             Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
         }
-        using var noCsrf = await SendAsync(admin, "/api/v1/sync/demo-plex", HttpMethod.Post, new { }, null);
+        using var noCsrf = await SendAsync(admin, "/api/v1/sync/demo-plex", HttpMethod.Post, new
+        {
+        }, null);
         Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
-        using var missing = await SendAsync(admin, "/api/v1/sync/missing-connection", HttpMethod.Post, new { }, adminCsrf);
+        using var missing = await SendAsync(admin, "/api/v1/sync/missing-connection", HttpMethod.Post, new
+        {
+        }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
@@ -554,9 +663,11 @@ public sealed class WebApplicationTests
         start.Environment["LIBRARY_TEST_COOKIES"] = JsonSerializer.Serialize(adminCookies.GetCookies(new Uri(baseUrl)).Cast<Cookie>()
             .Select(cookie => new { name = cookie.Name, value = cookie.Value, url = baseUrl, httpOnly = cookie.HttpOnly, secure = cookie.Secure }));
         using var browser = Process.Start(start)!;
-        var stdout = browser.StandardOutput.ReadToEndAsync(); var stderr = browser.StandardError.ReadToEndAsync();
+        var stdout = browser.StandardOutput.ReadToEndAsync();
+        var stderr = browser.StandardError.ReadToEndAsync();
         await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));
-        context.WriteLine(await stdout); context.WriteLine(await stderr);
+        context.WriteLine(await stdout);
+        context.WriteLine(await stderr);
         Assert.AreEqual(0, browser.ExitCode, await stderr);
     }
 
@@ -572,7 +683,8 @@ public sealed class WebApplicationTests
             {
                 server.Kill(entireProcessTree: true);
             }
-            await server.WaitForExitAsync(); server.Dispose();
+            await server.WaitForExitAsync();
+            server.Dispose();
         }
         if (Directory.Exists(temporaryPath))
         {

@@ -11,9 +11,17 @@ public sealed record ArtworkReference(string Url, string? Revision = null)
     /// <returns>A credential-free reference, or null when no usable image location is supplied.</returns>
     public static ArtworkReference? From(string? url, string? revision = null)
     {
-        if (string.IsNullOrWhiteSpace(url) || url.Length > 4000) return null;
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 4000)
+        {
+            return null;
+        }
+
         url = url.Trim();
-        if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && absolute.UserInfo.Length > 0) return null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && absolute.UserInfo.Length > 0)
+        {
+            return null;
+        }
+
         var parts = url.Split('?', 2);
         var secretNames = new[] { "x-plex-token", "x-emby-token", "apikey", "api_key", "access_token", "token" };
         var query = parts.Length == 2 ? string.Join('&', parts[1].Split('&').Where(part =>

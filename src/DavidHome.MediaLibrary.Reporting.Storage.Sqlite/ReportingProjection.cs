@@ -30,20 +30,36 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     internal async Task ApplyAsync(ReportingChanges changes, CancellationToken ct)
     {
-        foreach (var batch in changes.BatchIds) await RefreshBatchAsync(batch, ct).ConfigureAwait(false);
-        if (changes.Accounts) await RebuildAccountsAsync(ct).ConfigureAwait(false);
-        foreach (var source in changes.SourceIds)
+        foreach (var batch in changes.BatchIds)
         {
-            foreach (var title in await ReportingDb.KeysAsync(connection, transaction,
-                "SELECT title FROM reporting_items WHERE id=$id UNION SELECT title FROM reporting_membership WHERE source=$id", ct, ("$id", source)).ConfigureAwait(false))
-                changes.TitleIds.Add(title);
+            await RefreshBatchAsync(batch, ct).ConfigureAwait(false);
         }
-        if (changes.Items) await RebuildItemsAsync(ct).ConfigureAwait(false);
+
+        if (changes.Accounts)
+        {
+            await RebuildAccountsAsync(ct).ConfigureAwait(false);
+        }
+
         foreach (var source in changes.SourceIds)
         {
             foreach (var title in await ReportingDb.KeysAsync(connection, transaction,
                 "SELECT title FROM reporting_items WHERE id=$id UNION SELECT title FROM reporting_membership WHERE source=$id", ct, ("$id", source)).ConfigureAwait(false))
+            {
                 changes.TitleIds.Add(title);
+            }
+        }
+        if (changes.Items)
+        {
+            await RebuildItemsAsync(ct).ConfigureAwait(false);
+        }
+
+        foreach (var source in changes.SourceIds)
+        {
+            foreach (var title in await ReportingDb.KeysAsync(connection, transaction,
+                "SELECT title FROM reporting_items WHERE id=$id UNION SELECT title FROM reporting_membership WHERE source=$id", ct, ("$id", source)).ConfigureAwait(false))
+            {
+                changes.TitleIds.Add(title);
+            }
         }
         if (changes.AllTitles)
         {
@@ -52,26 +68,60 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         }
         else
         {
-            foreach (var key in changes.TitleIds) await RefreshTitleAsync(key, ct).ConfigureAwait(false);
+            foreach (var key in changes.TitleIds)
+            {
+                await RefreshTitleAsync(key, ct).ConfigureAwait(false);
+            }
         }
-        foreach (var rule in changes.RuleIds) await RefreshRuleAsync(rule, ct).ConfigureAwait(false);
-        if (changes.Usage || changes.CounterIds.Count > BatchSize) await RefreshUsageAsync(ct).ConfigureAwait(false);
-        else foreach (var id in changes.CounterIds) await RefreshUsageAsync(ct, id).ConfigureAwait(false);
-        if (changes.People) await RefreshPeopleAsync(ct).ConfigureAwait(false);
+        foreach (var rule in changes.RuleIds)
+        {
+            await RefreshRuleAsync(rule, ct).ConfigureAwait(false);
+        }
+
+        if (changes.Usage || changes.CounterIds.Count > BatchSize)
+        {
+            await RefreshUsageAsync(ct).ConfigureAwait(false);
+        }
+        else
+        {
+            foreach (var id in changes.CounterIds)
+            {
+                await RefreshUsageAsync(ct, id).ConfigureAwait(false);
+            }
+        }
+
+        if (changes.People)
+        {
+            await RefreshPeopleAsync(ct).ConfigureAwait(false);
+        }
         else
         {
             var people = new HashSet<string>();
             foreach (var (accountConnection, user) in changes.EvidenceUsers)
+            {
                 foreach (var person in await ReportingDb.KeysAsync(connection, transaction,
                     "SELECT person FROM reporting_accounts WHERE connection=$connection AND external=$user", ct,
-                    ("$connection", accountConnection), ("$user", user)).ConfigureAwait(false)) people.Add(person);
-            foreach (var person in people) await RefreshPersonAsync(person, ct).ConfigureAwait(false);
+                    ("$connection", accountConnection), ("$user", user)).ConfigureAwait(false))
+                {
+                    people.Add(person);
+                }
+            }
+
+            foreach (var person in people)
+            {
+                await RefreshPersonAsync(person, ct).ConfigureAwait(false);
+            }
         }
-        if (changes.AllEvents) await RefreshAllEventsAsync(ct).ConfigureAwait(false);
+        if (changes.AllEvents)
+        {
+            await RefreshAllEventsAsync(ct).ConfigureAwait(false);
+        }
         else
         {
             foreach (var partition in changes.Partitions)
+            {
                 await RefreshPartitionAsync(partition.Server, partition.Item, ct, changes.ForcePartitions.Contains(partition)).ConfigureAwait(false);
+            }
         }
     }
 
@@ -127,20 +177,33 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             """, ct, ("$id", key)).ConfigureAwait(false);
         var identities = await ReportingDb.ReadAsync<ContentIdentity>(connection, transaction,
             "SELECT json FROM documents WHERE type='ContentIdentity' AND id=$id", ct, ("$id", key)).ConfigureAwait(false);
-        if (identities.Length == 0) return;
+        if (identities.Length == 0)
+        {
+            return;
+        }
+
         var connections = await ConnectionsAsync(ct).ConfigureAwait(false);
         var sources = await ReportingDb.ReadAsync<SourceItem>(connection, transaction, """
             SELECT s.json FROM reporting_items r JOIN documents s ON s.type='SourceItem' AND s.id=r.id
             WHERE r.title=$id ORDER BY s.id
             """, ct, ("$id", key)).ConfigureAwait(false);
         var item = CatalogService.BuildCatalog(connections, sources, identities).Titles.SingleOrDefault();
-        if (item is null) return;
+        if (item is null)
+        {
+            return;
+        }
+
         var connectionMap = connections.ToDictionary(c => c.Id);
         var sets = item.Sources.Select(root => item.Leaves.Where(leaf => leaf.ConnectionId == root.ConnectionId &&
                 (item.Kind == MediaKind.Movie ? leaf.Id == root.Id : leaf.SeriesExternalId == root.ExternalId))
             .SelectMany(leaf => leaf.Files).Select(file => AssetIdentity.Key(connectionMap[root.ConnectionId], file, out _)).ToHashSet()).ToArray();
         var overlaps = sets.Any(a => sets.Any(b => a.Overlaps(b) && !a.SetEquals(b)));
-        var metadata = item with { Sources = [.. item.Sources.Select(source => source with { Files = [] })], Leaves = [], AssetKeys = [] };
+        var metadata = item with
+        {
+            Sources = [.. item.Sources.Select(source => source with { Files = [] })],
+            Leaves = [],
+            AssetKeys = []
+        };
         await ReportingDb.ExecuteAsync(connection, transaction, """
             INSERT INTO reporting_titles(id,json,name,search,kind,year,added,size,partial_overlap)
             VALUES($id,$json,$name,$search,$kind,$year,$added,$size,$overlap)
@@ -149,11 +212,17 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             ("$kind", item.Kind.ToString().ToLowerInvariant()), ("$year", item.Year), ("$added", item.FirstAvailableAt is { } date ? ReportingDb.Date(date) : null),
             ("$size", item.EstimatedBytes), ("$overlap", overlaps)).ConfigureAwait(false);
         foreach (var image in item.Sources.Select(source => source.PosterImage).OfType<CachedImage>().DistinctBy(image => image.Key))
+        {
             await ReportingDb.ExecuteAsync(connection, transaction, "INSERT INTO reporting_posters(key,title) VALUES($key,$title)", ct,
                 ("$key", image.Key), ("$title", key)).ConfigureAwait(false);
+        }
+
         foreach (var asset in item.AssetKeys)
+        {
             await ReportingDb.ExecuteAsync(connection, transaction, "INSERT INTO reporting_assets(title,asset) VALUES($id,$asset)", ct,
                 ("$id", key), ("$asset", asset)).ConfigureAwait(false);
+        }
+
         await ForKeysAsync("SELECT id FROM documents WHERE type='Protection' AND id>$after ORDER BY id LIMIT 128",
             async id =>
             {
@@ -168,7 +237,11 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         await ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_protections WHERE rule=$id", ct, ("$id", id)).ConfigureAwait(false);
         var rule = (await ReportingDb.ReadAsync<Protection>(connection, transaction,
             "SELECT json FROM documents WHERE type='Protection' AND id=$id", ct, ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
-        if (rule is null) return;
+        if (rule is null)
+        {
+            return;
+        }
+
         await ForKeysAsync("SELECT id FROM reporting_titles WHERE id>$after ORDER BY id LIMIT 128", async key =>
         {
             var title = (await ReportingDb.ReadAsync<CatalogTitle>(connection, transaction,
@@ -197,10 +270,21 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             var batch = new List<(string Server, string Item)>();
             await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
             {
-                while (await reader.ReadAsync(ct).ConfigureAwait(false)) batch.Add((reader.GetString(0), reader.GetString(1)));
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    batch.Add((reader.GetString(0), reader.GetString(1)));
+                }
             }
-            if (batch.Count == 0) break;
-            foreach (var (server, item) in batch) await RefreshPartitionAsync(server, item, ct, true).ConfigureAwait(false);
+            if (batch.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var (server, item) in batch)
+            {
+                await RefreshPartitionAsync(server, item, ct, true).ConfigureAwait(false);
+            }
+
             (afterServer, afterItem) = batch[^1];
         }
     }
@@ -318,7 +402,11 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
     {
         var person = (await ReportingDb.ReadAsync<Person>(connection, transaction,
             "SELECT json FROM documents WHERE type='Person' AND id=$id", ct, ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
-        if (person is null) return;
+        if (person is null)
+        {
+            return;
+        }
+
         if (person.MergedIntoId is not null)
         {
             await ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_people WHERE id=$id", ct, ("$id", id)).ConfigureAwait(false);
@@ -339,7 +427,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                                                                                 """, ("$id", id));
         var hasEvidence = Convert.ToInt64(await evidence.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0;
         var visible = ImportedPerson.IsVisible(person, accounts, hasEvidence);
-        var display = person with { Name = ImportedPerson.DisplayName(person, accounts) };
+        var display = person with
+        {
+            Name = ImportedPerson.DisplayName(person, accounts)
+        };
         await ReportingDb.ExecuteAsync(connection, transaction, """
                 INSERT INTO reporting_people(id,json,name,search,visible) VALUES($id,$json,$name,$search,$visible)
                 ON CONFLICT(id) DO UPDATE SET json=excluded.json,name=excluded.name,search=excluded.search,visible=excluded.visible
@@ -357,8 +448,16 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         while (true)
         {
             var keys = await ReportingDb.KeysAsync(connection, transaction, sql, ct, ("$after", after)).ConfigureAwait(false);
-            if (keys.Length == 0) return;
-            foreach (var key in keys) await apply(key).ConfigureAwait(false);
+            if (keys.Length == 0)
+            {
+                return;
+            }
+
+            foreach (var key in keys)
+            {
+                await apply(key).ConfigureAwait(false);
+            }
+
             after = keys[^1];
         }
     }

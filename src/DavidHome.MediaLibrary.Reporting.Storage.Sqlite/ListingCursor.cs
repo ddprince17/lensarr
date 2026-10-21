@@ -16,18 +16,36 @@ internal sealed class ListingCursor
     internal ListingCursor(ListingRequest request, string scope, ListingOrder[] order)
     {
         if (request.PageSize is < 1 or > 100 || request.Search?.Length > 300 || request.Days is <= 0 or > 36500)
+        {
             throw new ReportingException("Choose a valid listing window, search and page size.");
+        }
+
         this.order = order;
-        filter = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope + JsonSerializer.Serialize(request with { Cursor = null }, ModelJson.Options))));
+        filter = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope + JsonSerializer.Serialize(request with
+        {
+            Cursor = null
+        }, ModelJson.Options))));
         AsOf = DateTimeOffset.UtcNow;
-        if (request.Cursor is null) return;
+        if (request.Cursor is null)
+        {
+            return;
+        }
+
         try
         {
-            if (request.Cursor.Length > 4096) throw new FormatException();
+            if (request.Cursor.Length > 4096)
+            {
+                throw new FormatException();
+            }
+
             var position = JsonSerializer.Deserialize<ListingPosition>(Convert.FromBase64String(request.Cursor), ModelJson.Options);
             if (position is null || position.Filter != filter || position.Values is null || position.Values.Length != order.Length ||
                 position.AsOf > AsOf.AddMinutes(5) || position.AsOf < AsOf.AddDays(-7) ||
-                position.Values.Any(value => value.ValueKind is not (JsonValueKind.Number or JsonValueKind.String))) throw new FormatException();
+                position.Values.Any(value => value.ValueKind is not (JsonValueKind.Number or JsonValueKind.String)))
+            {
+                throw new FormatException();
+            }
+
             AsOf = position.AsOf;
             values = position.Values;
         }
@@ -41,7 +59,11 @@ internal sealed class ListingCursor
 
     internal string Predicate(SqliteCommand command)
     {
-        if (values is null) return "1=1";
+        if (values is null)
+        {
+            return "1=1";
+        }
+
         var branches = new List<string>();
         for (var index = 0; index < order.Length; index++)
         {

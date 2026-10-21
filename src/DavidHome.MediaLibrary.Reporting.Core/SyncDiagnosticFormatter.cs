@@ -22,7 +22,11 @@ internal static partial class SyncDiagnosticFormatter
         var readable = true;
         foreach (var ciphertext in new[] { connection.SecretCiphertext, connection.PlexAccountSecretCiphertext })
         {
-            if (string.IsNullOrEmpty(ciphertext)) continue;
+            if (string.IsNullOrEmpty(ciphertext))
+            {
+                continue;
+            }
+
             credentials.Add(ciphertext);
             try
             {
@@ -50,33 +54,69 @@ internal static partial class SyncDiagnosticFormatter
         while (pending.Count > 0 && visited.Count < MaximumExceptions)
         {
             var current = pending.Dequeue();
-            if (!visited.Add(current)) continue;
-            if (output.Length > 0) output.AppendLine().AppendLine("Caused by:");
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
+            if (output.Length > 0)
+            {
+                output.AppendLine().AppendLine("Caused by:");
+            }
+
             output.AppendLine(current.GetType().FullName);
             output.AppendLine(readable ? Sanitize(current.Message, credentials) : "Message omitted because saved credentials could not be checked.");
             output.AppendLine($"HResult: 0x{current.HResult:X8}");
             if (current is ProviderHttpException provider)
+            {
                 output.AppendLine($"HTTP status: {(int)provider.ProviderStatusCode} ({provider.ProviderStatusCode})");
+            }
+
             if (current is HttpRequestException http)
             {
-                if (http.StatusCode is { } status) output.AppendLine($"HTTP status: {(int)status} ({status})");
+                if (http.StatusCode is { } status)
+                {
+                    output.AppendLine($"HTTP status: {(int)status} ({status})");
+                }
+
                 output.AppendLine($"HTTP request error: {http.HttpRequestError}");
             }
             if (current is SocketException socket)
+            {
                 output.AppendLine($"Socket error: {socket.SocketErrorCode} (native code {socket.NativeErrorCode})");
+            }
+
             var trace = new StackTrace(current, false).ToString();
-            if (!string.IsNullOrWhiteSpace(trace)) output.AppendLine("Stack trace:").AppendLine(Sanitize(trace, credentials));
+            if (!string.IsNullOrWhiteSpace(trace))
+            {
+                output.AppendLine("Stack trace:").AppendLine(Sanitize(trace, credentials));
+            }
+
             if (current is AggregateException aggregate)
             {
-                foreach (var inner in aggregate.InnerExceptions.Take(MaximumExceptions)) pending.Enqueue(inner);
+                foreach (var inner in aggregate.InnerExceptions.Take(MaximumExceptions))
+                {
+                    pending.Enqueue(inner);
+                }
             }
-            else if (current.InnerException is { } inner) pending.Enqueue(inner);
-            if (output.Length >= MaximumLength) break;
+            else if (current.InnerException is { } inner)
+            {
+                pending.Enqueue(inner);
+            }
+
+            if (output.Length >= MaximumLength)
+            {
+                break;
+            }
         }
         if (pending.Count > 0 || output.Length > MaximumLength)
         {
             const string suffix = "\n[Additional exception details omitted.]";
-            if (output.Length > MaximumLength - suffix.Length) output.Length = MaximumLength - suffix.Length;
+            if (output.Length > MaximumLength - suffix.Length)
+            {
+                output.Length = MaximumLength - suffix.Length;
+            }
+
             output.Append(suffix);
         }
         return output.ToString().TrimEnd();
@@ -85,14 +125,25 @@ internal static partial class SyncDiagnosticFormatter
     private static string Sanitize(string value, List<string> credentials)
     {
         // Do not truncate input before scrubbing: a partial credential could otherwise survive.
-        if (value.Length > 8192) return "[Text omitted because it exceeded the diagnostic limit.]";
+        if (value.Length > 8192)
+        {
+            return "[Text omitted because it exceeded the diagnostic limit.]";
+        }
+
         try
         {
             foreach (var credential in credentials.Distinct().OrderByDescending(item => item.Length))
+            {
                 value = value.Replace(credential, "[redacted]", StringComparison.Ordinal);
+            }
+
             value = Url().Replace(value, match =>
             {
-                if (!Uri.TryCreate(match.Value, UriKind.Absolute, out var uri)) return "[URL redacted]";
+                if (!Uri.TryCreate(match.Value, UriKind.Absolute, out var uri))
+                {
+                    return "[URL redacted]";
+                }
+
                 return new UriBuilder(uri) { UserName = "", Password = "", Query = "", Fragment = "" }.Uri.GetLeftPart(UriPartial.Path);
             });
             value = Query().Replace(value, "?[redacted]");

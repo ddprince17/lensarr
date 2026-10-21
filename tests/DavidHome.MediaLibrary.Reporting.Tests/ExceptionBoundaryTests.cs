@@ -211,7 +211,10 @@ public sealed class ExceptionBoundaryTests
         fixture.Plex.Snapshot = new ConnectorSnapshot { CatalogComplete = true, Items = [.. items] };
         fixture.Plex.Verified = items;
         var keys = (await fixture.Catalog.ReadAsync()).Titles.Select(x => x.Key).ToArray();
-        var batch = await fixture.Cleanup.CreateAsync("Exception review", new() { IncludeNeverPlayed = true }, keys, "admin", default);
+        var batch = await fixture.Cleanup.CreateAsync("Exception review", new()
+        {
+            IncludeNeverPlayed = true
+        }, keys, "admin", default);
         await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
         await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         return batch;

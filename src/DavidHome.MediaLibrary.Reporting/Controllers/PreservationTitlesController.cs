@@ -50,9 +50,16 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
     [HttpPost("ai-draft")]
     public async Task<IActionResult> SuggestAsync([FromBody] AiInput input, CancellationToken ct)
     {
-        if (_runtime.DemoMode) throw new ReportingException("OpenAI calls are disabled in the isolated demo. Add individual titles manually.");
+        if (_runtime.DemoMode)
+        {
+            throw new ReportingException("OpenAI calls are disabled in the isolated demo. Add individual titles manually.");
+        }
+
         if (string.IsNullOrWhiteSpace(input.Prompt) || input.Prompt.Length is < 3 or > 2000)
+        {
             throw new ReportingException("Enter a prompt between 3 and 2,000 characters.");
+        }
+
         var snapshot = await _catalog.ReadCatalogAsync(ct);
         var candidates = snapshot.Titles.Select(title => new TitleSelectionCandidate(title.Key, title.Title, title.Kind, title.Year,
             title.Genres, title.Tags, title.Collections, title.Ratings)).ToArray();
@@ -61,7 +68,10 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
         var titles = snapshot.Titles.ToDictionary(title => title.Key);
         if (draft.Selections.Length > candidates.Length || draft.Selections.Any(selection => !titles.ContainsKey(selection.ItemKey)) ||
             draft.Selections.DistinctBy(selection => selection.ItemKey).Count() != draft.Selections.Length)
+        {
             throw new ReportingException("The AI proposal contains titles outside the available catalog. No exception was saved.", 502);
+        }
+
         return Ok(new
         {
             items = draft.Selections.Select(selection => new

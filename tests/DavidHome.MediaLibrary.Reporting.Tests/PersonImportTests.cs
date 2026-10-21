@@ -52,9 +52,28 @@ public sealed class PersonImportTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         var original = new ExternalUser { Id = Identity.For("plex", "1"), ConnectionId = "plex", ExternalId = "1", PersonId = "blank", Name = "" };
-        var edited = original with { Id = Identity.For("plex", "42"), ExternalId = "42", PersonId = "edited", Name = "Old source name", Email = "old@example.test" };
-        var cleared = original with { Id = Identity.For("plex", "43"), ExternalId = "43", PersonId = "cleared", Name = "Kids" };
-        var automatic = original with { Id = Identity.For("plex", "44"), ExternalId = "44", PersonId = "automatic", Name = "Old display name" };
+        var edited = original with
+        {
+            Id = Identity.For("plex", "42"),
+            ExternalId = "42",
+            PersonId = "edited",
+            Name = "Old source name",
+            Email = "old@example.test"
+        };
+        var cleared = original with
+        {
+            Id = Identity.For("plex", "43"),
+            ExternalId = "43",
+            PersonId = "cleared",
+            Name = "Kids"
+        };
+        var automatic = original with
+        {
+            Id = Identity.For("plex", "44"),
+            ExternalId = "44",
+            PersonId = "automatic",
+            Name = "Old display name"
+        };
         await fixture.Store.WriteManyAsync([original, edited, cleared, automatic]);
         await fixture.Store.WriteManyAsync([
             new Person { Id = "blank", Name = "" },

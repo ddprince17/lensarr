@@ -23,7 +23,13 @@ public sealed class LibraryController(IReportingQueries queries) : ReportingCont
     {
         ApiValidation.Days(request.Days);
         var page = await queries.TitlesAsync(request, ct);
-        return Ok(new { items = page.Items.Select(metric => ApiResponseMapping.TitleDto(metric, IsAdministrator)), page.HasMore, page.NextCursor, page.PageSize });
+        return Ok(new
+        {
+            items = page.Items.Select(metric => ApiResponseMapping.TitleDto(metric, IsAdministrator)),
+            page.HasMore,
+            page.NextCursor,
+            page.PageSize
+        });
     }
 
     /// <summary>Returns named title-viewer metrics for administrators.</summary>

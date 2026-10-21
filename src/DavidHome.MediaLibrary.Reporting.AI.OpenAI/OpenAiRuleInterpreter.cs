@@ -16,8 +16,18 @@ public sealed class OpenAiRuleInterpreter(HttpClient client, ISecretProtector se
     {
         OpenAiStructuredResponse.Validate(settings);
         if (string.IsNullOrWhiteSpace(prompt) || prompt.Length is < 3 or > 2000)
+        {
             throw new ReportingException("Enter a prompt between 3 and 2,000 characters.");
-        var array = new { type = "array", items = new { type = "string" } };
+        }
+
+        var array = new
+        {
+            type = "array",
+            items = new
+            {
+                type = "string"
+            }
+        };
         var schema = new
         {
             type = "object",
@@ -41,7 +51,10 @@ public sealed class OpenAiRuleInterpreter(HttpClient client, ISecretProtector se
                         ["kinds"] = new { type = "array", items = new { type = "string", @enum = new[] { "movie", "series" } } }
                     }
                 },
-                explanation = new { type = "string" },
+                explanation = new
+                {
+                    type = "string"
+                },
                 unresolvedTerms = array
             }
         };
@@ -51,6 +64,10 @@ public sealed class OpenAiRuleInterpreter(HttpClient client, ISecretProtector se
             "kinds always restrict the rule. Flag concepts that metadata cannot establish in unresolvedTerms. " +
             "Children or animation are not inferred from a title. Explain limitations. This is a proposal reviewed by a person.";
         return await _responses.GenerateAsync<RuleDraft>(settings, instructions,
-            JsonSerializer.Serialize(new { prompt, vocabulary }, ModelJson.Options), "preservation_rule", schema, 2000, ct).ConfigureAwait(false);
+            JsonSerializer.Serialize(new
+            {
+                prompt,
+                vocabulary
+            }, ModelJson.Options), "preservation_rule", schema, 2000, ct).ConfigureAwait(false);
     }
 }

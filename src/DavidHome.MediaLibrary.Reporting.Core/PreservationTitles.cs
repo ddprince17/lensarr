@@ -13,7 +13,9 @@ public static class PreservationTitles
     public static void Validate(string[] keys)
     {
         if (keys is null || keys.Length > MaximumTitles || keys.Any(key => string.IsNullOrWhiteSpace(key) || key.Length > 200))
+        {
             throw new ReportingException($"Choose up to {MaximumTitles} valid individual titles.");
+        }
     }
 
     /// <summary>Returns canonical or retained display metadata without making unavailable selections disappear.</summary>
@@ -31,11 +33,14 @@ public static class PreservationTitles
         [
             .. keys.Distinct().Select(key =>
             {
-                if (available.TryGetValue(key, out var title)) return new PreservationTitle(title.Key, title.Title, title.Kind, title.Year, true);
+                if (available.TryGetValue(key, out var title))
+                {
+                    return new PreservationTitle(title.Key, title.Title, title.Kind, title.Year, true);
+                }
                 var identity = identities.GetValueOrDefault(key);
                 var source = identity?.SourceItemIds.Select(id => sources.GetValueOrDefault(id)).FirstOrDefault(item => item is not null);
                 return new PreservationTitle(identity?.Id ?? key, source?.Title ?? "Unavailable title", source?.Kind ?? identity?.Kind, source?.Year, false);
-            }).DistinctBy(title => title.Key)
+}).DistinctBy(title => title.Key)
         ];
     }
 

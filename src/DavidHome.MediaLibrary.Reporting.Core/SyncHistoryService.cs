@@ -83,7 +83,11 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
         run.ErrorCode = failure.Code;
         run.Error = failure.Message;
         run.Remediation = failure.Remediation;
-        if (exception is not null) CaptureException(connection, run, exception);
+        if (exception is not null)
+        {
+            CaptureException(connection, run, exception);
+        }
+
         await _store.CommitAsync([ModelJson.Change(connection), ModelJson.Change(run)], ct).ConfigureAwait(false);
     }
 

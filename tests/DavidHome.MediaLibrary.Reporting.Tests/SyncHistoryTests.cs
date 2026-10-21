@@ -109,7 +109,11 @@ public sealed class SyncHistoryTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteManyAsync([fixture.Connection("plex"), fixture.Connection("jellyfin", ProviderKind.Jellyfin)]);
         using var cancellation = new CancellationTokenSource();
-        fixture.Plex.Read = ct => { cancellation.Cancel(); return Task.FromCanceled<ConnectorSnapshot>(ct); };
+        fixture.Plex.Read = ct =>
+        {
+            cancellation.Cancel();
+            return Task.FromCanceled<ConnectorSnapshot>(ct);
+        };
 
         await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => fixture.Sync.RefreshAsync(cancellation.Token));
 
@@ -144,7 +148,10 @@ public sealed class SyncHistoryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(fixture.Connection("plex") with { SecretCiphertext = "private-provider-details" });
+        await fixture.Store.WriteAsync(fixture.Connection("plex") with
+        {
+            SecretCiphertext = "private-provider-details"
+        });
         var failure = new InvalidOperationException("private-provider-details");
         fixture.Plex.ReadFailure = failure;
 

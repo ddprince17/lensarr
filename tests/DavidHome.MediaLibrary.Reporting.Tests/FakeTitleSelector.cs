@@ -12,7 +12,9 @@ internal sealed class FakeTitleSelector : IExceptionTitleSelector
     public Task<TitleSelectionDraft> SelectAsync(string prompt, IReadOnlyList<TitleSelectionCandidate> candidates, AppSettings settings, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Calls++; Candidates = candidates; Settings = settings;
+        Calls++;
+        Candidates = candidates;
+        Settings = settings;
         return Task.FromResult(Draft);
     }
 }

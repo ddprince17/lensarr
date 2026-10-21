@@ -100,7 +100,10 @@ public sealed class JellyfinAuthenticationTests
         var http = new PlatformHttp(client, new PlainSecrets());
         var connection = new Connection { Kind = ProviderKind.Jellyfin, BaseUrl = "https://jellyfin.test", SecretCiphertext = "first-key" };
         using var first = await http.GetAsync(connection, "System/Info", default);
-        using var second = await http.GetAsync(connection with { SecretCiphertext = nextKey }, "System/Info", default);
+        using var second = await http.GetAsync(connection with
+        {
+            SecretCiphertext = nextKey
+        }, "System/Info", default);
 
         Assert.AreEqual(2, calls);
         Assert.IsFalse(client.DefaultRequestHeaders.Any());

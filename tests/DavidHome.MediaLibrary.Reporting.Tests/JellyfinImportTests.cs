@@ -15,7 +15,10 @@ public sealed class JellyfinImportTests
     {
         using var fixture = new JellyfinImportFixture { Movies = 3, Series = 2, Episodes = 2501, Users = 6, IncludeOtherLibrary = true };
 
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { LibraryIds = ["library"] }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            LibraryIds = ["library"]
+        }, null, default);
 
         Assert.AreEqual(2506, snapshot.Items.Count);
         Assert.AreEqual(2504 * 6, snapshot.Counters.Count);
@@ -75,8 +78,16 @@ public sealed class JellyfinImportTests
         var entered = 0;
         fixture.BeforeResponseAsync = async (request, ct) =>
         {
-            if (!InPhase(request.RequestUri!, phase)) return;
-            if (Interlocked.Increment(ref entered) == 4) reached.TrySetResult();
+            if (!InPhase(request.RequestUri!, phase))
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref entered) == 4)
+            {
+                reached.TrySetResult();
+            }
+
             await reached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         };
 
@@ -98,7 +109,10 @@ public sealed class JellyfinImportTests
     {
         using var fixture = new JellyfinImportFixture { Episodes = 253, Users = 2, ServerPageLimit = 73, OmitTotals = omitTotals };
 
-        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with { ImportPlaybackReporting = false }, null, default);
+        var snapshot = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        }, null, default);
 
         Assert.AreEqual(256, snapshot.Items.Count);
         Assert.AreEqual(255 * 2, snapshot.Counters.Count);
@@ -117,7 +131,10 @@ public sealed class JellyfinImportTests
         var before = await fixture.Connector.ReadAsync(fixture.Connection, null, default);
         fixture.ResetCounters = true;
 
-        var after = await fixture.Connector.ReadAsync(fixture.Connection with { PlaybackHistoryVersion = before.PlaybackHistoryVersion!.Value }, DateTimeOffset.UtcNow.AddDays(-2), default);
+        var after = await fixture.Connector.ReadAsync(fixture.Connection with
+        {
+            PlaybackHistoryVersion = before.PlaybackHistoryVersion!.Value
+        }, DateTimeOffset.UtcNow.AddDays(-2), default);
 
         CollectionAssert.AreEqual(before.Counters.Select(counter => counter.Id).ToArray(), after.Counters.Select(counter => counter.Id).ToArray());
         Assert.IsTrue(before.Counters.Any(counter => counter.PlayCount > 0));
@@ -139,7 +156,10 @@ public sealed class JellyfinImportTests
         await using var stored = new TestFixture();
         using var fixture = new JellyfinImportFixture();
         await stored.InitializeAsync();
-        var connection = fixture.Connection with { LastSuccessfulSync = stored.Now.AddDays(-1) };
+        var connection = fixture.Connection with
+        {
+            LastSuccessfulSync = stored.Now.AddDays(-1)
+        };
         await stored.Store.WriteAsync(connection);
         var original = stored.Movie("jellyfin", "original");
         await stored.SeedAsync(original);
@@ -171,8 +191,16 @@ public sealed class JellyfinImportTests
         var entered = 0;
         fixture.BeforeResponseAsync = async (request, ct) =>
         {
-            if (!InPhase(request.RequestUri!, phase)) return;
-            if (Interlocked.Increment(ref entered) == 4) started.TrySetResult();
+            if (!InPhase(request.RequestUri!, phase))
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref entered) == 4)
+            {
+                started.TrySetResult();
+            }
+
             await Task.Delay(Timeout.Infinite, ct);
         };
         var read = fixture.Connector.ReadAsync(fixture.Connection, null, cancellation.Token);
@@ -206,7 +234,10 @@ public sealed class JellyfinImportTests
     public async Task FreshSeriesDeletionChecksStillFetchAllEpisodeFilesAndCurrentUserCounters()
     {
         using var fixture = new JellyfinImportFixture { Episodes = 1002, Users = 3 };
-        var connection = fixture.Connection with { ImportPlaybackReporting = false };
+        var connection = fixture.Connection with
+        {
+            ImportPlaybackReporting = false
+        };
         var snapshot = await fixture.Connector.ReadAsync(connection, null, default);
         var series = snapshot.Items.Single(item => item.ExternalId == "series0");
         fixture.ResetCounters = true;
@@ -232,7 +263,11 @@ public sealed class JellyfinImportTests
         fixture.OverrideResponse = request =>
         {
             var query = QueryHelpers.ParseQuery(request.RequestUri!.Query);
-            if (!InPhase(request.RequestUri, "counters") || query["userId"] != "user0" || query["startIndex"] != "1000") return null;
+            if (!InPhase(request.RequestUri, "counters") || query["userId"] != "user0" || query["startIndex"] != "1000")
+            {
+                return null;
+            }
+
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = failure switch

@@ -38,7 +38,10 @@ public sealed class ArtworkCacheTests
     public async Task EntityTagsRevalidateWithHeadAndOnlyDownloadChangedContent(ProviderKind kind)
     {
         using var fixture = new ArtworkFixture();
-        var connection = fixture.Connection with { Kind = kind };
+        var connection = fixture.Connection with
+        {
+            Kind = kind
+        };
         fixture.Respond = _ => ArtworkFixture.Image("one");
         var reference = new ArtworkReference("poster");
         var first = await fixture.Cache.UpdateAsync(fixture.Key, connection, reference, default);
@@ -171,7 +174,10 @@ public sealed class ArtworkCacheTests
             Assert.IsFalse(request.Headers.Contains("X-Api-Key"));
             return ArtworkFixture.Image();
         };
-        var result = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection with { Kind = kind },
+        var result = await fixture.Cache.UpdateAsync(fixture.Key, fixture.Connection with
+        {
+            Kind = kind
+        },
             ArtworkReference.From("poster?X-Plex-Token=must-not-store&size=200")!, default);
         Assert.IsTrue(result.Downloaded);
         var stored = await File.ReadAllTextAsync(System.IO.Path.Combine(fixture.Path, fixture.Key + ".json"));

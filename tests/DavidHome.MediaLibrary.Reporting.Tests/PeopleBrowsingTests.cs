@@ -22,12 +22,18 @@ public sealed class PeopleBrowsingTests
         var controller = Controller(fixture);
         foreach (var search in new[] { " viewer 27 ", "PROFILE27@EXAMPLE.TEST", "ACCOUNT27@EXAMPLE.TEST", "handle-user-27" })
         {
-            var result = Json(await controller.BrowseAsync(new() { Search = search }, default));
+            var result = Json(await controller.BrowseAsync(new()
+            {
+                Search = search
+            }, default));
             Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
             Assert.IsFalse(result.GetProperty("hasMore").GetBoolean());
             Assert.AreEqual("person-27", result.GetProperty("items")[0].GetProperty("id").GetString());
         }
-        var missing = Json(await controller.BrowseAsync(new() { Search = "not-present" }, default));
+        var missing = Json(await controller.BrowseAsync(new()
+        {
+            Search = "not-present"
+        }, default));
         Assert.AreEqual(0, missing.GetProperty("items").GetArrayLength());
         Assert.IsFalse(missing.TryGetProperty("total", out _));
     }
@@ -42,15 +48,24 @@ public sealed class PeopleBrowsingTests
         var ids = new List<string>();
         do
         {
-            var result = Json(await controller.BrowseAsync(new() { Sort = "name", Cursor = cursor, PageSize = 12 }, default));
+            var result = Json(await controller.BrowseAsync(new()
+            {
+                Sort = "name",
+                Cursor = cursor,
+                PageSize = 12
+            }, default));
             Assert.IsFalse(result.TryGetProperty("total", out _));
             Assert.IsTrue(result.GetProperty("items").GetArrayLength() <= 12);
             ids.AddRange(result.GetProperty("items").EnumerateArray().Select(person => person.GetProperty("id").GetString()!));
             cursor = result.GetProperty("nextCursor").GetString();
-        } while (cursor is not null);
+        }
+        while (cursor is not null);
         Assert.AreEqual(28, ids.Count);
         Assert.AreEqual(28, ids.Distinct().Count());
-        var choices = Json(await controller.ChoicesAsync(new() { PageSize = 100 }, default));
+        var choices = Json(await controller.ChoicesAsync(new()
+        {
+            PageSize = 100
+        }, default));
         var expected = choices.GetProperty("items").EnumerateArray().Select(person => person.GetProperty("id").GetString()).ToArray();
         CollectionAssert.AreEqual(expected, ids.ToArray());
     }
@@ -61,14 +76,31 @@ public sealed class PeopleBrowsingTests
         await using var fixture = new TestFixture();
         await SeedAsync(fixture);
         var controller = Controller(fixture);
-        var result = Json(await controller.BrowseAsync(new() { Search = "viewer 27", Platform = ProviderKind.Jellyfin, Days = 30 }, default));
+        var result = Json(await controller.BrowseAsync(new()
+        {
+            Search = "viewer 27",
+            Platform = ProviderKind.Jellyfin,
+            Days = 30
+        }, default));
         Assert.AreEqual(2 + 300d / 3600, result.GetProperty("items")[0].GetProperty("watchHours").GetDouble(), 0.0000001);
         Assert.AreEqual(2, result.GetProperty("items")[0].GetProperty("accounts").GetArrayLength());
-        var inactive = Json(await controller.BrowseAsync(new() { Activity = "inactive", Days = 1, PageSize = 100 }, default));
+        var inactive = Json(await controller.BrowseAsync(new()
+        {
+            Activity = "inactive",
+            Days = 1,
+            PageSize = 100
+        }, default));
         Assert.AreEqual(28, inactive.GetProperty("items").GetArrayLength());
-        var active = Json(await controller.BrowseAsync(new() { Activity = "active", Days = 1 }, default));
+        var active = Json(await controller.BrowseAsync(new()
+        {
+            Activity = "active",
+            Days = 1
+        }, default));
         Assert.AreEqual(0, active.GetProperty("items").GetArrayLength());
-        var noPlatform = Json(await controller.BrowseAsync(new() { Platform = ProviderKind.Seerr }, default));
+        var noPlatform = Json(await controller.BrowseAsync(new()
+        {
+            Platform = ProviderKind.Seerr
+        }, default));
         Assert.AreEqual(0, noPlatform.GetProperty("items").GetArrayLength());
         CollectionAssert.AreEquivalent(new[] { "plex", "jellyfin" }, noPlatform.GetProperty("platforms").EnumerateArray().Select(value => value.GetString()).ToArray());
     }
@@ -83,9 +115,15 @@ public sealed class PeopleBrowsingTests
         var result = Json(await controller.BrowseAsync(new(), default));
         Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
         Assert.AreEqual("person-0", result.GetProperty("items")[0].GetProperty("id").GetString());
-        var hidden = Json(await controller.BrowseAsync(new() { Search = "viewer 27" }, default));
+        var hidden = Json(await controller.BrowseAsync(new()
+        {
+            Search = "viewer 27"
+        }, default));
         Assert.AreEqual(0, hidden.GetProperty("items").GetArrayLength());
-        var own = Json(await controller.ActivityAsync("person-0", new() { Days = 30 }));
+        var own = Json(await controller.ActivityAsync("person-0", new()
+        {
+            Days = 30
+        }));
         Assert.IsFalse(own.GetRawText().Contains("Private server", StringComparison.Ordinal));
         var forbidden = await Assert.ThrowsExceptionAsync<ReportingException>(() => controller.ActivityAsync("person-1", new()));
         Assert.AreEqual(404, forbidden.StatusCode);
