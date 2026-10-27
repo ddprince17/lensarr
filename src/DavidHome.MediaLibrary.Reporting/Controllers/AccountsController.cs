@@ -16,15 +16,17 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="passwordHasher">Salted local-account password hashing.</param>
 /// <param name="listings">Bounded indexed document history queries.</param>
+/// <param name="accountGate">Shared serialization with setup, login and lockout updates.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/accounts")]
 public sealed class AccountsController(
     OperationGate gate,
     IReportingStore store,
     CleanupService cleanup,
-    IPasswordHasher<LocalAccount> passwordHasher, IDocumentListing listings) : ReportingControllerBase
+    IPasswordHasher<LocalAccount> passwordHasher, IDocumentListing listings, AccountGate accountGate) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly AccountGate _accountGate = accountGate ?? throw new ArgumentNullException(nameof(accountGate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly IPasswordHasher<LocalAccount> _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
@@ -75,6 +77,8 @@ public sealed class AccountsController(
             throw new ReportingException("Select viewer or admin.");
         }
         using var lease = await _gate.EnterAsync(ct);
+        // Wait for provider operations before taking the account gate so pending edits cannot block login behind an import.
+        using var accountLease = await _accountGate.EnterAsync(ct);
         var store = _store;
         var account = await store.ReadAsync<LocalAccount>(id, ct) ?? new LocalAccount { Id = id };
         AccountService.Validate(input.Username, input.Password ?? "placeholder-password");

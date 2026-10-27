@@ -35,7 +35,6 @@ export class ConnectionForm extends ControllerView<SettingsController> {
           <label for="provider">Platform</label
           ><select
             id="provider"
-            .value=${c.kind}
             ?disabled=${!!c.hasSecret || !!c.lastSuccessfulSync}
             @change=${(e: Event) => {
               this.controller.plexSetup.cancel();
@@ -43,7 +42,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
               update('estimateWatchTime', false);
             }}
           >
-            ${['plex', 'jellyfin', 'tautulli', 'seerr', 'wizarr', 'radarr', 'sonarr'].map((k) => html`<option value=${k}>${titleCase(k)}</option>`)}
+            ${['plex', 'jellyfin', 'tautulli', 'seerr', 'wizarr', 'radarr', 'sonarr'].map((k) => html`<option value=${k} .selected=${c.kind === k}>${titleCase(k)}</option>`)}
           </select>
         </div>
         ${field('Connection name', c.name, (v) => update('name', v), 'text', `Optional. Leave blank to use ${this.controller.defaultConnectionName}.`, false, this.controller.defaultConnectionName)}
@@ -56,11 +55,10 @@ export class ConnectionForm extends ControllerView<SettingsController> {
               <label for="associated-server">Associated media server</label
               ><select
                 id="associated-server"
-                .value=${c.mediaServerConnectionId || ''}
                 @change=${(e: Event) => update('mediaServerConnectionId', (e.target as HTMLSelectElement).value || null)}
               >
-                <option value="">No association</option>
-                ${this.controller.state.connections.filter((x) => ['plex', 'jellyfin'].includes(x.kind)).map((x) => html`<option value=${x.id}>${x.name}</option>`)}
+                <option value="" .selected=${!c.mediaServerConnectionId}>No association</option>
+                ${this.controller.state.connections.filter((x) => ['plex', 'jellyfin'].includes(x.kind)).map((x) => html`<option value=${x.id} .selected=${c.mediaServerConnectionId === x.id}>${x.name}</option>`)}
               </select>
               <div class="field-help">
                 Required for Tautulli and download managers. Seerr can use stable server IDs to link
@@ -83,7 +81,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
                       .filter(Boolean),
                   ),
                 'text',
-                'Comma-separated. Empty imports all movie and TV libraries. Use Test connection to list them.',
+                'Comma-separated. Leave blank to import all movie and TV libraries.',
               )}${
                 this.controller.state.probeLibraries.length
                   ? html`<h3>Discovered libraries</h3>

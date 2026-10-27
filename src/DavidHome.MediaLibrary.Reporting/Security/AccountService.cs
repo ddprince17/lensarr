@@ -12,12 +12,12 @@ namespace DavidHome.MediaLibrary.Reporting.Security;
 /// <summary>Local account setup, password verification, lockout and session revocation.</summary>
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="hasher">Salted local password hashing and verification.</param>
-/// <param name="gate">The shared gate that serializes operations affecting cleanup decisions.</param>
-public sealed partial class AccountService(IReportingStore store, IPasswordHasher<LocalAccount> hasher, OperationGate gate)
+/// <param name="gate">The shared local-account gate, independent of provider imports and cleanup.</param>
+public sealed partial class AccountService(IReportingStore store, IPasswordHasher<LocalAccount> hasher, AccountGate gate)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IPasswordHasher<LocalAccount> _hasher = hasher ?? throw new ArgumentNullException(nameof(hasher));
-    private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly AccountGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
 
     /// <summary>Creates the first administrator and closes setup to subsequent attempts.</summary>
     /// <param name="username">The requested local login name.</param>

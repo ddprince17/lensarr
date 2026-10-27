@@ -80,6 +80,7 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     expect(saved.estimateWatchTime).toBe(true);
     const card = page.locator('.connection-card').filter({ has: page.getByRole('heading', { name: 'Jellyfin estimates fixture', exact: true }) });
     await card.getByRole('button', { name: 'Configure', exact: true }).click();
+    await expect(page.getByLabel('Platform', { exact: true })).toHaveValue('jellyfin');
     await expect(option).toBeChecked();
     await option.uncheck();
     await page.getByRole('button', { name: 'Test & save connection', exact: true }).click();

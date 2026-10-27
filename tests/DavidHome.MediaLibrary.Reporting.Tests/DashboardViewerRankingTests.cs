@@ -63,7 +63,7 @@ public sealed class DashboardViewerRankingTests
                 Evidence = viewer.ActiveSeconds.HasValue ? EvidenceKind.DetailedSession : EvidenceKind.NativeHistory
             }));
         }
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
+        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
         var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup)
         {
             ControllerContext = new ControllerContext

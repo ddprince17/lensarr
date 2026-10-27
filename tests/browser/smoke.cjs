@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const verifyThemes = require('./themes.cjs');
 const verifyPlexSetup = require('./plex-setup.cjs');
+const verifyConnectionSettings = require('./connection-settings.cjs');
 const verifyWatchTimeEstimates = require('./watch-time-estimates.cjs');
 const verifyJellyfinWatchTimeEstimates = require('./jellyfin-watch-time-estimates.cjs');
 const verifySearchSpacing = require('./search-field.cjs');
@@ -97,6 +98,7 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Platform connections' })).toBeVisible();
+  await verifyConnectionSettings(page, artifactPath);
   await page.getByRole('button', { name: 'Configure', exact: true }).first().click();
   await expect(page.getByLabel('Base URL', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close dialog' }).click();

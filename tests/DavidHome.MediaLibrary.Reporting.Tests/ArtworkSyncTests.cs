@@ -49,7 +49,7 @@ public sealed class ArtworkSyncTests
         Assert.IsTrue(poster.StartsWith("/api/v1/artwork/"));
         Assert.IsTrue(poster.EndsWith(snapshot.Titles[0].Sources[0].PosterImage!.Hash));
         Assert.IsFalse(poster.Contains("local.test"));
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
+        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
         var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Cleanup, fixture.Queries)
         {
             ControllerContext = new() { HttpContext = context }
@@ -74,7 +74,7 @@ public sealed class ArtworkSyncTests
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "login")], "test"))
         };
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
+        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
         var controller = new ArtworkController(fixture.Queries, accounts, images.Files) { ControllerContext = new() { HttpContext = context } };
         Assert.IsInstanceOfType<NotFoundResult>(await controller.ImageAsync(images.Key, default));
         await fixture.Store.WriteAsync(new Person { Id = "other", MergedIntoId = "own" });

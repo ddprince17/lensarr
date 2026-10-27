@@ -3,6 +3,7 @@ using DavidHome.MediaLibrary.Reporting.Core;
 using DavidHome.MediaLibrary.Reporting.Models;
 using DavidHome.MediaLibrary.Reporting.Integrations.Plex;
 using DavidHome.MediaLibrary.Reporting.PlexSetup;
+using DavidHome.MediaLibrary.Reporting.Security;
 using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Memory;
@@ -17,6 +18,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public SqliteReportingQueries Queries { get; }
     public SqliteReportingStore Store { get; }
     public OperationGate Gate { get; } = new();
+    public AccountGate AccountGate { get; } = new();
     public CatalogService Catalog { get; }
     public AnalyticsService Analytics { get; } = new();
     public FakeConnector Plex { get; } = new(ProviderKind.Plex);
@@ -108,6 +110,7 @@ internal sealed class TestFixture : IAsyncDisposable
     {
         Store.Dispose();
         Gate.Dispose();
+        AccountGate.Dispose();
         setupCache.Dispose();
         accountClient.Dispose();
         SqliteConnection.ClearAllPools();

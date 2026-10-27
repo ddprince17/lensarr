@@ -58,6 +58,7 @@ export class SettingsController extends FeatureController<SettingsState> {
     this.state.connections = connections;
   }
   public newConnection() {
+    this.state.probeLibraries = [];
     this.state.formConnection = {
       id: uid(),
       kind: 'plex',
@@ -100,19 +101,6 @@ export class SettingsController extends FeatureController<SettingsState> {
     }
   }
 
-  async testConnection(c: Connection): Promise<void> {
-    const p = await api<{
-      libraries: { id: string; name: string }[];
-      serverIdentity: string;
-    }>(`/connections/${c.id}/probe`, 'POST');
-    this.state.probeLibraries = p.libraries;
-    this.state.formConnection = {
-      ...structuredClone(c),
-      secret: '',
-    };
-    await this.workspace.openModal('connection');
-    this.workspace.notify(`Connected · ${p.libraries.length} libraries discovered.`);
-  }
   async disableConnection(c: Connection): Promise<void> {
     await api(`/connections/${c.id}`, 'DELETE');
     await this.workspace.loadPage();

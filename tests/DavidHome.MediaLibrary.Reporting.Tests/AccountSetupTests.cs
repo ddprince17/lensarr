@@ -14,7 +14,7 @@ public sealed class AccountSetupTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         var hasher = new PasswordHasher<LocalAccount>();
-        var accounts = new AccountService(fixture.Store, hasher, fixture.Gate);
+        var accounts = new AccountService(fixture.Store, hasher, fixture.AccountGate);
         const string password = "a-strong-test-password";
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -46,7 +46,7 @@ public sealed class AccountSetupTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
+        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
 
         await Assert.ThrowsExceptionAsync<ReportingException>(() => accounts.SetupAsync("invalid name", "short", CancellationToken.None));
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<LocalAccount>()).Length);

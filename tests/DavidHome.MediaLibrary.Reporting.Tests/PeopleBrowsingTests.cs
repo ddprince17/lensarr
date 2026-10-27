@@ -154,7 +154,7 @@ public sealed class PeopleBrowsingTests
     }
 
     private static PeopleController Controller(TestFixture fixture, string role = "admin") =>
-        new(fixture.Gate, fixture.Store, new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate),
+        new(fixture.Gate, fixture.Store, new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate),
             fixture.Cleanup, fixture.Queries)
         {
             ControllerContext = new ControllerContext

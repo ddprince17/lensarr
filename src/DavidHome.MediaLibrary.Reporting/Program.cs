@@ -49,6 +49,7 @@ builder.Services.AddOpenAiExceptionRules();
 builder.Services.AddEmailReports();
 builder.Services.AddSingleton<IPasswordHasher<LocalAccount>, PasswordHasher<LocalAccount>>();
 builder.Services.Configure<PasswordHasherOptions>(o => o.IterationCount = 310000);
+builder.Services.AddSingleton<AccountGate>();
 builder.Services.AddSingleton<AccountService>();
 builder.Services.AddSingleton<BackgroundOperations>();
 builder.Services.AddHostedService(p => p.GetRequiredService<BackgroundOperations>());

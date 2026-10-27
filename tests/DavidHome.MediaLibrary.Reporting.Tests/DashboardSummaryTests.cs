@@ -67,7 +67,7 @@ public sealed class DashboardSummaryTests
             ForbiddenReads = allowed ? [] : [typeof(KeepRequest), typeof(CleanupBatch)]
         };
         var cleanup = new CleanupService(store, fixture.Catalog, fixture.Analytics, fixture.Sync, fixture.Gate, new(false), NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance);
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.Gate);
+        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
         var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, cleanup)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test")) } }

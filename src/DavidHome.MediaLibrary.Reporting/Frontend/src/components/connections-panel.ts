@@ -56,16 +56,10 @@ export class ConnectionsPanel extends ControllerView<SettingsController> {
                       ${date(c.lastSuccessfulSync)}${c.historyReliableSince ? ` · Confirmed history since ${date(c.historyReliableSince)}` : ''}${c.deletionEnabled ? ' · Deletion enabled' : ''}
                     </div>
                     ${c.error ? html`<div class="error mt-3 mb-0">${c.error}</div>` : nothing}${c.warnings?.map((w) => html`<div class="field-help mt-2">${w}</div>`)}
-                    <div class="flex gap-2 mt-3">
-                      <button
-                        class="button small"
-                        ?disabled=${this.workspace.busy || this.workspace.session!.demo}
-                        @click=${() => this.workspace.run(() => this.controller.testConnection(c))}
-                      >
-                        Test connection</button
-                      >${
-                        c.enabled
-                          ? html`<button
+                    ${
+                      c.enabled
+                        ? html`<div class="flex gap-2 mt-3">
+                            <button
                               class="button small"
                               ?disabled=${this.workspace.busy}
                               @click=${() =>
@@ -75,10 +69,10 @@ export class ConnectionsPanel extends ControllerView<SettingsController> {
                                 )}
                             >
                               Disable
-                            </button>`
-                          : nothing
-                      }
-                    </div>
+                            </button>
+                          </div>`
+                        : nothing
+                    }
                   </div>`,
               )
             : empty(
