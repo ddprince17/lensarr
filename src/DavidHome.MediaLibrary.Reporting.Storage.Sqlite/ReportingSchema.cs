@@ -28,7 +28,6 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_keep_created ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='KeepRequest';
         CREATE INDEX IF NOT EXISTS reporting_keep_person_created ON documents(json_extract(json,'$.personId'),julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='KeepRequest';
         CREATE INDEX IF NOT EXISTS reporting_document_name ON documents(upper(json_extract(json,'$.name')),id) WHERE type='Protection';
-        CREATE INDEX IF NOT EXISTS reporting_document_username ON documents(upper(json_extract(json,'$.username')),id) WHERE type='LocalAccount';
         CREATE TABLE IF NOT EXISTS reporting_membership(source TEXT PRIMARY KEY,title TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS reporting_membership_title ON reporting_membership(title,source);
         CREATE TABLE IF NOT EXISTS reporting_items(

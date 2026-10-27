@@ -1,14 +1,6 @@
 using System.Diagnostics;
-using System.Security.Claims;
-using DavidHome.MediaLibrary.Reporting.Api;
-using DavidHome.MediaLibrary.Reporting.Controllers;
-using DavidHome.MediaLibrary.Reporting.Core;
-using DavidHome.MediaLibrary.Reporting.Models;
 using DavidHome.MediaLibrary.Reporting.Security;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace DavidHome.MediaLibrary.Reporting.Tests;
 
@@ -18,14 +10,12 @@ public sealed class AccountLoginTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task LoginCompletesWhileAProviderImportIsStillWaiting()
+    public async Task IdentityLoginCompletesWhileAProviderImportIsStillWaiting()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var hasher = new PasswordHasher<LocalAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 310000 }));
-        var accounts = new AccountService(fixture.Store, hasher, fixture.AccountGate);
-        const string password = "a-strong-test-password";
-        var owner = await accounts.SetupAsync("owner", password, default);
+        await fixture.Authentication.InitializeAsync();
+        var owner = await fixture.Authentication.Management.SetupAsync("owner", "a-strong-test-password", default);
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         var providerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseProvider = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -36,21 +26,19 @@ public sealed class AccountLoginTests
             return fixture.Plex.Snapshot;
         };
         var import = fixture.Sync.RefreshAsync();
-        Task<LocalAccount>? login = null;
-        Task<IActionResult>? edit = null;
+        Task<SignInResult>? login = null;
         try
         {
             await providerStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            edit = Editor(fixture, hasher).SaveAccountAsync(owner.Id, new("owner", null, "admin", null, false), default);
-            Assert.IsFalse(edit.IsCompleted);
             var elapsed = Stopwatch.StartNew();
-            login = accounts.LoginAsync("owner", password, default);
-            var signedIn = await login.WaitAsync(TimeSpan.FromSeconds(2));
-
-            TestContext.WriteLine($"Login completed in {elapsed.Elapsed.TotalMilliseconds:F0} ms while the provider import was still waiting.");
-            Assert.AreEqual(owner.Id, signedIn.Id);
+            login = fixture.Authentication.SignIn.PasswordSignInAsync("owner", "a-strong-test-password", false, true);
+            Assert.IsTrue((await login.WaitAsync(TimeSpan.FromSeconds(2))).Succeeded);
+            TestContext.WriteLine($"Identity login completed in {elapsed.Elapsed.TotalMilliseconds:F0} ms while the provider import was still waiting.");
             Assert.IsTrue(fixture.SyncStatus.Running);
             Assert.IsFalse(import.IsCompleted);
+            Assert.AreEqual(owner.Id, fixture.Authentication.Users.GetUserId(fixture.Authentication.Context.User));
+            Assert.IsTrue(fixture.Authentication.Context.User.IsInRole(ApplicationRoles.Administrator));
+            StringAssert.Contains(fixture.Authentication.Context.Response.Headers.SetCookie.ToString(), ".AspNetCore.Identity.Application=");
         }
         finally
         {
@@ -60,123 +48,55 @@ public sealed class AccountLoginTests
             {
                 await login;
             }
-            if (edit is not null)
-            {
-                await edit;
-            }
         }
     }
 
     [TestMethod]
-    public async Task ConcurrentFailuresPersistTheLockoutWithoutLosingAttempts()
+    public async Task IdentityEnforcesFiveFailureLockoutAndRejectsCorrectCredentialsUntilItExpires()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var accounts = new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate);
-        var owner = await accounts.SetupAsync("owner", "a-strong-test-password", default);
-
-        var failures = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
-            Assert.ThrowsExceptionAsync<ReportingException>(() => accounts.LoginAsync("owner", "incorrect-password", default)))));
-
-        Assert.IsTrue(failures.All(failure => failure.StatusCode == 401));
-        var locked = (await fixture.Store.ReadAsync<LocalAccount>(owner.Id))!;
-        Assert.AreEqual(5, locked.FailedAttempts);
-        Assert.IsTrue(locked.LockedUntil > DateTimeOffset.UtcNow);
-        var rejected = await Assert.ThrowsExceptionAsync<ReportingException>(() => accounts.LoginAsync("owner", "a-strong-test-password", default));
-        Assert.AreEqual(401, rejected.StatusCode);
+        var user = await fixture.Authentication.CreateUserAsync("viewer");
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var result = await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "incorrect-password", false, true);
+            Assert.IsFalse(result.Succeeded);
+        }
+        Assert.IsTrue(await fixture.Authentication.Users.IsLockedOutAsync(user));
+        var rejected = await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "a-strong-test-password", false, true);
+        Assert.IsTrue(rejected.IsLockedOut);
+        (await fixture.Authentication.Users.SetLockoutEndDateAsync(user, DateTimeOffset.UtcNow.AddMinutes(-1))).RequireSuccess();
+        Assert.IsTrue((await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "a-strong-test-password", false, true)).Succeeded);
+        Assert.AreEqual(0, await fixture.Authentication.Users.GetAccessFailedCountAsync(user));
     }
 
     [TestMethod]
-    public async Task SuccessfulLoginResetsExpiredLockoutAndUpgradesThePasswordHash()
+    public async Task IdentityPasswordResetRejectsTheOldPasswordAndChangesTheSecurityStamp()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        const string password = "a-strong-test-password";
-        var owner = new LocalAccount { Username = "owner", Role = "admin", FailedAttempts = 4, LockedUntil = DateTimeOffset.UtcNow.AddMinutes(-1) };
-        owner.PasswordHash = new PasswordHasher<LocalAccount>().HashPassword(owner, password);
-        await fixture.Store.WriteAsync(owner);
-        var hasher = new PasswordHasher<LocalAccount>(Options.Create(new PasswordHasherOptions { IterationCount = 310000 }));
-        var accounts = new AccountService(fixture.Store, hasher, fixture.AccountGate);
+        await fixture.Authentication.InitializeAsync();
+        await fixture.Authentication.Management.SetupAsync("owner", "a-strong-test-password", default);
+        var viewer = await fixture.Authentication.CreateUserAsync("viewer");
+        var originalStamp = await fixture.Authentication.Users.GetSecurityStampAsync(viewer);
+        await fixture.Authentication.Management.SaveAsync(viewer.Id, new("viewer", "another-strong-password", "viewer", null, false), default);
 
-        var signedIn = await accounts.LoginAsync("OWNER", password, default);
-
-        var saved = (await fixture.Store.ReadAsync<LocalAccount>(owner.Id))!;
-        Assert.AreEqual(owner.Id, signedIn.Id);
-        Assert.AreEqual(0, saved.FailedAttempts);
-        Assert.IsNull(saved.LockedUntil);
-        Assert.AreNotEqual(owner.PasswordHash, saved.PasswordHash);
-        Assert.AreEqual(PasswordVerificationResult.Success, hasher.VerifyHashedPassword(saved, saved.PasswordHash, password));
-        Assert.AreEqual(owner.SecurityStamp, saved.SecurityStamp);
-    }
-
-    [DataTestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task LoginWaitingForAnAccountChangeUsesTheCurrentAccessState(bool disabled)
-    {
-        await using var fixture = new TestFixture();
-        await fixture.InitializeAsync();
-        var hasher = new PasswordHasher<LocalAccount>();
-        var accounts = new AccountService(fixture.Store, hasher, fixture.AccountGate);
-        var owner = await accounts.SetupAsync("owner", "a-strong-test-password", default);
-        var changedHash = hasher.HashPassword(owner, "a-different-test-password");
-        var lease = await fixture.AccountGate.EnterAsync();
-        var login = accounts.LoginAsync("owner", "a-strong-test-password", default);
-        var rejection = Assert.ThrowsExceptionAsync<ReportingException>(() => login);
-        try
-        {
-            Assert.IsFalse(login.IsCompleted);
-            await fixture.Store.WriteAsync(owner with { Disabled = disabled, PasswordHash = changedHash, SecurityStamp = "changed-stamp" });
-        }
-        finally
-        {
-            lease.Dispose();
-            await rejection;
-        }
-
-        Assert.AreEqual(401, (await rejection).StatusCode);
-        var saved = (await fixture.Store.ReadAsync<LocalAccount>(owner.Id))!;
-        Assert.AreEqual(disabled, saved.Disabled);
-        Assert.AreEqual(changedHash, saved.PasswordHash);
-        Assert.AreEqual("changed-stamp", saved.SecurityStamp);
+        Assert.IsFalse((await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "a-strong-test-password", false, true)).Succeeded);
+        Assert.IsTrue((await fixture.Authentication.SignIn.PasswordSignInAsync("VIEWER", "another-strong-password", false, true)).Succeeded);
+        Assert.AreNotEqual(originalStamp, await fixture.Authentication.Users.GetSecurityStampAsync(viewer));
     }
 
     [TestMethod]
-    public async Task AccountEditorReadsTheStateAfterTheCurrentAuthenticationMutationFinishes()
+    public async Task IdentityLockoutDisablesAccountsAndAdministrationCanEnableThemAgain()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var hasher = new PasswordHasher<LocalAccount>();
-        var accounts = new AccountService(fixture.Store, hasher, fixture.AccountGate);
-        var owner = await accounts.SetupAsync("owner", "a-strong-test-password", default);
-        var lease = await fixture.AccountGate.EnterAsync();
-        var edit = Editor(fixture, hasher).SaveAccountAsync(owner.Id, new("renamed-owner", null, "admin", null, false), default);
-        try
-        {
-            Assert.IsFalse(edit.IsCompleted);
-            await fixture.Store.WriteAsync(owner with { FailedAttempts = 2 });
-        }
-        finally
-        {
-            lease.Dispose();
-            await edit;
-        }
-
-        var saved = (await fixture.Store.ReadAsync<LocalAccount>(owner.Id))!;
-        Assert.AreEqual("renamed-owner", saved.Username);
-        Assert.AreEqual(2, saved.FailedAttempts);
-        Assert.AreEqual(owner.PasswordHash, saved.PasswordHash);
+        await fixture.Authentication.InitializeAsync();
+        await fixture.Authentication.Management.SetupAsync("owner", "a-strong-test-password", default);
+        var viewer = await fixture.Authentication.CreateUserAsync("viewer");
+        await fixture.Authentication.Management.SaveAsync(viewer.Id, new("viewer", null, "viewer", null, true), default);
+        Assert.IsTrue((await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "a-strong-test-password", false, true)).IsLockedOut);
+        await fixture.Authentication.Management.SaveAsync(viewer.Id, new("viewer", null, "viewer", null, false), default);
+        Assert.IsTrue((await fixture.Authentication.SignIn.PasswordSignInAsync("viewer", "a-strong-test-password", false, true)).Succeeded);
     }
-
-    private static AccountsController Editor(TestFixture fixture, PasswordHasher<LocalAccount> hasher) =>
-        new(fixture.Gate, fixture.Store, fixture.Cleanup, hasher, fixture.Listings, fixture.AccountGate)
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "owner"), new Claim(ClaimTypes.Role, "admin")], "test"))
-                }
-            }
-        };
 }

@@ -12,7 +12,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <summary>KeepRequests API actions with explicit authorization and injected services.</summary>
 /// <param name="gate">The shared gate serializing operations that affect deletion decisions.</param>
 /// <param name="store">Transactional application document persistence.</param>
-/// <param name="accounts">Local authentication and reviewed person linkage.</param>
+/// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="listings">Bounded indexed document history queries.</param>
@@ -21,13 +21,13 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 public sealed class KeepRequestsController(
     OperationGate gate,
     IReportingStore store,
-    AccountService accounts,
+    CurrentPersonService accounts,
     CatalogService catalog,
     CleanupService cleanup, IDocumentListing listings) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
 

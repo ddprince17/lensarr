@@ -11,7 +11,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
 /// <summary>Reports API actions with explicit authorization and injected services.</summary>
 /// <param name="store">Transactional application document persistence.</param>
-/// <param name="accounts">Local authentication and reviewed person linkage.</param>
+/// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="runtime">Immutable demo and production runtime flags.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="reports">Entitled notice generation and queued delivery.</param>
@@ -21,13 +21,13 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 [Route("api/v{version:apiVersion}/reports")]
 public sealed class ReportsController(
     IReportingStore store,
-    AccountService accounts,
+    CurrentPersonService accounts,
     ReportingRuntime runtime,
     CleanupService cleanup,
     ReportService reports, IDocumentListing listings, IReportingQueries queries) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly ReportService _reports = reports ?? throw new ArgumentNullException(nameof(reports));

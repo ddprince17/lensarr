@@ -13,7 +13,7 @@ A self-hosted C# application for understanding and cleaning Plex and Jellyfin li
 - Admin cleanup policies for inactivity, age, total plays, size, type, and library; individual selections and batches of up to 200 titles.
 - Manual title exceptions, metadata rules, expiration dates, and optional OpenAI-generated rule proposals with a preview before saving.
 - Personalized notices with exactly two sections: **Items you requested** and **Other planned items**. SMTP, HTML/CSV exports, notice periods, and authenticated keep requests.
-- Local admin/viewer accounts, encrypted connection secrets, CSRF protection, login throttling, audit events, restart recovery, and an isolated demo.
+- ASP.NET Core Identity admin/viewer accounts, encrypted connection secrets, CSRF protection, login throttling, audit events, restart recovery, and an isolated demo.
 - Lit + TypeScript + Tailwind CSS interface with responsive layouts and a saved System, Light or Dark theme preference. System is the default and follows OS changes, including on the sign-in screen.
 - Per-connection sync progress and retained import results, processed records, people, failure guidance and individual retries. The runtime is .NET 10 with SQLite on a persistent volume.
 
@@ -39,7 +39,11 @@ docker compose up --build -d
 
 Setup is available only until the first account is created. There are no default production credentials or setup secrets to retrieve.
 
-The container runs as a non-root user. `/data` stores the database and encryption key ring. **Back up the whole volume**, including `/data/keys`; a database without its keys cannot decrypt saved credentials or session cookies. Stop the container for a consistent volume backup, or use SQLite's backup API. Keep this volume on a local filesystem with reliable file locking. Run one application container per database.
+[ASP.NET Core Identity](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/identity?view=aspnetcore-10.0) manages passwords, sign-in cookies, lockout, roles and session revocation through Microsoft's EF Core SQLite stores. Identity data lives in `identity.db` (`demo-identity.db` in demo mode), alongside the media database and `keys/` in the existing persistent data directory. Authentication does not wait for media-provider imports. Five failed password attempts cause a 15-minute lockout. Administrative password, role and access changes invalidate existing sessions through Identity security-stamp validation.
+
+Development accounts from the previous authentication implementation are not migrated. After updating an existing development installation, use first-run setup to create a new administrator and recreate any viewer accounts and person links. Imported media, viewing history and connection settings are retained.
+
+The container runs as a non-root user. `/data` stores the databases and encryption key ring. **Back up the whole volume**, including `/data/keys`; a database without its keys cannot decrypt saved credentials or session cookies. Stop the container for a consistent volume backup, or use SQLite's backup API. Keep this volume on a local filesystem with reliable file locking. Run one application container per database.
 
 Listings use indexed SQLite queries and playback summaries, with bounded responses and shared Previous/Next navigation. They do not download the complete result set or calculate an exact page count. The first startup after upgrading automatically builds the reporting indexes before accepting requests; playback history and settings are retained. Later imports update the derived indexes transactionally. See [listing architecture and limits](docs/scalable-listings.md).
 

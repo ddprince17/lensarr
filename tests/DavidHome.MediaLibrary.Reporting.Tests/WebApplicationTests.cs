@@ -112,6 +112,7 @@ public sealed class WebApplicationTests
         }
         Assert.IsTrue(ready, logs.ToString());
         Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo.db")));
+        Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo-identity.db")));
         Assert.IsTrue(Directory.Exists(Path.Combine(dataPath, "keys")));
         if (!OperatingSystem.IsWindows())
         {
@@ -141,7 +142,7 @@ public sealed class WebApplicationTests
                 username = "admin",
                 password = AdminPassword
             }, adminCsrf);
-            Assert.AreEqual(HttpStatusCode.OK, setup.StatusCode, await setup.Content.ReadAsStringAsync());
+            Assert.AreEqual(HttpStatusCode.OK, setup.StatusCode, await setup.Content.ReadAsStringAsync() + Environment.NewLine + logs);
         }
         adminCsrf = await CsrfAsync(admin);
         var session = await admin.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
@@ -467,6 +468,32 @@ public sealed class WebApplicationTests
         {
         }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.Forbidden, mutation.StatusCode);
+
+        var directory = await admin.GetFromJsonAsync<JsonElement>("/api/v1/accounts?pageSize=1");
+        var directoryText = directory.GetRawText();
+        Assert.IsFalse(directoryText.Contains("passwordHash", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directoryText.Contains("securityStamp", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directoryText.Contains("concurrencyStamp", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directory.TryGetProperty("total", out _));
+        using var promotion = await SendAsync(admin, "/api/v1/accounts/viewer-test", HttpMethod.Put, new
+        {
+            username = "viewer",
+            role = "admin",
+            personId = "demo-alex",
+            disabled = false
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, promotion.StatusCode);
+        var expired = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
+        Assert.IsFalse(expired.GetProperty("authenticated").GetBoolean(), "Identity security-stamp validation must reject the old role-bearing cookie.");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await viewer.GetAsync("/api/v1/accounts")).StatusCode);
+        using var disable = await SendAsync(admin, "/api/v1/accounts/viewer-test", HttpMethod.Put, new
+        {
+            username = "viewer",
+            role = "viewer",
+            personId = "demo-alex",
+            disabled = true
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, disable.StatusCode);
     }
 
     [TestMethod]

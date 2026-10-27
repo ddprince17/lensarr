@@ -1,33 +1,39 @@
 using Asp.Versioning;
 using DavidHome.MediaLibrary.Reporting.Api;
-using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Core;
 using DavidHome.MediaLibrary.Reporting.Models;
 using DavidHome.MediaLibrary.Reporting.Security;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 
 namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
-/// <summary>Auth API actions with explicit authorization and injected services.</summary>
-/// <param name="accounts">Local authentication and reviewed person linkage.</param>
+/// <summary>Versioned sign-in endpoints using ASP.NET Core Identity managers and cookies.</summary>
+/// <param name="users">The framework user manager and indexed identity queries.</param>
+/// <param name="signIn">The framework password sign-in, lockout and cookie manager.</param>
+/// <param name="management">Application-specific first-administrator setup.</param>
+/// <param name="people">Reviewed media-person linkage for the authenticated user.</param>
 /// <param name="antiforgery">Session-bound CSRF token generation.</param>
 /// <param name="runtime">Immutable demo and production runtime flags.</param>
-/// <param name="listings">Bounded setup-existence lookup.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/auth")]
-public sealed class AuthController(AccountService accounts, IAntiforgery antiforgery, ReportingRuntime runtime, IDocumentListing listings) : ReportingControllerBase
+public sealed class AuthController(UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signIn,
+    AccountManagementService management, CurrentPersonService people, IAntiforgery antiforgery, ReportingRuntime runtime) : ReportingControllerBase
 {
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly UserManager<ApplicationUser> _users = users ?? throw new ArgumentNullException(nameof(users));
+    private readonly SignInManager<ApplicationUser> _signIn = signIn ?? throw new ArgumentNullException(nameof(signIn));
+    private readonly AccountManagementService _management = management ?? throw new ArgumentNullException(nameof(management));
+    private readonly CurrentPersonService _people = people ?? throw new ArgumentNullException(nameof(people));
     private readonly IAntiforgery _antiforgery = antiforgery ?? throw new ArgumentNullException(nameof(antiforgery));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
 
-    /// <summary>Returns session identity and an antiforgery token without exposing credentials.</summary>
+    /// <summary>Returns Identity session information and an antiforgery token without exposing credentials.</summary>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <returns>The authenticated identity, reviewed person link and setup availability.</returns>
     [HttpGet("session")]
     [AllowAnonymous]
     public async Task<IActionResult> SessionAsync(CancellationToken ct)
@@ -35,60 +41,54 @@ public sealed class AuthController(AccountService accounts, IAntiforgery antifor
         var csrf = _antiforgery.GetAndStoreTokens(HttpContext).RequestToken;
         return Ok(new
         {
-            authenticated = HttpContext.User.Identity?.IsAuthenticated ?? false,
-            setupRequired = (await listings.ReadAsync<LocalAccount>(new()
-            {
-                PageSize = 1
-            }, cancellationToken: ct)).Items.Length == 0,
-            username = HttpContext.User.Identity?.Name,
-            role = IsAdministrator ? "admin" : "viewer",
-            personId = await _accounts.PersonIdAsync(HttpContext, ct),
+            authenticated = _signIn.IsSignedIn(User),
+            setupRequired = !await _users.Users.AnyAsync(ct),
+            username = User.Identity?.Name,
+            role = IsAdministrator ? ApplicationRoles.Administrator : ApplicationRoles.Viewer,
+            personId = await _people.PersonIdAsync(HttpContext, ct),
             csrf,
             demo = _runtime.DemoMode
         });
     }
 
-    /// <summary>Creates and signs in the first administrator while setup is still available.</summary>
-    /// <param name="input">The validated request body supplied by the caller.</param>
+    /// <summary>Creates the first administrator through Identity and signs in with its cookie manager.</summary>
+    /// <param name="input">The administrator credentials validated by Identity.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <returns>The new administrator's username.</returns>
     [HttpPost("setup")]
     [AllowAnonymous]
     [EnableRateLimiting("login")]
     public async Task<IActionResult> SetupAsync([FromBody] SetupInput input, CancellationToken ct)
     {
-        var account = await _accounts.SetupAsync(input.Username, input.Password, ct);
-        await AccountService.SignInAsync(HttpContext, account);
-        return Ok(new
-        {
-            username = account.Username
-        });
+        var user = await _management.SetupAsync(input.Username, input.Password, ct);
+        await _signIn.SignInAsync(user, isPersistent: false);
+        return Ok(new { username = user.UserName });
     }
 
-    /// <summary>Authenticates a local account and issues the session cookie.</summary>
-    /// <param name="input">The validated request body supplied by the caller.</param>
+    /// <summary>Uses Identity password verification, persisted lockout and standard cookie issuance.</summary>
+    /// <param name="input">The submitted local username and password.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <returns>The signed-in username or a generic authentication failure.</returns>
     [HttpPost("login")]
     [AllowAnonymous]
     [EnableRateLimiting("login")]
     public async Task<IActionResult> LoginAsync([FromBody] LoginInput input, CancellationToken ct)
     {
-        var account = await _accounts.LoginAsync(input.Username, input.Password, ct);
-        await AccountService.SignInAsync(HttpContext, account);
-        return Ok(new
+        ct.ThrowIfCancellationRequested();
+        var result = await _signIn.PasswordSignInAsync(input.Username.Trim(), input.Password, isPersistent: false, lockoutOnFailure: true);
+        if (!result.Succeeded)
         {
-            username = account.Username
-        });
+            throw new ReportingException("Invalid username or password.", 401);
+        }
+        return Ok(new { username = input.Username.Trim() });
     }
 
-    /// <summary>Ends the current authenticated session.</summary>
-
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Ends the application session through the framework sign-in manager.</summary>
+    /// <returns>An empty successful result.</returns>
     [HttpPost("logout")]
     public async Task<IActionResult> LogoutAsync()
     {
-        await HttpContext.SignOutAsync();
+        await _signIn.SignOutAsync();
         return Ok();
     }
 }

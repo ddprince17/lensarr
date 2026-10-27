@@ -31,7 +31,7 @@ public sealed class PersonAccountTests
     {
         await using var fixture = new TestFixture();
         await InitializeAsync(fixture);
-        await fixture.Store.WriteAsync(new LocalAccount { Id = "login", Username = "viewer", PersonId = "original" });
+        await fixture.Authentication.CreateUserAsync("login", "viewer", "original");
         var links = new PersonAccountService(fixture.Store, fixture.Gate);
 
         var independent = await links.UnlinkAsync("account", "original", "admin", default);
@@ -43,7 +43,7 @@ public sealed class PersonAccountTests
         Assert.IsFalse(independent.LibraryAccessConfirmed);
         Assert.AreEqual(0, independent.AllowedLibraryIds.Length);
         Assert.AreEqual(independent.Id, (await fixture.Store.ReadAsync<ExternalUser>("account"))!.PersonId);
-        Assert.AreEqual("original", (await fixture.Store.ReadAsync<LocalAccount>("login"))!.PersonId);
+        Assert.AreEqual("original", (await fixture.Authentication.Users.FindByIdAsync("login"))!.PersonId);
         Assert.IsTrue((await fixture.Store.ReadAsync<Person>("original"))!.ReportEnabled);
         Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<PlayEvent>()).Length);
         Assert.AreEqual("account.unlinked", (await fixture.Store.ReadAllAsync<AuditEntry>()).Single().Action);

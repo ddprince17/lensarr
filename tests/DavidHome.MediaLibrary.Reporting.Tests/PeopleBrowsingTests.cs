@@ -110,7 +110,7 @@ public sealed class PeopleBrowsingTests
     {
         await using var fixture = new TestFixture();
         await SeedAsync(fixture);
-        await fixture.Store.WriteAsync(new LocalAccount { Id = "viewer", PersonId = "person-0", Role = "viewer" });
+        await fixture.Authentication.CreateUserAsync("viewer", personId: "person-0");
         var controller = Controller(fixture, "viewer");
         var result = Json(await controller.BrowseAsync(new(), default));
         Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
@@ -154,7 +154,7 @@ public sealed class PeopleBrowsingTests
     }
 
     private static PeopleController Controller(TestFixture fixture, string role = "admin") =>
-        new(fixture.Gate, fixture.Store, new AccountService(fixture.Store, new PasswordHasher<LocalAccount>(), fixture.AccountGate),
+        new(fixture.Gate, fixture.Store, fixture.CurrentPerson,
             fixture.Cleanup, fixture.Queries)
         {
             ControllerContext = new ControllerContext

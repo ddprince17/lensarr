@@ -6,6 +6,8 @@ The index is rebuilt in title/playback partitions when upgrading an existing dat
 
 Listings use bounded keyset queries and one look-ahead row. An opaque cursor carries the ordering boundary and the reporting instant. The UI offers a current page, a page-size selector, Previous and Next; it does not request an exact count or download every record to compute a page count. Search, filters, sort and reporting-period changes reset navigation and cancel stale requests.
 
+The local-account directory queries ASP.NET Core Identity's EF Core user and role tables in its separate SQLite database. It uses bounded username/ID cursors protected by ASP.NET Core Data Protection, selects safe account fields only and reads at most one page plus one look-ahead account. Credentials, security stamps and tokens are never included in account-directory responses.
+
 Visual treatment follows the existing quiet green workspace: compact controls above the results and a shared, accessible footer. Loading retains context, disables navigation while a request is pending, and exposes an accessible status. Empty and failed pages provide explicit recovery. Searchable selection controls keep their existing dropdown interaction while fetching bounded result pages.
 
 The cleanup browsing index is advisory. Creating, approving and executing a deletion still revalidates current metadata, playback evidence, preservation rules and file inventories through the existing safety workflow.

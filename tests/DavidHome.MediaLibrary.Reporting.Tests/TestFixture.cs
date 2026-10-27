@@ -18,7 +18,9 @@ internal sealed class TestFixture : IAsyncDisposable
     public SqliteReportingQueries Queries { get; }
     public SqliteReportingStore Store { get; }
     public OperationGate Gate { get; } = new();
-    public AccountGate AccountGate { get; } = new();
+    private IdentityFixture? identity;
+    public IdentityFixture Authentication => identity ??= new(Path.Combine(path, "identity.db"), Store);
+    public CurrentPersonService CurrentPerson => new(Store, Authentication.Users);
     public CatalogService Catalog { get; }
     public AnalyticsService Analytics { get; } = new();
     public FakeConnector Plex { get; } = new(ProviderKind.Plex);
@@ -108,9 +110,12 @@ internal sealed class TestFixture : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (identity is not null)
+        {
+            await identity.DisposeAsync();
+        }
         Store.Dispose();
         Gate.Dispose();
-        AccountGate.Dispose();
         setupCache.Dispose();
         accountClient.Dispose();
         SqliteConnection.ClearAllPools();

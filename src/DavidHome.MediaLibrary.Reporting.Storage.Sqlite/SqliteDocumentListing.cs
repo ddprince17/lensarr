@@ -18,7 +18,6 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
             nameof(AuditEntry) => ("at", true),
             nameof(CleanupBatch) or nameof(KeepRequest) or nameof(ReportDelivery) => ("createdAt", true),
             nameof(Protection) => ("name", false),
-            nameof(LocalAccount) => ("username", false),
             _ => throw new ArgumentException("This document type is not an exposed listing.")
         };
         var searchFields = typeof(T).Name switch

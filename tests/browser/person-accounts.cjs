@@ -21,10 +21,13 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
   const candidateOption = list.locator(`[data-account-id="${candidate.id}"]`);
   const linkedRow = dialog.locator(`.linked-account[data-account-id="${candidate.id}"]`);
   const expectPopupWithinDialog = async () => {
-    const popup = await list.boundingBox();
-    const container = await dialog.boundingBox();
-    expect(popup.y).toBeGreaterThanOrEqual(container.y);
-    expect(popup.y + popup.height).toBeLessThanOrEqual(container.y + container.height);
+    // Resizing and scrolling reposition the popup on a subsequent Lit update.
+    await expect(async () => {
+      const popup = await list.boundingBox();
+      const container = await dialog.boundingBox();
+      expect(popup.y).toBeGreaterThanOrEqual(container.y);
+      expect(popup.y + popup.height).toBeLessThanOrEqual(container.y + container.height);
+    }).toPass({ timeout: 3000 });
   };
   let releaseDirectory;
   const heldDirectory = new Promise(resolve => { releaseDirectory = resolve; });

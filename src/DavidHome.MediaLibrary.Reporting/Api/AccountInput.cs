@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.ComponentModel.DataAnnotations;
 using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Api;
@@ -10,8 +11,8 @@ namespace DavidHome.MediaLibrary.Reporting.Api;
 /// <param name="PersonId">The canonical person identifier, resolved through reviewed merge links.</param>
 /// <param name="Disabled">Whether local sign-in and existing session cookies are revoked.</param>
 public record AccountInput(
-    [property: JsonRequired] string Username,
-    string? Password,
+    [property: JsonRequired][Required, MinLength(3), MaxLength(64)] string Username,
+    [MaxLength(128)] string? Password,
     [property: JsonRequired] string Role,
     string? PersonId,
     bool Disabled);

@@ -16,16 +16,16 @@ public class PersistenceTests
             using (var store = new SqliteReportingStore(Path.Combine(directory, "test.db")))
             {
                 await store.InitializeAsync();
-                await store.WriteAsync(new LocalAccount { Id = "person", Username = "test" });
-                await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => store.MutateAsync<LocalAccount>("person", account =>
+                await store.WriteAsync(new AppSettings { Id = "preferences", NoticeDays = 0 });
+                await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => store.MutateAsync<AppSettings>("preferences", settings =>
                 {
-                    account!.FailedAttempts++;
-                    return account;
+                    settings!.NoticeDays++;
+                    return settings;
                 })));
             }
             using var reopened = new SqliteReportingStore(Path.Combine(directory, "test.db"));
             await reopened.InitializeAsync();
-            Assert.AreEqual(20, (await reopened.ReadAsync<LocalAccount>("person"))!.FailedAttempts);
+            Assert.AreEqual(20, (await reopened.ReadAsync<AppSettings>("preferences"))!.NoticeDays);
         }
         finally
         {

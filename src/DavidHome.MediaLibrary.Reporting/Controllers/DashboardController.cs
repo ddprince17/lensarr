@@ -11,16 +11,16 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 
 /// <summary>Dashboard API actions with explicit authorization and injected services.</summary>
 /// <param name="store">Transactional application document persistence.</param>
-/// <param name="accounts">Local authentication and reviewed person linkage.</param>
+/// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="analytics">Provider-aware playback and person metrics.</param>
 /// <param name="cleanup">Evaluates the small administrator cleanup summary using this request's snapshot.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/dashboard")]
-public sealed class DashboardController(IReportingStore store, AccountService accounts, CatalogService catalog, AnalyticsService analytics, CleanupService cleanup) : ReportingControllerBase
+public sealed class DashboardController(IReportingStore store, CurrentPersonService accounts, CatalogService catalog, AnalyticsService analytics, CleanupService cleanup) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly CatalogService _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly AnalyticsService _analytics = analytics ?? throw new ArgumentNullException(nameof(analytics));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));

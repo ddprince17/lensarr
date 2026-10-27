@@ -7,7 +7,6 @@ using DavidHome.MediaLibrary.Reporting.Contracts;
 using DavidHome.MediaLibrary.Reporting.Core;
 using DavidHome.MediaLibrary.Reporting.Diagnostics;
 using DavidHome.MediaLibrary.Reporting.Integrations;
-using DavidHome.MediaLibrary.Reporting.Models;
 using DavidHome.MediaLibrary.Reporting.Notifications.Email;
 using DavidHome.MediaLibrary.Reporting.Operations;
 using DavidHome.MediaLibrary.Reporting.PlexSetup;
@@ -15,9 +14,7 @@ using DavidHome.MediaLibrary.Reporting.Rendering;
 using DavidHome.MediaLibrary.Reporting.Security;
 using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Identity;
 
 var builder = WebApplication.CreateBuilder(args);
 var reporting = builder.Configuration.GetSection(ReportingOptions.SectionName).Get<ReportingOptions>() ?? new();
@@ -47,10 +44,7 @@ builder.Services.AddSingleton<PlexSetupSessions>();
 builder.Services.AddScoped<PlexSetupService>();
 builder.Services.AddOpenAiExceptionRules();
 builder.Services.AddEmailReports();
-builder.Services.AddSingleton<IPasswordHasher<LocalAccount>, PasswordHasher<LocalAccount>>();
-builder.Services.Configure<PasswordHasherOptions>(o => o.IterationCount = 310000);
-builder.Services.AddSingleton<AccountGate>();
-builder.Services.AddSingleton<AccountService>();
+builder.Services.AddApplicationIdentity(Path.Combine(dataPath, demo ? "demo-identity.db" : "identity.db"), reporting.SecureCookies);
 builder.Services.AddSingleton<BackgroundOperations>();
 builder.Services.AddHostedService(p => p.GetRequiredService<BackgroundOperations>());
 builder.Services.AddControllersWithViews().AddJsonOptions(o =>
@@ -75,15 +69,7 @@ builder.Services.AddAntiforgery(o =>
     o.HeaderName = "X-CSRF-TOKEN";
     o.Cookie.SecurePolicy = reporting.SecureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
 });
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
-{
-    o.Cookie.SameSite = SameSiteMode.Strict;
-    o.Cookie.SecurePolicy = reporting.SecureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-    o.ExpireTimeSpan = TimeSpan.FromHours(12);
-    o.SlidingExpiration = false;
-    o.Events.OnValidatePrincipal = c => c.HttpContext.RequestServices.GetRequiredService<AccountService>().ValidateCookieAsync(c);
-});
-builder.Services.AddAuthorization(o => o.AddPolicy("admin", p => p.RequireRole("admin")));
+builder.Services.AddAuthorization(o => o.AddPolicy(ApplicationRoles.Administrator, p => p.RequireRole(ApplicationRoles.Administrator)));
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
@@ -93,6 +79,7 @@ builder.Services.AddRateLimiter(o =>
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1_048_576);
 var app = builder.Build();
 await app.Services.GetRequiredService<IReportingStore>().InitializeAsync();
+await app.Services.InitializeApplicationIdentityAsync();
 if (demo)
 {
     await DemoData.InitializeAsync(app.Services);

@@ -13,9 +13,9 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="files">Persistent, validated local image files.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/artwork")]
-public sealed class ArtworkController(IReportingQueries queries, AccountService accounts, IArtworkFiles files) : ReportingControllerBase
+public sealed class ArtworkController(IReportingQueries queries, CurrentPersonService accounts, IArtworkFiles files) : ReportingControllerBase
 {
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly IArtworkFiles _files = files ?? throw new ArgumentNullException(nameof(files));
 
     /// <summary>Returns a locally cached poster or an avatar visible to the current caller.</summary>

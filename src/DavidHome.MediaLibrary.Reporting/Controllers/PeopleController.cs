@@ -12,7 +12,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <summary>People API actions with explicit authorization and injected services.</summary>
 /// <param name="gate">The shared gate serializing operations that affect deletion decisions.</param>
 /// <param name="store">Transactional application document persistence.</param>
-/// <param name="accounts">Local authentication and reviewed person linkage.</param>
+/// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="queries">Indexed bounded reporting queries.</param>
 [ApiVersion("1.0")]
@@ -20,13 +20,13 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 public sealed class PeopleController(
     OperationGate gate,
     IReportingStore store,
-    AccountService accounts,
+    CurrentPersonService accounts,
     CleanupService cleanup,
     IReportingQueries queries) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly AccountService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
+    private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
 
     /// <summary>Returns the same authorized bounded directory as the browse route.</summary>
