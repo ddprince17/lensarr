@@ -96,6 +96,9 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     await expect(selection).toContainText('192 of 200 selected'); await next.click(); await expect(rows).toHaveCount(38); await selectPage.click();
     await expect(selection).toContainText('200 of 200 selected'); await expect(selectPage).toBeDisabled();
     await expect(review.getByRole('checkbox', { name: 'Select Quiet title 230', exact: true })).toBeDisabled();
+    await inspectTitle('Quiet title 230', 'eligible-229', true);
+    await expect(selection).toContainText('200 of 200 selected');
+    await expect(review.getByRole('checkbox', { name: 'Select Quiet title 230', exact: true })).toBeDisabled();
     expect(requests).toBeGreaterThan(10);
     await pageSize.selectOption('24'); await expect(rows).toHaveCount(24); await expect(previous).toBeDisabled();
     await page.screenshot({ path: path.join(artifactPath, 'cleanup-pagination-desktop.png'), fullPage: true });
