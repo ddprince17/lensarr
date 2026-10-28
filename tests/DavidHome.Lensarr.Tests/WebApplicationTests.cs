@@ -444,6 +444,45 @@ public sealed class WebApplicationTests
     }
 
     [TestMethod]
+    public async Task SmtpTestsRequireAdminCsrfAndDemoIsolationWithoutSavingDrafts()
+    {
+        var input = new
+        {
+            smtp = new
+            {
+                host = "smtp.draft.example.test",
+                port = 587,
+                security = "starttls",
+                username = "draft-user",
+                password = "never-return-smtp-test-password",
+                fromAddress = "sender@example.test",
+                fromName = "Lensarr test"
+            },
+            recipient = "recipient@example.test"
+        };
+        const string path = "/api/v1/settings/smtp/test";
+        using var anonymous = Client();
+        using var unauthorized = await SendAsync(anonymous, path, HttpMethod.Post, input, null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        using var noCsrf = await SendAsync(admin, path, HttpMethod.Post, input, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using var unknownVersion = await SendAsync(admin, "/api/v2/settings/smtp/test", HttpMethod.Post, input, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.NotFound, unknownVersion.StatusCode);
+        foreach (var body in new object[] { new { recipient = "recipient@example.test" }, new { smtp = input.smtp }, new { smtp = (object?)null, input.recipient }, new { input.smtp, recipient = (string?)null } })
+        {
+            using var invalid = await SendAsync(admin, path, HttpMethod.Post, body, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+            StringAssert.Contains(await invalid.Content.ReadAsStringAsync(), "invalid or missing fields");
+        }
+        var saved = await admin.GetStringAsync("/api/v1/settings");
+        using var isolated = await SendAsync(admin, path, HttpMethod.Post, input, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, isolated.StatusCode);
+        StringAssert.Contains(await isolated.Content.ReadAsStringAsync(), "isolated demo");
+        Assert.IsFalse((await isolated.Content.ReadAsStringAsync()).Contains(input.smtp.password));
+        Assert.AreEqual(saved, await admin.GetStringAsync("/api/v1/settings"));
+    }
+
+    [TestMethod]
     public async Task SettingsNeverReturnCredentialsAndBlankUpdatesPreserveThem()
     {
         var input = new
@@ -502,6 +541,10 @@ public sealed class WebApplicationTests
         }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/settings")).StatusCode);
+        using var smtpTest = await SendAsync(viewer, "/api/v1/settings/smtp/test", HttpMethod.Post, new
+        {
+        }, await CsrfAsync(viewer));
+        Assert.AreEqual(HttpStatusCode.Forbidden, smtpTest.StatusCode);
         using var plexSetup = await SendAsync(viewer, "/api/v1/connections/plex/setup", HttpMethod.Post, new
         {
             connectionId = "new-plex"

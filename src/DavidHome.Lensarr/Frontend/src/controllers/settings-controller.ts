@@ -22,6 +22,8 @@ export class SettingsController extends FeatureController<SettingsState> {
   ) {
     super(workspace, {
       settings: null,
+      smtpTestRecipient: '',
+      smtpTesting: false,
       connections: [],
       accounts: [],
       audit: [],
@@ -141,6 +143,20 @@ export class SettingsController extends FeatureController<SettingsState> {
     if (this.state.settings) {
       this.state.settings = await api('/settings', 'PUT', this.state.settings);
       this.workspace.notify('Workspace preferences saved.');
+    }
+  }
+
+  async testSmtp(): Promise<void> {
+    if (!this.state.settings || this.state.smtpTesting) return;
+    this.state.smtpTesting = true;
+    try {
+      const result = await api<{ message: string }>('/settings/smtp/test', 'POST', {
+        smtp: this.state.settings.smtp,
+        recipient: this.state.smtpTestRecipient.trim(),
+      });
+      this.workspace.notify(result.message);
+    } finally {
+      this.state.smtpTesting = false;
     }
   }
 
