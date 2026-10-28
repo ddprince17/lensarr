@@ -19,7 +19,7 @@ const page = (items, nextCursor = null) => ({
 });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 function setup(context, count = 72) {
-  const review = new CleanupController({ requestUpdate() {}, addController() {} }, {}, {});
+  const review = new CleanupController({ requestUpdate() {}, addController() {} }, {}, {}, {});
   let records = Array.from({ length: count }, (_, i) => candidate(i, i % 3 !== 0));
   let submitted;
   const calls = [];
