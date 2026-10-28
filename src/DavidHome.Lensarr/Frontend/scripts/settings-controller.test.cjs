@@ -127,9 +127,11 @@ function smtpSetup() {
   return controller;
 }
 
-test('SMTP tests submit draft settings without saving, prevent duplicate sends and announce acceptance', async (context) => {
+test('SMTP tests submit drafts without saving, prevent duplicates and keep acceptance beside the form', async (context) => {
   const controller = smtpSetup();
   const settings = structuredClone(controller.state.settings);
+  controller.state.smtpTestError = 'Previous failure';
+  controller.state.smtpTestMessage = 'Previous acceptance';
   const requests = [];
   let finish;
   context.mock.method(globalThis, 'fetch', (url, options) => {
@@ -141,6 +143,8 @@ test('SMTP tests submit draft settings without saving, prevent duplicate sends a
 
   const sending = controller.testSmtp();
   assert.equal(controller.state.smtpTesting, true);
+  assert.equal(controller.state.smtpTestError, '');
+  assert.equal(controller.state.smtpTestMessage, '');
   await controller.testSmtp();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/api/v1/settings/smtp/test');
@@ -160,9 +164,9 @@ test('SMTP tests submit draft settings without saving, prevent duplicate sends a
   await sending;
   assert.equal(controller.state.smtpTesting, false);
   assert.deepEqual(controller.state.settings, settings);
-  assert.deepEqual(controller.workspace.notifications, [
-    'The SMTP server accepted the test email.',
-  ]);
+  assert.equal(controller.state.smtpTestMessage, 'The SMTP server accepted the test email.');
+  assert.equal(controller.state.smtpTestError, '');
+  assert.deepEqual(controller.workspace.notifications, []);
 });
 
 test('failed SMTP tests preserve draft values and allow another attempt', async (context) => {
@@ -172,15 +176,70 @@ test('failed SMTP tests preserve draft values and allow another attempt', async 
     ok: false,
     status: 502,
     async json() {
-      return { error: 'SMTP connection, authentication or submission failed.' };
+      return {
+        error: 'SMTP authentication failed. Server detail: 535 5.7.139 SMTP AUTH disabled.',
+      };
     },
   }));
 
-  await assert.rejects(() => controller.testSmtp(), /SMTP connection/);
+  await controller.testSmtp();
   assert.equal(controller.state.smtpTesting, false);
+  assert.equal(
+    controller.state.smtpTestError,
+    'SMTP authentication failed. Server detail: 535 5.7.139 SMTP AUTH disabled.',
+  );
+  assert.equal(controller.state.smtpTestMessage, '');
   assert.deepEqual(controller.state.settings, settings);
   assert.equal(controller.state.smtpTestRecipient, ' recipient@example.test ');
   assert.deepEqual(controller.workspace.notifications, []);
+});
+
+test('retrying SMTP sends current edited fields without reloading the page and replaces the failure', async (context) => {
+  const controller = smtpSetup();
+  const requests = [];
+  let loads = 0;
+  controller.workspace.loadPage = async () => {
+    loads++;
+  };
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, method: options.method, body: JSON.parse(options.body) });
+    return {
+      ok: requests.length > 1,
+      status: requests.length > 1 ? 200 : 502,
+      async json() {
+        return { error: '535 Authentication failed.' };
+      },
+      async text() {
+        return JSON.stringify({ message: 'SMTP accepted the retried test.' });
+      },
+    };
+  });
+  await controller.testSmtp();
+  assert.equal(controller.state.smtpTestError, '535 Authentication failed.');
+  controller.state.settings.smtp.host = 'smtp.corrected.example.test';
+  controller.state.settings.smtp.password = 'corrected-password';
+  controller.state.smtpTestRecipient = 'corrected@example.test';
+  await controller.testSmtp();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url, '/api/v1/settings/smtp/test');
+  assert.equal(requests[1].method, 'POST');
+  assert.equal(requests[1].body.smtp.host, 'smtp.corrected.example.test');
+  assert.equal(requests[1].body.smtp.password, 'corrected-password');
+  assert.equal(requests[1].body.recipient, 'corrected@example.test');
+  assert.equal(loads, 0);
+  assert.equal(controller.state.smtpTestError, '');
+  assert.equal(controller.state.smtpTestMessage, 'SMTP accepted the retried test.');
+});
+
+test('network failures stay in SMTP feedback and allow a retry', async (context) => {
+  const controller = smtpSetup();
+  context.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('Failed to fetch');
+  });
+  await controller.testSmtp();
+  assert.match(controller.state.smtpTestError, /could not reach Lensarr/);
+  assert.equal(controller.state.smtpTesting, false);
+  assert.equal(controller.state.settings.smtp.password, 'draft-password');
 });
 
 test('SMTP tests leave blank passwords blank so the server can reuse the saved secret', async (context) => {

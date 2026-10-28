@@ -40,4 +40,42 @@ public sealed class ExceptionDiagnosticsTests
         Assert.AreEqual(1, fixture.DiagnosticsLogger.Exceptions.Count);
         StringAssert.Contains(fixture.DiagnosticsLogger.Exceptions.Single()!.ToString(), "CanceledException");
     }
+
+    [TestMethod]
+    public async Task ProviderTextPreservesUsefulRejectionDetailsAndRedactsUnsavedCredentials()
+    {
+        await using var fixture = new TestFixture();
+        var secrets = new SecretProtector(new EphemeralDataProtectionProvider());
+        var diagnostics = new ExceptionDiagnostics(fixture.Store, secrets, NullLogger<ExceptionDiagnostics>.Instance);
+        const string password = "unsaved-password+with/symbols";
+        var connection = fixture.Connection("smtp") with { SecretCiphertext = secrets.Protect(password) };
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(password));
+        var text = $"535 5.7.139 SMTP AUTH disabled. {password} {encoded} {Uri.EscapeDataString(password)} https://user:private@example.test/help?token=private Authorization: Bearer private-value";
+
+        var safe = diagnostics.SanitizeText(text, connection);
+
+        StringAssert.Contains(safe, "535 5.7.139 SMTP AUTH disabled");
+        Assert.IsFalse(safe.Contains(password));
+        Assert.IsFalse(safe.Contains(encoded));
+        Assert.IsFalse(safe.Contains(Uri.EscapeDataString(password)));
+        Assert.IsFalse(safe.Contains("private"));
+        Assert.IsFalse(safe.Contains("Stack trace:"));
+        StringAssert.Contains(safe, "[redacted]");
+    }
+
+    [TestMethod]
+    public async Task ProviderTextIsOmittedWhenTheCredentialCannotBeReadOrTheTextExceedsTheLimit()
+    {
+        await using var fixture = new TestFixture();
+        var secrets = new SecretProtector(new EphemeralDataProtectionProvider());
+        var logger = new RecordingLogger<ExceptionDiagnostics>();
+        var diagnostics = new ExceptionDiagnostics(fixture.Store, secrets, logger);
+        var broken = diagnostics.SanitizeText("A credential must not escape.", fixture.Connection("smtp") with { SecretCiphertext = "unreadable" });
+        StringAssert.Contains(broken, "omitted");
+        Assert.IsFalse(broken.Contains("escape"));
+        Assert.AreEqual(1, logger.Exceptions.Count);
+        var oversized = diagnostics.SanitizeText(new string('a', 9000), fixture.Connection("smtp"));
+        StringAssert.Contains(oversized, "omitted");
+        Assert.IsTrue(oversized.Length < 100);
+    }
 }

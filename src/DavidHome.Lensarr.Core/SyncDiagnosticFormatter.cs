@@ -90,7 +90,7 @@ internal static partial class SyncDiagnosticFormatter
         return output.ToString().TrimEnd();
     }
 
-    private static string Sanitize(string value, List<string> credentials, Action<Exception>? diagnosticFailure)
+    internal static string Sanitize(string value, List<string> credentials, Action<Exception>? diagnosticFailure)
     {
         // Do not truncate input before scrubbing: a partial credential could otherwise survive.
         if (value.Length > 8192)

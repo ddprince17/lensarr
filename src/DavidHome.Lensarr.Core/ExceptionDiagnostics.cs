@@ -27,6 +27,16 @@ public sealed class ExceptionDiagnostics(IReportingStore store, ISecretProtector
     }
 
     /// <inheritdoc />
+    public string SanitizeText(string text, Connection connection)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(connection);
+        var (credentials, readable) = ReadCredentials([connection.SecretCiphertext, connection.PlexAccountSecretCiphertext]);
+        return readable ? SyncDiagnosticFormatter.Sanitize(text, credentials, LogDiagnosticFailure)
+            : "Details omitted because credentials could not be checked.";
+    }
+
+    /// <inheritdoc />
     public async Task<Exception> SanitizeAsync(Exception exception, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(exception);
@@ -50,6 +60,12 @@ public sealed class ExceptionDiagnostics(IReportingStore store, ISecretProtector
     }
 
     private Exception Capture(Exception exception, IEnumerable<string?> ciphertexts)
+    {
+        var (credentials, readable) = ReadCredentials(ciphertexts);
+        return new DiagnosticException(SyncDiagnosticFormatter.Format(exception, credentials, readable, LogDiagnosticFailure));
+    }
+
+    private (List<string> Credentials, bool Readable) ReadCredentials(IEnumerable<string?> ciphertexts)
     {
         var credentials = new List<string>();
         var readable = true;
@@ -75,7 +91,7 @@ public sealed class ExceptionDiagnostics(IReportingStore store, ISecretProtector
             }
         }
 
-        return new DiagnosticException(SyncDiagnosticFormatter.Format(exception, credentials, readable, LogDiagnosticFailure));
+        return (credentials, readable);
     }
 
     private void LogDiagnosticFailure(Exception exception)

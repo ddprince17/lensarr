@@ -313,7 +313,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           <lens-topbar .workspace=${this} .revision=${revision}></lens-topbar>
           <sync-activity .workspace=${this} .revision=${revision}></sync-activity>
           <div class="workspace">
-            ${this.error && !this.modal ? html`<div class="error" role="alert">${this.error}<button class="button small ml-3" @click=${() => this.loadPage()}>Try again</button></div>` : nothing}
+            ${this.error && !this.modal ? html`<div class="error" role="alert">${this.error}<button class="button small ml-3" @click=${() => this.loadPage()}>Reload page</button></div>` : nothing}
             ${this.status?.error && !this.error ? html`<div class="notice">${this.status.error}</div>` : nothing}
             ${this.loading ? html`<div class="loading"><span class="spinner"></span>Loading your insights…</div>` : this.renderPage(revision)}
           </div>

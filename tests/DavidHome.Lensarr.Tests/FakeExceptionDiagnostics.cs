@@ -8,5 +8,6 @@ internal sealed class FakeExceptionDiagnostics : IExceptionDiagnostics
 {
     internal static FakeExceptionDiagnostics Instance { get; } = new();
     public Exception Sanitize(Exception exception, Connection connection) => exception;
+    public string SanitizeText(string text, Connection connection) => text;
     public Task<Exception> SanitizeAsync(Exception exception, CancellationToken ct = default) => Task.FromResult(exception);
 }
