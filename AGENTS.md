@@ -2,6 +2,10 @@
 
 - Before the first public release, do not add migrations, retirement handlers or compatibility shims for historical application data unless explicitly requested by the user.
 
+# Implementation completion
+
+- After development and validation of a feature or bug fix, commit the scoped changes on a feature branch, push it, and create or update a pull/merge request targeting `main` before reporting completion. Do not merge without explicit user authorization.
+
 # C# readability requirements
 
 - Every control-flow body must use explicit braces, including `if`, `else if`, `else`, `for`, `foreach`, `await foreach`, `while`, `do`, `using` statements, `lock` and `fixed`.
