@@ -5,6 +5,8 @@ import type { LocalAccount } from './local-account';
 import type { Settings } from './settings';
 export interface SettingsState {
   settings: Settings | null;
+  smtpTestRecipient: string;
+  smtpTesting: boolean;
   connections: Connection[];
   accounts: LocalAccount[];
   audit: Audit[];

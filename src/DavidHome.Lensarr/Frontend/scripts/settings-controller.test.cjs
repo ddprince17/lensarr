@@ -9,6 +9,10 @@ const { SettingsController } = loadTypeScript(
 function setup() {
   const workspace = {
     modal: null,
+    notifications: [],
+    notify(message) {
+      this.notifications.push(message);
+    },
     requestUpdate() {},
     addController() {},
     async openModal(name) {
@@ -101,4 +105,99 @@ test('sharing choices persist only on save and failed saves retain the reviewed 
   assert.equal(requests[1].url, '/api/v1/connections/plex');
   assert.deepEqual(JSON.parse(requests[1].body).sharedMediaConnectionIds, []);
   assert.equal(controller.workspace.modal, null);
+});
+
+function smtpSetup() {
+  const controller = setup();
+  controller.state.settings = {
+    syncMinutes: 30,
+    aiKey: 'unsaved-ai-key',
+    smtp: {
+      host: 'smtp.draft.example.test',
+      port: 465,
+      security: 'ssl',
+      username: 'draft-user',
+      password: 'draft-password',
+      fromAddress: 'sender@example.test',
+      fromName: 'Lensarr test',
+      hasPassword: true,
+    },
+  };
+  controller.state.smtpTestRecipient = ' recipient@example.test ';
+  return controller;
+}
+
+test('SMTP tests submit draft settings without saving, prevent duplicate sends and announce acceptance', async (context) => {
+  const controller = smtpSetup();
+  const settings = structuredClone(controller.state.settings);
+  const requests = [];
+  let finish;
+  context.mock.method(globalThis, 'fetch', (url, options) => {
+    requests.push({ url, ...options });
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
+
+  const sending = controller.testSmtp();
+  assert.equal(controller.state.smtpTesting, true);
+  await controller.testSmtp();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, '/api/v1/settings/smtp/test');
+  assert.equal(requests[0].method, 'POST');
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    smtp: settings.smtp,
+    recipient: 'recipient@example.test',
+  });
+  assert.deepEqual(controller.workspace.notifications, []);
+  finish({
+    ok: true,
+    status: 200,
+    async text() {
+      return JSON.stringify({ message: 'The SMTP server accepted the test email.' });
+    },
+  });
+  await sending;
+  assert.equal(controller.state.smtpTesting, false);
+  assert.deepEqual(controller.state.settings, settings);
+  assert.deepEqual(controller.workspace.notifications, [
+    'The SMTP server accepted the test email.',
+  ]);
+});
+
+test('failed SMTP tests preserve draft values and allow another attempt', async (context) => {
+  const controller = smtpSetup();
+  const settings = structuredClone(controller.state.settings);
+  context.mock.method(globalThis, 'fetch', async () => ({
+    ok: false,
+    status: 502,
+    async json() {
+      return { error: 'SMTP connection, authentication or submission failed.' };
+    },
+  }));
+
+  await assert.rejects(() => controller.testSmtp(), /SMTP connection/);
+  assert.equal(controller.state.smtpTesting, false);
+  assert.deepEqual(controller.state.settings, settings);
+  assert.equal(controller.state.smtpTestRecipient, ' recipient@example.test ');
+  assert.deepEqual(controller.workspace.notifications, []);
+});
+
+test('SMTP tests leave blank passwords blank so the server can reuse the saved secret', async (context) => {
+  const controller = smtpSetup();
+  controller.state.settings.smtp.password = '';
+  let submitted;
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    submitted = JSON.parse(options.body);
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ message: 'Accepted.' });
+      },
+    };
+  });
+  await controller.testSmtp();
+  assert.equal(submitted.smtp.password, '');
+  assert.equal(submitted.smtp.hasPassword, true);
 });
