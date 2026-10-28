@@ -3,7 +3,7 @@ set -euo pipefail
 
 image=${1:?Supply the built image}
 : "${EXPECTED_VERSION:?Supply the expected GitVersion SemVer}"
-container="library-lens-check-$RANDOM"
+container="lensarr-check-$RANDOM"
 cleanup() {
   status=$?
   if (( status != 0 )); then docker logs "$container" || true; fi

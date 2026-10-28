@@ -43,5 +43,6 @@ if stable:
         raise SystemExit("This stable version predates a published release. Update the branch from the latest stable history before publishing latest.")
 
 with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-    output.write(f"image=ghcr.io/{repository}\nversion={version}\nchannel={channel}\nenvironment={environment}\n")
+    owner = repository.split('/')[0]
+    output.write(f"image=ghcr.io/{owner}/lensarr\nversion={version}\nchannel={channel}\nenvironment={environment}\n")
 print(f"GitVersion selected {version} for the {environment} channel.")

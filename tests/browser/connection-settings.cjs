@@ -1,5 +1,5 @@
 const path = require('path');
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyConnectionSettings(page, artifactPath) {
   let connections = [];
@@ -18,7 +18,7 @@ module.exports = async function verifyConnectionSettings(page, artifactPath) {
   try {
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Platform connections', exact: true })).toBeVisible();
-    await expect(page.locator('.connection-card')).toHaveCount(7);
+    await expect(page.locator('.connection-card')).toHaveCount(connections.length);
     await expect(page.getByRole('button', { name: 'Test connection', exact: true })).toHaveCount(0);
     await page.screenshot({ path: path.join(artifactPath, 'connection-settings-actions.png'), fullPage: true });
 
@@ -27,6 +27,7 @@ module.exports = async function verifyConnectionSettings(page, artifactPath) {
       await card.getByRole('button', { name: 'Configure', exact: true }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByLabel('Platform', { exact: true })).toHaveValue(connection.kind);
+      await expect(dialog.getByLabel('Platform', { exact: true }).locator('option')).toHaveText(['Plex', 'Jellyfin', 'Tautulli', 'Seerr', 'Radarr', 'Sonarr']);
       await expect(dialog.getByLabel('Connection name', { exact: true })).toHaveValue(connection.name);
       await expect(dialog.getByLabel('Base URL', { exact: true })).toHaveValue(connection.baseUrl);
       await expect(dialog.getByRole('button', { name: 'Test & save connection', exact: true })).toBeVisible();

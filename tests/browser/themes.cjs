@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyThemes(browser, workspace, artifactPath) {
   const errors = [];
@@ -13,7 +13,7 @@ module.exports = async function verifyThemes(browser, workspace, artifactPath) {
   try {
     const page = await context.newPage();
     watch(page);
-    await page.goto(process.env.LIBRARY_TEST_URL);
+    await page.goto(process.env.LENSARR_TEST_URL);
     await appearance(page, 'system', true);
     await page.emulateMedia({ colorScheme: 'light' });
     await appearance(page, 'system', false);
@@ -37,7 +37,7 @@ module.exports = async function verifyThemes(browser, workspace, artifactPath) {
 
     const other = await context.newPage();
     watch(other);
-    await other.goto(process.env.LIBRARY_TEST_URL);
+    await other.goto(process.env.LENSARR_TEST_URL);
     await appearance(other, 'system', true);
     await picker(other).selectOption('light');
     await appearance(page, 'light', false);
@@ -62,7 +62,7 @@ module.exports = async function verifyThemes(browser, workspace, artifactPath) {
       }, failure);
       const page = await limited.newPage();
       watch(page);
-      await page.goto(process.env.LIBRARY_TEST_URL);
+      await page.goto(process.env.LENSARR_TEST_URL);
       await appearance(page, 'system', true);
       await picker(page).selectOption('light');
       await appearance(page, 'light', false);

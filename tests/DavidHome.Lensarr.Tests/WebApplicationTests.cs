@@ -1,0 +1,814 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Models;
+using DavidHome.Lensarr.Storage.Sqlite;
+
+namespace DavidHome.Lensarr.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class WebApplicationTests
+{
+    private static Process? server;
+    private static string temporaryPath = "";
+    private static string dataPath = "";
+    private static string baseUrl = "";
+    private static string repository = "";
+    private static string? publishedPath;
+    private static HttpClient admin = null!;
+    private static string adminCsrf = "";
+    private const string AdminPassword = "test-admin-password-123";
+
+    [ClassInitialize]
+    public static async Task StartAsync(TestContext context)
+    {
+        repository = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(repository, "DavidHome.Lensarr.sln")))
+        {
+            repository = Directory.GetParent(repository)?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+        }
+        temporaryPath = Path.Combine(Path.GetTempPath(), "library-web-tests-" + Guid.NewGuid().ToString("N"));
+        dataPath = OperatingSystem.IsLinux() ? Path.Combine(temporaryPath, "Lensarr") : temporaryPath;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        baseUrl = "http://127.0.0.1:" + port;
+        publishedPath = Environment.GetEnvironmentVariable("LENSARR_WEB_TEST_PUBLISH_PATH");
+        var start = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = publishedPath ?? Path.Combine(repository, "src", "DavidHome.Lensarr"),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        start.ArgumentList.Add(Path.Combine(publishedPath ?? AppContext.BaseDirectory, "DavidHome.Lensarr.dll"));
+        start.Environment["ASPNETCORE_URLS"] = baseUrl;
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = publishedPath is null ? "Development" : "Production";
+        start.Environment["Reporting__DemoMode"] = "true";
+        start.Environment["Reporting__SyncHistoryRetentionDays"] = "7";
+        if (OperatingSystem.IsLinux())
+        {
+            start.Environment.Remove("Reporting__DataPath");
+            start.Environment["XDG_DATA_HOME"] = temporaryPath;
+        }
+        else
+        {
+            start.Environment["Reporting__DataPath"] = dataPath;
+        }
+        start.Environment["Logging__LogLevel__Default"] = "Warning";
+        server = Process.Start(start) ?? throw new InvalidOperationException("Could not start web application.");
+        var logs = new System.Text.StringBuilder();
+        server.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (logs)
+                {
+                    logs.AppendLine(e.Data);
+                }
+            }
+        };
+        server.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (logs)
+                {
+                    logs.AppendLine(e.Data);
+                }
+            }
+        };
+        server.BeginOutputReadLine();
+        server.BeginErrorReadLine();
+        admin = Client(adminCookies);
+        var ready = false;
+        for (var i = 0; i < 150; i++)
+        {
+            if (server.HasExited)
+            {
+                break;
+            }
+            try
+            {
+                ready = (await admin.GetAsync("/health")).IsSuccessStatusCode;
+            }
+            catch (HttpRequestException exception)
+            {
+                lock (logs)
+                {
+                    logs.AppendLine(exception.ToString());
+                }
+            }
+            if (ready)
+            {
+                break;
+            }
+            await Task.Delay(200);
+        }
+        Assert.IsTrue(ready, logs.ToString());
+        Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo.db")));
+        Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo-identity.db")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(dataPath, "keys")));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.AreEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(dataPath));
+        }
+        adminCsrf = await CsrfAsync(admin);
+        using var missingCsrf = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new
+        {
+            username = "admin",
+            password = AdminPassword
+        }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") == "1" || context.Properties["BrowserTests"]?.ToString() == "true")
+        {
+            await RunBrowserAsync("tests/browser/setup.cjs", context);
+            using var login = await SendAsync(admin, "/api/v1/auth/login", HttpMethod.Post, new
+            {
+                username = "admin",
+                password = AdminPassword
+            }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.OK, login.StatusCode, await login.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            using var setup = await SendAsync(admin, "/api/v1/auth/setup", HttpMethod.Post, new
+            {
+                username = "admin",
+                password = AdminPassword
+            }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.OK, setup.StatusCode, await setup.Content.ReadAsStringAsync() + Environment.NewLine + logs);
+        }
+        adminCsrf = await CsrfAsync(admin);
+        var session = await admin.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
+        Assert.IsTrue(session.GetProperty("authenticated").GetBoolean());
+        Assert.IsFalse(session.GetProperty("setupRequired").GetBoolean());
+        Assert.AreEqual("admin", session.GetProperty("role").GetString());
+    }
+
+    private static readonly CookieContainer adminCookies = new();
+
+    private static HttpClient Client(CookieContainer? cookies = null) => new(new HttpClientHandler { CookieContainer = cookies ?? new CookieContainer(), AllowAutoRedirect = false })
+    {
+        BaseAddress = new Uri(baseUrl),
+        Timeout = TimeSpan.FromSeconds(60)
+    };
+
+    [TestMethod]
+    public async Task FrontendBundlesUseContentHashesCompressionAndImmutableCaching()
+    {
+        using var client = Client();
+        var html = await client.GetStringAsync("/");
+        var assets = Regex.Matches(html, """(?:src|href)=["']?(?<path>/dist/app\.[a-f0-9]{12}\.(?:js|css))(?=["'\s>])""");
+        Assert.AreEqual(2, assets.Count, "The HTML must reference both content-hashed bundles.");
+        foreach (Match asset in assets)
+        {
+            var path = asset.Groups["path"].Value;
+            using var originalRequest = new HttpRequestMessage(HttpMethod.Get, path);
+            originalRequest.Headers.AcceptEncoding.ParseAdd("identity");
+            using var response = await client.SendAsync(originalRequest);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual(path.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/javascript", response.Content.Headers.ContentType!.MediaType);
+            Assert.AreEqual(0, response.Content.Headers.ContentEncoding.Count);
+            var original = await response.Content.ReadAsByteArrayAsync();
+            if (publishedPath is not null && path.EndsWith(".js", StringComparison.Ordinal))
+            {
+                var javascript = System.Text.Encoding.UTF8.GetString(original);
+                Assert.IsFalse(Regex.IsMatch(javascript, @"\n[ \t]+(?:<|[.?@][A-Za-z])"),
+                    "The served production bundle still contains indented Lit HTML templates.");
+                Assert.IsFalse(javascript.Contains("webpackBootstrap", StringComparison.Ordinal),
+                    "The served production bundle contains Webpack's development runtime.");
+            }
+
+            foreach (var encoding in publishedPath is null ? new[] { "gzip" } : new[] { "gzip", "br" })
+            {
+                using var compressedRequest = new HttpRequestMessage(HttpMethod.Get, path);
+                compressedRequest.Headers.AcceptEncoding.ParseAdd(encoding);
+                using var compressed = await client.SendAsync(compressedRequest);
+                Assert.AreEqual(HttpStatusCode.OK, compressed.StatusCode);
+                Assert.IsTrue(compressed.Content.Headers.ContentEncoding.Contains(encoding), $"Missing {encoding} encoding for {path}: {compressed}");
+                Assert.IsTrue(compressed.Headers.Vary.Contains("Accept-Encoding", StringComparer.OrdinalIgnoreCase));
+                var bytes = await compressed.Content.ReadAsByteArrayAsync();
+                if (publishedPath is not null)
+                {
+                    Assert.IsTrue(bytes.Length < original.Length);
+                }
+
+                await using Stream decoder = encoding == "br"
+                    ? new BrotliStream(new MemoryStream(bytes), CompressionMode.Decompress)
+                    : new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
+                using var decoded = new MemoryStream();
+                await decoder.CopyToAsync(decoded);
+                CollectionAssert.AreEqual(original, decoded.ToArray());
+            }
+
+            if (publishedPath is null)
+            {
+                Assert.IsTrue(response.Headers.CacheControl!.NoCache);
+            }
+            else
+            {
+                Assert.IsTrue(response.Headers.CacheControl!.Public);
+                Assert.AreEqual(TimeSpan.FromDays(365), response.Headers.CacheControl.MaxAge);
+                Assert.IsTrue(response.Headers.CacheControl.Extensions.Any(value => value.Name == "immutable"));
+            }
+
+            using var conditionalRequest = new HttpRequestMessage(HttpMethod.Get, path);
+            conditionalRequest.Headers.AcceptEncoding.ParseAdd("identity");
+            Assert.IsNotNull(response.Headers.ETag);
+            conditionalRequest.Headers.IfNoneMatch.Add(response.Headers.ETag);
+            using var unchanged = await client.SendAsync(conditionalRequest);
+            Assert.AreEqual(HttpStatusCode.NotModified, unchanged.StatusCode);
+        }
+    }
+
+    [TestMethod]
+    public async Task FrontendEntryPointRevalidatesWhileSessionResponsesStayPrivate()
+    {
+        using var client = Client();
+        foreach (var path in new[] { "/", "/people", "/dist/index.html" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual("text/html", response.Content.Headers.ContentType!.MediaType);
+            Assert.IsTrue(response.Headers.CacheControl!.NoCache);
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/session");
+        request.Headers.AcceptEncoding.ParseAdd("br, gzip");
+        using var session = await client.SendAsync(request);
+        Assert.AreEqual(HttpStatusCode.OK, session.StatusCode);
+        Assert.IsTrue(session.Headers.CacheControl!.NoStore);
+        Assert.IsFalse(session.Headers.CacheControl.Public);
+        Assert.AreEqual(0, session.Content.Headers.ContentEncoding.Count);
+
+        using var missing = await client.GetAsync("/dist/missing.js");
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+        using var invalidScope = await SendAsync(admin, "/api/v1/sync/demo-seerr?fullHistory=true", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalidScope.StatusCode);
+        using var invalidBoolean = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=invalid", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalidBoolean.StatusCode);
+        using var rescan = await SendAsync(admin, "/api/v1/sync/demo-plex?fullHistory=true", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Accepted, rescan.StatusCode);
+        Assert.IsFalse(missing.Headers.CacheControl?.Public ?? false);
+    }
+
+    [TestMethod]
+    public async Task ArtworkResponsesRetainPrivateCachingAndConditionalRequestsAcrossTheHttpPipeline()
+    {
+        using var store = new SqliteReportingStore(Path.Combine(dataPath, "demo.db"));
+        var original = (await store.ReadAllAsync<SourceItem>()).First(source => source.Kind == MediaKind.Movie);
+        var bytes = ArtworkFixture.Png;
+        var image = new CachedImage(Identity.For("http-artwork-cache-test"), Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        var files = new FileArtworkStore(Path.Combine(dataPath, "artwork"), NullLogger<FileArtworkStore>.Instance);
+        await files.SaveAsync(new ArtworkCacheEntry
+        {
+            Image = image,
+            Url = "https://fixture.example.test/poster",
+            ContentType = "image/png",
+            DownloadedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
+        }, bytes, default);
+        try
+        {
+            await store.WriteAsync(original with
+            {
+                PosterImage = image
+            });
+            var path = $"/api/v1/artwork/{image.Key}?v={image.Hash}";
+            using var first = await admin.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+            Assert.IsTrue(first.Headers.CacheControl!.Private);
+            Assert.IsFalse(first.Headers.CacheControl.NoStore);
+            Assert.AreEqual(TimeSpan.FromDays(1), first.Headers.CacheControl.MaxAge);
+            Assert.AreEqual('"' + image.Hash + '"', first.Headers.ETag!.ToString());
+            CollectionAssert.AreEqual(bytes, await first.Content.ReadAsByteArrayAsync());
+            StringAssert.Contains(first.Headers.GetValues("Content-Security-Policy").Single(), "img-src 'self' data: blob:");
+
+            using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
+            conditional.Headers.IfNoneMatch.Add(first.Headers.ETag);
+            using var unchanged = await admin.SendAsync(conditional);
+            Assert.AreEqual(HttpStatusCode.NotModified, unchanged.StatusCode);
+            Assert.IsTrue(unchanged.Headers.CacheControl!.Private);
+            Assert.IsFalse(unchanged.Headers.CacheControl.NoStore);
+            Assert.AreEqual(0, (await unchanged.Content.ReadAsByteArrayAsync()).Length);
+
+            using var head = await admin.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+            Assert.AreEqual(HttpStatusCode.OK, head.StatusCode);
+            Assert.IsTrue(head.Headers.CacheControl!.Private);
+            Assert.AreEqual(bytes.Length, head.Content.Headers.ContentLength);
+
+            using var anonymous = Client();
+            using var denied = await anonymous.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.IsTrue(denied.Headers.CacheControl!.NoStore);
+            using var session = await admin.GetAsync("/api/v1/auth/session");
+            Assert.IsTrue(session.Headers.CacheControl!.NoStore);
+        }
+        finally
+        {
+            await store.WriteAsync(original);
+        }
+    }
+
+    [TestMethod]
+    public async Task VersionedSessionReportsSupportedVersionsAndHealthIsVersionNeutral()
+    {
+        using var client = Client();
+        foreach (var version in new[] { "1", "1.0" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v{version}/auth/session?api-version=2.0");
+            request.Headers.Add("api-version", "2.0");
+            using var response = await client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsTrue(response.Headers.GetValues("api-supported-versions").Contains("1.0"));
+            var session = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.IsFalse(session.GetProperty("authenticated").GetBoolean());
+            Assert.IsFalse(string.IsNullOrWhiteSpace(session.GetProperty("csrf").GetString()));
+        }
+        using var health = await client.GetAsync("/health");
+        Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
+        Assert.IsFalse(health.Headers.Contains("api-supported-versions"));
+        Assert.AreEqual("healthy", (await health.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+    }
+
+    [TestMethod]
+    public async Task UnsupportedApiVersionCannotRunAnActionAndReturnsJson()
+    {
+        using var response = await SendAsync(admin, "/api/v2/auth/logout", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual("application/json", response.Content.Headers.ContentType!.MediaType);
+        Assert.AreEqual("API route not found.", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        var session = await admin.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
+        Assert.IsTrue(session.GetProperty("authenticated").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task UnversionedMalformedAndUnknownApiRoutesReturnJsonInsteadOfTheFrontend()
+    {
+        using var client = Client();
+        foreach (var path in new[] { "/api/auth/session", "/api/vbad/auth/session", "/api/v1/missing-resource" })
+        {
+            using var response = await client.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.AreEqual("application/json", response.Content.Headers.ContentType!.MediaType);
+            Assert.AreEqual("API route not found.", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+    }
+
+    [TestMethod]
+    public async Task MissingOrNullRequiredInputReturnsBadRequest()
+    {
+        using var client = Client();
+        var csrf = await CsrfAsync(client);
+        foreach (var body in new[] { new { password = AdminPassword }, (object)new { username = (string?)null, password = AdminPassword } })
+        {
+            using var response = await SendAsync(client, "/api/v1/auth/login", HttpMethod.Post, body, csrf);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+    }
+    private static async Task<string> CsrfAsync(HttpClient client)
+    {
+        var session = await client.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
+        return session.GetProperty("csrf").GetString()!;
+    }
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string path, HttpMethod method, object body, string? csrf)
+    {
+        using var request = new HttpRequestMessage(method, path) { Content = JsonContent.Create(body, options: ModelJson.Options) };
+        if (csrf is not null)
+        {
+            request.Headers.Add("X-CSRF-TOKEN", csrf);
+        }
+        return await client.SendAsync(request);
+    }
+
+    [TestMethod]
+    public async Task ApiRequiresAuthenticationAndCsrfAndCompletedSetupCannotBeReopened()
+    {
+        using var anonymous = Client();
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/dashboard")).StatusCode);
+        var noCsrf = await SendAsync(anonymous, "/api/v1/auth/login", HttpMethod.Post, new
+        {
+            username = "admin",
+            password = AdminPassword
+        }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        var repeatedSetup = await SendAsync(anonymous, "/api/v1/auth/setup", HttpMethod.Post, new
+        {
+            username = "second",
+            password = AdminPassword
+        }, await CsrfAsync(anonymous));
+        Assert.AreEqual(HttpStatusCode.Conflict, repeatedSetup.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task PlexSetupUsesVersionedAdminRoutesCsrfAndDemoIsolation()
+    {
+        using var anonymous = Client();
+        using var unauthorized = await SendAsync(anonymous, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        using var noCsrf = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using var unknownVersion = await SendAsync(admin, "/api/v2/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.NotFound, unknownVersion.StatusCode);
+        using var isolated = await SendAsync(admin, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, isolated.StatusCode);
+        Assert.IsTrue((await isolated.Content.ReadAsStringAsync()).Contains("isolated demo"));
+    }
+
+    [TestMethod]
+    public async Task SettingsNeverReturnCredentialsAndBlankUpdatesPreserveThem()
+    {
+        var input = new
+        {
+            syncMinutes = 60,
+            minimumPlaySeconds = 120,
+            noticeDays = 0,
+            applicationUrl = "",
+            requireNotices = true,
+            aiEnabled = false,
+            aiModel = "example-model",
+            aiKey = "test-key-never-return",
+            smtp = new
+            {
+                host = "",
+                port = 587,
+                security = "starttls",
+                username = "",
+                password = "test-mail-password",
+                fromAddress = "",
+                fromName = "Library"
+            }
+        };
+        var saved = await SendAsync(admin, "/api/v1/settings", HttpMethod.Put, input, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
+        var text = await saved.Content.ReadAsStringAsync();
+        Assert.IsFalse(text.Contains("test-key-never-return"));
+        Assert.IsFalse(text.Contains("test-mail-password"));
+        Assert.IsFalse(text.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase));
+        var settings = await admin.GetFromJsonAsync<JsonElement>("/api/v1/settings");
+        Assert.IsTrue(settings.GetProperty("hasAiKey").GetBoolean());
+        var blank = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(settings.GetRawText())!;
+        blank["aiKey"] = JsonSerializer.SerializeToElement("");
+        var again = await SendAsync(admin, "/api/v1/settings", HttpMethod.Put, blank, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, again.StatusCode);
+        Assert.IsTrue((await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hasAiKey").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task ViewerCannotReadAdminSettingsOtherPeopleOrFilePaths()
+    {
+        var created = await SendAsync(admin, "/api/v1/accounts/viewer-test", HttpMethod.Put, new
+        {
+            username = "viewer",
+            password = "test-viewer-password-123",
+            role = "viewer",
+            personId = "demo-alex",
+            disabled = false
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode);
+        using var viewer = Client();
+        var login = await SendAsync(viewer, "/api/v1/auth/login", HttpMethod.Post, new
+        {
+            username = "viewer",
+            password = "test-viewer-password-123"
+        }, await CsrfAsync(viewer));
+        Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/settings")).StatusCode);
+        using var plexSetup = await SendAsync(viewer, "/api/v1/connections/plex/setup", HttpMethod.Post, new
+        {
+            connectionId = "new-plex"
+        }, await CsrfAsync(viewer));
+        Assert.AreEqual(HttpStatusCode.Forbidden, plexSetup.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync/runs/example")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/connections")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/external-users")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/people/duplicates")).StatusCode);
+        using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new
+        {
+        }, await CsrfAsync(viewer));
+        Assert.AreEqual(HttpStatusCode.Forbidden, unlink.StatusCode);
+        var people = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/people");
+        Assert.AreEqual(1, people.GetProperty("items").GetArrayLength());
+        Assert.AreEqual("Alex Morgan", people.GetProperty("items")[0].GetProperty("name").GetString());
+        var library = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/library");
+        Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("sources").GetArrayLength() == 0));
+        Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("viewerIds").GetArrayLength() == 0));
+        var dashboard = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/dashboard");
+        Assert.AreEqual(0, dashboard.GetProperty("topPeople").GetArrayLength());
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/reports/anything/demo-sam/export")).StatusCode);
+        var mutation = await SendAsync(viewer, "/api/v1/cleanup/batches", HttpMethod.Post, new
+        {
+        }, await CsrfAsync(viewer));
+        Assert.AreEqual(HttpStatusCode.Forbidden, mutation.StatusCode);
+
+        var directory = await admin.GetFromJsonAsync<JsonElement>("/api/v1/accounts?pageSize=1");
+        var directoryText = directory.GetRawText();
+        Assert.IsFalse(directoryText.Contains("passwordHash", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directoryText.Contains("securityStamp", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directoryText.Contains("concurrencyStamp", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(directory.TryGetProperty("total", out _));
+        using var promotion = await SendAsync(admin, "/api/v1/accounts/viewer-test", HttpMethod.Put, new
+        {
+            username = "viewer",
+            role = "admin",
+            personId = "demo-alex",
+            disabled = false
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, promotion.StatusCode);
+        var expired = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/auth/session");
+        Assert.IsFalse(expired.GetProperty("authenticated").GetBoolean(), "Identity security-stamp validation must reject the old role-bearing cookie.");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await viewer.GetAsync("/api/v1/accounts")).StatusCode);
+        using var disable = await SendAsync(admin, "/api/v1/accounts/viewer-test", HttpMethod.Put, new
+        {
+            username = "viewer",
+            role = "viewer",
+            personId = "demo-alex",
+            disabled = true
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, disable.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AccountDirectoryIsCredentialFreeAndUnlinkRequiresCsrfAndTheCurrentProfile()
+    {
+        using var anonymous = Client();
+        using var denied = await anonymous.GetAsync("/api/v1/external-users");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var accounts = await admin.GetFromJsonAsync<JsonElement>("/api/v1/external-users");
+        Assert.IsTrue(accounts.GetProperty("items").GetArrayLength() > 0);
+        var account = accounts.GetProperty("items")[0];
+        Assert.IsTrue(account.TryGetProperty("connectionName", out _));
+        Assert.IsTrue(account.TryGetProperty("personName", out _));
+        Assert.IsFalse(accounts.GetRawText().Contains("secret", StringComparison.OrdinalIgnoreCase));
+        var id = account.GetProperty("id").GetString();
+        var personId = account.GetProperty("personId").GetString();
+        using var noCsrf = await SendAsync(admin, $"/api/v1/external-users/{id}/person?personId={personId}", HttpMethod.Delete, new
+        {
+        }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using var missingProfile = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Delete, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missingProfile.StatusCode);
+        using var missingAccount = await SendAsync(admin, $"/api/v1/external-users/missing/person?personId={personId}", HttpMethod.Delete, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.NotFound, missingAccount.StatusCode);
+        using var stale = await SendAsync(admin, $"/api/v1/external-users/{id}/person", HttpMethod.Put, new
+        {
+            personId,
+            previousPersonId = "stale"
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task DashboardDeduplicatesSharedDemoCatalogAndReportsOnlyPlaybackEvidence()
+    {
+        var dashboard = await admin.GetFromJsonAsync<JsonElement>("/api/v1/dashboard");
+        Assert.AreEqual(30, dashboard.GetProperty("movies").GetInt32());
+        Assert.AreEqual(8, dashboard.GetProperty("series").GetInt32());
+        Assert.AreEqual(3, dashboard.GetProperty("uniqueViewers").GetInt32());
+        Assert.IsFalse(dashboard.TryGetProperty("communities", out _));
+        Assert.IsFalse(dashboard.TryGetProperty("reportedPlayback", out _));
+        Assert.AreEqual(0, dashboard.GetProperty("nativeHistoryPlays").GetInt32());
+        Assert.IsTrue(dashboard.GetProperty("plays").GetInt32() > 0);
+    }
+
+    [TestMethod]
+    public async Task ReportExportUsesTheRegisteredMvcRendererAndPreservesCsvDownloads()
+    {
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        using var previewResponse = await SendAsync(admin, "/api/v1/cleanup/preview", HttpMethod.Post, policy, adminCsrf);
+        previewResponse.EnsureSuccessStatusCode();
+        var preview = await previewResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var key = preview.GetProperty("items").EnumerateArray().First(x => x.GetProperty("eligible").GetBoolean())
+            .GetProperty("item").GetProperty("key").GetString()!;
+        using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post,
+            new
+            {
+                name = "MVC export verification",
+                policy,
+                itemKeys = new[] { key }
+            }, adminCsrf);
+        created.EnsureSuccessStatusCode();
+        var batchId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        try
+        {
+            var people = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people");
+            var personId = people.GetProperty("items")[0].GetProperty("id").GetString();
+            var path = $"/api/v1/reports/{batchId}/{personId}/export";
+            using var htmlResponse = await admin.GetAsync(path);
+            htmlResponse.EnsureSuccessStatusCode();
+            var html = await htmlResponse.Content.ReadAsStringAsync();
+            Assert.AreEqual("text/html", htmlResponse.Content.Headers.ContentType!.MediaType);
+            Assert.IsTrue(htmlResponse.Content.Headers.ContentDisposition!.ToString().Contains("library-notice.html"));
+            Assert.IsTrue(html.Contains("<!doctype html>", StringComparison.OrdinalIgnoreCase));
+            Assert.IsTrue(html.Contains("<h2>Items you requested</h2>"));
+            Assert.IsTrue(html.Contains("<h2>Other planned items</h2>"));
+
+            using var csvResponse = await admin.GetAsync(path + "?format=csv");
+            csvResponse.EnsureSuccessStatusCode();
+            Assert.AreEqual("text/csv", csvResponse.Content.Headers.ContentType!.MediaType);
+            Assert.IsTrue(csvResponse.Content.Headers.ContentDisposition!.ToString().Contains("library-notice.csv"));
+            Assert.IsTrue((await csvResponse.Content.ReadAsStringAsync()).StartsWith("Section,Title,Reason,Estimated bytes,Request context"));
+        }
+        finally
+        {
+            using var cancelled = await SendAsync(admin, $"/api/v1/cleanup/batches/{batchId}/cancel", HttpMethod.Post, new
+            {
+            }, adminCsrf);
+            cancelled.EnsureSuccessStatusCode();
+        }
+    }
+
+    [TestMethod]
+    public async Task QueuedSyncRunsAfterRequestScopeEnds()
+    {
+        var response = await SendAsync(admin, "/api/v1/sync", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
+        await Task.Delay(2200);
+        var status = await admin.GetFromJsonAsync<JsonElement>("/api/v1/status");
+        Assert.AreEqual(JsonValueKind.Null, status.GetProperty("error").ValueKind);
+    }
+
+    [TestMethod]
+    public async Task SyncHistoryUsesConfiguredRetentionFiltersAndCredentialFreeDetails()
+    {
+        var overview = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync?connectionId=demo-plex&pageSize=1");
+        Assert.AreEqual(7, overview.GetProperty("retentionDays").GetInt32(), "Environment configuration must override the default retention.");
+        var history = overview.GetProperty("history");
+        Assert.AreEqual(1, history.GetProperty("items").GetArrayLength());
+        Assert.IsFalse(history.GetProperty("hasMore").GetBoolean());
+        var summary = history.GetProperty("items").EnumerateArray().Single();
+        Assert.AreEqual(0, summary.GetProperty("titles").GetArrayLength());
+        var detail = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync/runs/" + summary.GetProperty("id").GetString());
+        Assert.AreEqual("succeeded", detail.GetProperty("status").GetString());
+        Assert.AreEqual(30, detail.GetProperty("counts").GetProperty("movies").GetInt32());
+        Assert.AreEqual(38, detail.GetProperty("titles").GetArrayLength());
+        Assert.AreEqual(3, detail.GetProperty("people").GetArrayLength());
+        Assert.IsFalse(detail.EnumerateObject().Any(property => property.Name.Contains("secret", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsFalse(detail.GetRawText().Contains("/movies/", StringComparison.Ordinal));
+        var failed = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync?connectionId=demo-seerr&status=failed");
+        Assert.AreEqual(1, failed.GetProperty("history").GetProperty("items").GetArrayLength());
+        var failedSummary = failed.GetProperty("history").GetProperty("items")[0];
+        Assert.AreEqual(JsonValueKind.Null, failedSummary.GetProperty("technicalDetails").ValueKind);
+        var failureDetail = await admin.GetFromJsonAsync<JsonElement>("/api/v1/sync/runs/" + failedSummary.GetProperty("id").GetString());
+        StringAssert.Contains(failureDetail.GetProperty("technicalDetails").GetString()!, "HTTP status: 401");
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "status=unknown" })
+        {
+            using var invalid = await admin.GetAsync("/api/v1/sync?" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        using var noCsrf = await SendAsync(admin, "/api/v1/sync/demo-plex", HttpMethod.Post, new
+        {
+        }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using var missing = await SendAsync(admin, "/api/v1/sync/missing-connection", HttpMethod.Post, new
+        {
+        }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task BrowserWorkflows()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt in using --settings tests/browser.runsettings after building the frontend.");
+        }
+        await RunBrowserAsync("tests/browser/smoke.cjs", TestContext);
+    }
+
+    [TestMethod]
+    public async Task PeopleExperienceBrowser()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt in using --settings tests/browser.runsettings after building the frontend.");
+        }
+        await RunBrowserAsync("tests/browser/people-smoke.cjs", TestContext);
+    }
+
+    [TestMethod]
+    public async Task PeopleBrowseRoutesValidateControlsAndExposePagedResults()
+    {
+        var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/browse?sort=hours&pageSize=1");
+        Assert.AreEqual(1, result.GetProperty("items").GetArrayLength());
+        Assert.AreEqual(1, result.GetProperty("pageSize").GetInt32());
+        Assert.IsTrue(result.GetProperty("hasMore").GetBoolean());
+        Assert.IsFalse(result.TryGetProperty("total", out _));
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "platform=999", "sort=invalid", "days=0", "search=" + new string('x', 301) })
+        {
+            using var response = await admin.GetAsync("/api/v1/people/browse?" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
+        }
+    }
+
+    [TestMethod]
+    public async Task DuplicateProfileRoutesUseBoundedAdminQueriesAndValidateReviewedChanges()
+    {
+        var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/duplicates?pageSize=12");
+        Assert.AreEqual(12, result.GetProperty("pageSize").GetInt32());
+        Assert.IsFalse(result.TryGetProperty("total", out _));
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "search=" + new string('x', 301) })
+        {
+            using var response = await admin.GetAsync("/api/v1/people/duplicates?" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
+        }
+        using var csrf = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam", email = "alex@example.test" }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, csrf.StatusCode);
+        using var stale = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam", email = "alex@example.test" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var missing = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missing.StatusCode);
+        using var empty = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "", email = "same@example.test" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, empty.StatusCode);
+        using var emptyTarget = await SendAsync(admin, "/api/v1/people/demo-alex/merge", HttpMethod.Post,
+            new { targetPersonId = "" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, emptyTarget.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ConsistentListingsBrowser()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Enable the published-host browser checks to verify shared pagination.");
+        }
+        await RunBrowserAsync("tests/browser/listings.cjs", TestContext);
+    }
+
+    private static async Task RunBrowserAsync(string script, TestContext context)
+    {
+        var start = new ProcessStartInfo("node") { WorkingDirectory = repository, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(script);
+        start.Environment["LENSARR_TEST_URL"] = baseUrl;
+        start.Environment["LENSARR_TEST_PASSWORD"] = AdminPassword;
+        start.Environment["LENSARR_TEST_COOKIES"] = JsonSerializer.Serialize(adminCookies.GetCookies(new Uri(baseUrl)).Cast<Cookie>()
+            .Select(cookie => new { name = cookie.Name, value = cookie.Value, url = baseUrl, httpOnly = cookie.HttpOnly, secure = cookie.Secure }));
+        using var browser = Process.Start(start)!;
+        var stdout = browser.StandardOutput.ReadToEndAsync();
+        var stderr = browser.StandardError.ReadToEndAsync();
+        await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));
+        context.WriteLine(await stdout);
+        context.WriteLine(await stderr);
+        Assert.AreEqual(0, browser.ExitCode, await stderr);
+    }
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [ClassCleanup]
+    public static async Task StopAsync()
+    {
+        admin?.Dispose();
+        if (server is not null)
+        {
+            if (!server.HasExited)
+            {
+                server.Kill(entireProcessTree: true);
+            }
+            await server.WaitForExitAsync();
+            server.Dispose();
+        }
+        if (Directory.Exists(temporaryPath))
+        {
+            Directory.Delete(temporaryPath, true);
+        }
+    }
+}

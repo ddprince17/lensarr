@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Models/DavidHome.MediaLibrary.Reporting.Models.csproj" />
-    <ProjectReference Include="../DavidHome.MediaLibrary.Reporting.Contracts/DavidHome.MediaLibrary.Reporting.Contracts.csproj" />
-  </ItemGroup>
-</Project>

@@ -1,5 +1,5 @@
 const path = require('path');
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyPeople(page, artifactPath) {
   const origin = new URL(page.url()).origin;
@@ -48,8 +48,7 @@ module.exports = async function verifyPeople(page, artifactPath) {
       { connectionId: 'jf', name: 'Home Jellyfin', provider: 'jellyfin', evidenceProviders: ['jellyfin'], recordedPlays: 10,
         watchTime: { ...time(hours), hours: hours * .4, knownHours: hours * .4, estimatedPlays: 0, estimatedHours: null }, lastSuccessfulSync: new Date().toISOString(), needsAttention: false }];
     await route.fulfill({ json: { person: { ...person, accounts: [...person.accounts,
-      { ...template.accounts[0], id: 'seerr', connectionId: 'seerr', provider: 'seerr', name: 'Requester' },
-      { ...template.accounts[0], id: 'wizarr', connectionId: 'wizarr', provider: 'wizarr', name: 'Member', joinedAt: '2026-01-02T12:00:00Z' }] },
+      { ...template.accounts[0], id: 'seerr', connectionId: 'seerr', provider: 'seerr', name: 'Requester' }] },
       activity: { items: items.slice(offset, offset + size), hasMore: offset + size < items.length, nextCursor: offset + size < items.length ? String(offset + size) : null, pageSize: size }, sources, requestCounts: { seerr: 3 } } }).catch(() => {});
   };
   await page.route('**/api/v1/people/browse?*', browse);
@@ -104,7 +103,7 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await expect(dialog).not.toContainText('Unavailable in this connection');
     await page.screenshot({ path: path.join(artifactPath, 'people-source-details.png'), fullPage: true });
     await dialog.getByRole('button', { name: 'Linked accounts', exact: true }).click();
-    await expect(dialog).toContainText('3 retained requests'); await expect(dialog).toContainText('Membership does not count as playback');
+    await expect(dialog).toContainText('3 retained requests');
     await page.keyboard.press('Escape'); await expect(dialog).not.toBeVisible();
     await expect(cards.first().getByRole('button', { name: 'View activity', exact: true })).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });

@@ -15,21 +15,21 @@ const verifyCleanupCandidates = require('./cleanup-candidates.cjs');
 const verifyPreservationRules = require('./preservation-rules.cjs');
 const verifyPreservationTitles = require('./preservation-titles.cjs');
 const verifyArtwork = require('./artwork.cjs');
-const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.LIBRARY_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(process.env.LIBRARY_TEST_URL);
+  await page.goto(process.env.LENSARR_TEST_URL);
   await page.getByLabel('Username', { exact: true }).fill('admin');
-  await page.getByLabel('Password', { exact: true }).fill(process.env.LIBRARY_TEST_PASSWORD);
+  await page.getByLabel('Password', { exact: true }).fill(process.env.LENSARR_TEST_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'A clearer view of your library' })).toBeVisible();
-  await expect(page.getByText('Opening Library Lens…', { exact: true })).not.toBeVisible();
-  await expect(page.getByText('Wizarr members', { exact: true })).toBeVisible();
+  await expect(page.getByText('Opening Lensarr…', { exact: true })).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Community & invitations', exact: true })).toHaveCount(0);
   const artifactPath = path.resolve('artifacts/browser'); fs.mkdirSync(artifactPath, { recursive: true });
   await verifyThemes(browser, page, artifactPath);
   await page.screenshot({ path: path.join(artifactPath, 'overview-desktop.png'), fullPage: true });

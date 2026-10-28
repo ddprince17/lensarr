@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schemastore.org",
+  "profiles": {
+    "DavidHome.Lensarr": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "https://localhost:26958"
+    }
+  }
+}

@@ -12,6 +12,7 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <AnalysisLevel>latest</AnalysisLevel>
     <Authors>DavidHome</Authors>
+    <Product>Lensarr</Product>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 </Project>

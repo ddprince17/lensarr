@@ -1,4 +1,4 @@
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 const cancelSafeRoute = require('./cancel-safe-route.cjs');
 
 module.exports = async function verifyArtworkPagination(page) {

@@ -1,6 +1,6 @@
 const cancelSafeRoute = require('./cancel-safe-route.cjs');
 const path = require('path');
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
   const time = { hours: 3, knownHours: 1, estimatedHours: 2, estimatedPlays: 2, missingDurationPlays: 1,

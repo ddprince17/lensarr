@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../DavidHome.Lensarr.Core/DavidHome.Lensarr.Core.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DavidHome.Lensarr.Models/DavidHome.Lensarr.Models.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Contracts/DavidHome.Lensarr.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+</Project>

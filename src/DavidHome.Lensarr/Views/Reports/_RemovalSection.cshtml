@@ -1,0 +1,18 @@
+@model DavidHome.Lensarr.ViewModels.RemovalSectionViewModel
+<h2>@Model.Heading</h2>
+<ul>
+    @foreach (var item in Model.Items)
+    {
+        <li>
+            <strong>@item.Title</strong> · @item.Reason
+            @if (item.RequestContext is not null)
+            {
+                <span> · @item.RequestContext</span>
+            }
+        </li>
+    }
+    @if (Model.Items.Length == 0)
+    {
+        <li>No items in this section.</li>
+    }
+</ul>

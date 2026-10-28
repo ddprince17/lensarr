@@ -15,7 +15,7 @@ for key in list(environment):
     if key.startswith(("GITHUB_", "GITVERSION_")):
         environment.pop(key)
 environment["DOTNET_ROLL_FORWARD"] = "Major"
-environment.setdefault("DOTNET_CLI_HOME", str(Path(tempfile.gettempdir()) / "library-lens-version-cli"))
+environment.setdefault("DOTNET_CLI_HOME", str(Path(tempfile.gettempdir()) / "lensarr-version-cli"))
 
 def command(args, cwd=ROOT, *, expected=0, extra_environment=None):
     result = subprocess.run(args, cwd=cwd, env=environment | (extra_environment or {}), text=True,
@@ -27,7 +27,7 @@ def command(args, cwd=ROOT, *, expected=0, extra_environment=None):
 if "--restore" in sys.argv:
     command(["dotnet", "tool", "restore", "--tool-manifest", str(ROOT / ".config/dotnet-tools.json")])
 
-with tempfile.TemporaryDirectory(prefix="library-lens-version-") as temporary:
+with tempfile.TemporaryDirectory(prefix="lensarr-version-") as temporary:
     repository = Path(temporary)
     shutil.copy(ROOT / "GitVersion.yml", repository)
 
@@ -113,10 +113,10 @@ with tempfile.TemporaryDirectory(prefix="library-lens-version-") as temporary:
     args = ["python3", str(ROOT / "scripts/prepare-release.py")]
     release_environment = {"VERSION_FILE": str(version_file), "GITHUB_OUTPUT": str(output),
                            "GITHUB_REF_NAME": "main", "GITHUB_SHA": git("rev-parse", "HEAD"),
-                           "GITHUB_REPOSITORY": "Example/Library-Lens"}
+                           "GITHUB_REPOSITORY": "Example/Repository-With-Another-Name"}
     version_file.write_text(json.dumps({"SemVer": "0.2.6"}))
     command(args, repository, extra_environment=release_environment)
-    assert "image=ghcr.io/example/library-lens" in output.read_text()
+    assert "image=ghcr.io/example/lensarr" in output.read_text()
     version_file.write_text(json.dumps({"SemVer": "0.2.6-beta.1"}))
     command(args, repository, expected=1, extra_environment=release_environment)
     version_file.write_text(json.dumps({"SemVer": "0.2.2"}))

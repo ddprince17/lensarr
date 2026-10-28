@@ -1,19 +1,19 @@
 const fs = require('fs');
 const path = require('path');
-const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.LIBRARY_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-    const cookies = JSON.parse(process.env.LIBRARY_TEST_COOKIES || '[]');
+    const cookies = JSON.parse(process.env.LENSARR_TEST_COOKIES || '[]');
     if (cookies.length) await context.addCookies(cookies);
     const page = await context.newPage();
     const errors = []; page.on('pageerror', error => errors.push(error.message));
-    await page.goto(process.env.LIBRARY_TEST_URL);
+    await page.goto(process.env.LENSARR_TEST_URL);
     if (!cookies.length) {
       await page.getByLabel('Username', { exact: true }).fill('admin');
-      await page.getByLabel('Password', { exact: true }).fill(process.env.LIBRARY_TEST_PASSWORD);
+      await page.getByLabel('Password', { exact: true }).fill(process.env.LENSARR_TEST_PASSWORD);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     }
     await expect(page.getByRole('heading', { name: 'A clearer view of your library' })).toBeVisible();
@@ -51,19 +51,19 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: path.join(artifactPath, 'shared-listing-library-mobile.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto(new URL('/#people', process.env.LIBRARY_TEST_URL).href); await check('People');
+    await page.goto(new URL('/#people', process.env.LENSARR_TEST_URL).href); await check('People');
     await page.locator('.person-card').first().getByRole('button', { name: 'View activity', exact: true }).click();
     await expect(dialog.getByRole('navigation', { name: 'Watches pages', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
-    await page.goto(new URL('/#exceptions', process.env.LIBRARY_TEST_URL).href); await check('Rules');
-    await page.goto(new URL('/#sync', process.env.LIBRARY_TEST_URL).href); await check('Imports');
-    await page.goto(new URL('/#settings', process.env.LIBRARY_TEST_URL).href);
+    await page.goto(new URL('/#exceptions', process.env.LENSARR_TEST_URL).href); await check('Rules');
+    await page.goto(new URL('/#sync', process.env.LENSARR_TEST_URL).href); await check('Imports');
+    await page.goto(new URL('/#settings', process.env.LENSARR_TEST_URL).href);
     await page.getByRole('button', { name: 'Activity log', exact: true }).click(); await check('Events');
     await page.getByRole('button', { name: 'Access & accounts', exact: true }).click(); await check('Accounts');
-    await page.goto(new URL('/#cleanup', process.env.LIBRARY_TEST_URL).href); await check('Titles');
+    await page.goto(new URL('/#cleanup', process.env.LENSARR_TEST_URL).href); await check('Titles');
     await page.getByRole('button', { name: /Planned batches/ }).click(); await check('Plans');
     await page.getByRole('button', { name: /Keep requests/ }).click(); await check('Requests');
-    await page.goto(new URL('/#reports', process.env.LIBRARY_TEST_URL).href); await check('Plans'); await check('Deliveries'); await check('Recipients'); await check('Requests');
+    await page.goto(new URL('/#reports', process.env.LENSARR_TEST_URL).href); await check('Plans'); await check('Deliveries'); await check('Recipients'); await check('Requests');
     await require('./responsive-tables.cjs')(page, artifactPath);
     await require('./artwork-pagination.cjs')(page);
     expect(errors).toEqual([]);

@@ -1,15 +1,15 @@
-# Library Lens
+# Lensarr
 
-A self-hosted C# application for understanding and cleaning Plex and Jellyfin libraries. It brings catalog, playback, requests, and community information into one workspace, with provenance and explicit treatment of missing history.
+A self-hosted C# application for understanding and cleaning Plex and Jellyfin libraries. It brings catalog, playback, requests, and people into one workspace, with provenance and explicit treatment of missing history.
 
 **Initial release seed: 0.1.0.** GitVersion calculates published versions from branch and tag history; local builds use `0.0.0-local`. Builds and automated connector fixtures, API checks, and browser workflows are covered. Real-server compatibility must be verified on your installation before enabling deletion; no credentials or production media were used during development.
 
 ## What is included
 
 - Movie and whole-series inventory, popularity, viewers, measured hours and optional labeled Plex runtime/Jellyfin activity estimates, completions, source-reported availability dates, and immutable first-observed dates.
-- Plex, Jellyfin, Tautulli, Seerr, and Wizarr connections. Jellyfin's optional Playback Reporting plugin adds historical duration. Optional Radarr/Sonarr connections can unmonitor titles before deletion.
-- Reviewed person/account matching, membership join dates and expirations, invitation metrics, and personal favourites.
-- Compact People cards with name/email/account search, linked-platform and activity filters, sorting, and shared 12/24/48/96-item pages (24 by default). **View activity** provides paged recent watches, duration sources, separately scoped server references, and linked-account/request/membership details.
+- Plex, Jellyfin, Tautulli, and Seerr connections. Jellyfin's optional Playback Reporting plugin adds historical duration. Optional Radarr/Sonarr connections can unmonitor titles before deletion.
+- Reviewed person/account matching and personal favourites.
+- Compact People cards with name/email/account search, linked-platform and activity filters, sorting, and shared 12/24/48/96-item pages (24 by default). **View activity** provides paged recent watches, duration sources, separately scoped server references, and linked-account/request details.
 - Admin cleanup policies for inactivity, age, total plays, size, type, and library; individual selections and batches of up to 200 titles.
 - Manual title exceptions, metadata rules, expiration dates, and optional OpenAI-generated rule proposals with a preview before saving.
 - Personalized notices with exactly two sections: **Items you requested** and **Other planned items**. SMTP, HTML/CSV exports, notice periods, and authenticated keep requests.
@@ -19,13 +19,13 @@ A self-hosted C# application for understanding and cleaning Plex and Jellyfin li
 
 ## Run in Docker
 
-Requires Docker Engine on an AMD64 host. After the first successful GitHub Actions publication, run the published image directly. Replace `your-owner/your-repository` with the lowercase GitHub owner and repository; use `:beta` instead of `:latest` for beta releases.
+Requires Docker Engine on an AMD64 host. After the first successful GitHub Actions publication, run the published image directly. Replace `your-owner` with the lowercase GitHub owner; use `:beta` instead of `:latest` for beta releases.
 
 ```bash
 docker run \
   -p 8080:8080 \
-  -v library-lens-data:/data \
-  ghcr.io/your-owner/your-repository:latest
+  -v lensarr-data:/data \
+  ghcr.io/your-owner/lensarr:latest
 ```
 
 The container runs in the foreground. Open `http://localhost:8080` and choose your administrator username and password. You are signed in automatically after creating the account. Complete this first-run setup before sharing access with other users. If you change the published port, use that port in the URL.
@@ -47,21 +47,21 @@ The container runs as a non-root user. `/data` stores the databases and encrypti
 
 Listings use indexed SQLite queries and playback summaries, with bounded responses and shared Previous/Next navigation. They do not download the complete result set or calculate an exact page count. The first startup after upgrading automatically builds the reporting indexes before accepting requests; playback history and settings are retained. Later imports update the derived indexes transactionally. See [listing architecture and limits](docs/scalable-listings.md).
 
-Native runs store state in `LibraryLens` under [`Environment.SpecialFolder.LocalApplicationData`](https://learn.microsoft.com/en-us/dotnet/api/system.environment.specialfolder?view=net-10.0): `%LOCALAPPDATA%\LibraryLens` on Windows, or `$XDG_DATA_HOME/LibraryLens` on Linux (normally `~/.local/share/LibraryLens`). `Reporting__DataPath` overrides this location; containers use `/data`. If upgrading from the former project-local `data` directory, stop the app and move the entire directory, including its keys, to the new location, or set the override to keep using it. Existing data is not moved automatically.
+Native runs store state in `Lensarr` under [`Environment.SpecialFolder.LocalApplicationData`](https://learn.microsoft.com/en-us/dotnet/api/system.environment.specialfolder?view=net-10.0): `%LOCALAPPDATA%\Lensarr` on Windows, or `$XDG_DATA_HOME/Lensarr` on Linux (normally `~/.local/share/Lensarr`). `Reporting__DataPath` overrides this location; containers use `/data`.
 
 No NAS media mount is required. Catalog and deletion operations use the configured media-server APIs. Ensure the container can reach those URLs. `localhost` inside the container refers to the application container; use a reachable hostname or Docker service name.
 
-Use an HTTPS reverse proxy when making the application available to users, and set `LIBRARY_SECURE_COOKIES=true` for Compose or add `-e Reporting__SecureCookies=true` before the image name in `docker run`. Proxy it at the root path. Set the public application URL under Reporting & email for keep-request links. The application does not trust arbitrary forwarded headers.
+Use an HTTPS reverse proxy when making the application available to users, and set `LENSARR_SECURE_COOKIES=true` for Compose or add `-e Reporting__SecureCookies=true` before the image name in `docker run`. Proxy it at the root path. Set the public application URL under Reporting & email for keep-request links. The application does not trust arbitrary forwarded headers.
 
-You can manage the public URL through host configuration instead. Use `Reporting__ApplicationUrl=https://library.example.com` for a native run, add `-e Reporting__ApplicationUrl=https://library.example.com` before the image name in `docker run`, or set `LIBRARY_APPLICATION_URL=https://library.example.com` in Compose's `.env` file or the GitHub deployment environment. A nonempty override takes precedence over the saved setting and appears read-only under **Reporting & email**. Blank or unset uses the saved URL. Changing the override requires restarting/recreating the application container; removing it restores the previous saved value. HTML exports and newly queued email notices use the same effective URL. Only absolute HTTP(S) URLs without credentials, query parameters or fragments are accepted.
+You can manage the public URL through host configuration instead. Use `Reporting__ApplicationUrl=https://library.example.com` for a native run, add `-e Reporting__ApplicationUrl=https://library.example.com` before the image name in `docker run`, or set `LENSARR_APPLICATION_URL=https://library.example.com` in Compose's `.env` file or the GitHub deployment environment. A nonempty override takes precedence over the saved setting and appears read-only under **Reporting & email**. Blank or unset uses the saved URL. Changing the override requires restarting/recreating the application container; removing it restores the previous saved value. HTML exports and newly queued email notices use the same effective URL. Only absolute HTTP(S) URLs without credentials, query parameters or fragments are accepted.
 
-To explore simulated data, set `LIBRARY_DEMO_MODE=true` for Compose or add `-e Reporting__DemoMode=true` before the image name in `docker run`. Demo data uses `demo.db` independently of `reporting.db`. Provider connections, AI calls, and SMTP sends should remain disabled in demo use; provider imports/deletions and SMTP are blocked by the application, and deletion results are simulated. Create a local administrator on first launch. Set the flag back to false to return to your production database.
+To explore simulated data, set `LENSARR_DEMO_MODE=true` for Compose or add `-e Reporting__DemoMode=true` before the image name in `docker run`. Demo data uses `demo.db` independently of `reporting.db`. Provider connections, AI calls, and SMTP sends should remain disabled in demo use; provider imports/deletions and SMTP are blocked by the application, and deletion results are simulated. Create a local administrator on first launch. Set the flag back to false to return to your production database.
 
 ## GitHub Actions releases
 
 GitHub Actions validates changes and publishes AMD64 images to GHCR. `release/*` generates beta versions; `main` and `hotfix/*` generate final releases. Successful publication records Git version tags so later stable builds increment. The calculated version appears in the assemblies, image labels and `/health`.
 
-Set `LIBRARY_DEPLOY_ENABLED=true` to enable deployment through self-hosted Docker runners. Beta and production have separate runner labels, volumes and ports. The [deployment guide](docs/deployment.md) covers GitHub environments, variables, permissions and adopting an existing data volume.
+Set `LENSARR_DEPLOY_ENABLED=true` to enable deployment through self-hosted Docker runners. Beta and production have separate runner labels, volumes and ports. The [deployment guide](docs/deployment.md) covers GitHub environments, variables, permissions and adopting an existing data volume.
 
 ## Connect your platforms
 
@@ -70,16 +70,15 @@ Set `LIBRARY_DEPLOY_ENABLED=true` to enable deployment through self-hosted Docke
 3. Add Tautulli and associate it with the Plex server it monitors. The server identities must match. Use `X-Api-Key` by default; the query-key option is for older installations.
 4. For Jellyfin, install Playback Reporting if historical duration matters. Without it, native per-user counters, last-played timestamps, and future sampled sessions remain available. Existing history cannot be reconstructed from file dates.
 5. Add Seerr for explicit requests. Associate it with Jellyfin for verified Jellyfin user-ID matching. Review Plex/Seerr account links manually: Plex cloud IDs and PMS account IDs are not interchangeable.
-6. Add Wizarr for invitation and membership information. The connector targets the maintained [`wizarrrr/wizarr`](https://github.com/wizarrrr/wizarr) API. Its public API does not supply playback events or stable media-server user IDs. Link Wizarr accounts to people in **People → Manage profile**.
-7. Sync and open **Sync status** to inspect progress, imported records and provider warnings. Review person links and confirm each report recipient's email and library access.
+6. Sync and open **Sync status** to inspect progress, imported records and provider warnings. Review person links and confirm each report recipient's email and library access.
 
-Jellyfin API keys use the supported `Authorization: MediaBrowser` header for API requests and artwork; enabling legacy authorization on Jellyfin is unnecessary. If a connection still returns HTTP 401 after updating Library Lens, check the server URL (including any configured base path), confirm the key under Jellyfin's **Dashboard → API Keys**, and ensure your reverse proxy forwards the `Authorization` header.
+Jellyfin API keys use the supported `Authorization: MediaBrowser` header for API requests and artwork; enabling legacy authorization on Jellyfin is unnecessary. If a connection still returns HTTP 401 after updating Lensarr, check the server URL (including any configured base path), confirm the key under Jellyfin's **Dashboard → API Keys**, and ensure your reverse proxy forwards the `Authorization` header.
 
 Jellyfin imports fetch full catalog metadata once per library, then read smaller user-counter pages with up to four independent requests at a time. Every sync refreshes counters, last-played dates and resume positions, including zero/reset values. Playback Reporting keeps the configured history window and incremental checkpoint; independent user/day history requests also run with a limit of four. Posters and avatars use the persistent cache described below. Initial imports can take longer than later syncs because they also fetch historical records and uncached artwork.
 
-Playback Reporting is optional. Jellyfin alone supplies all-time provider counters, last-played dates and resume positions for reporting and cleanup; historical session dates and measured hours require retained plugin records or sessions observed by Library Lens. Provider counters remain separate from recorded sessions and cannot be assigned to arbitrary reporting periods. On updating from an older Library Lens history importer, the next successful plugin import automatically rereads the configured lookback once, repairs timestamps by stable row ID, and then resumes incremental syncs. No connection recreation is needed.
+Playback Reporting is optional. Jellyfin alone supplies all-time provider counters, last-played dates and resume positions for reporting and cleanup; historical session dates and measured hours require retained plugin records or sessions observed by Lensarr. Provider counters remain separate from recorded sessions and cannot be assigned to arbitrary reporting periods. On updating from an older Lensarr history importer, the next successful plugin import automatically rereads the configured lookback once, repairs timestamps by stable row ID, and then resumes incremental syncs. No connection recreation is needed.
 
-Plex sign-in discovers owned servers. Address checks run from the application host or container, preferring direct local connections before remote or relay addresses. If discovery cannot reach your server, enter a reachable Base URL and test/save with the selected credential. Temporary sign-in sessions expire after ten minutes and are discarded after saving or cancellation; account and server tokens are never returned to the browser. No Plex password is collected by Library Lens.
+Plex sign-in discovers owned servers. Address checks run from the application host or container, preferring direct local connections before remote or relay addresses. If discovery cannot reach your server, enter a reachable Base URL and test/save with the selected credential. Temporary sign-in sessions expire after ten minutes and are discarded after saving or cancellation; account and server tokens are never returned to the browser. No Plex password is collected by Lensarr.
 
 The saved Plex server and owner credentials are encrypted. The owner credential lets imports refresh names and available email addresses from Plex's account directory. Ownership is verified before mapping Plex's local owner account (`1`) to its cloud ID. Managed profiles and removed accounts may have no email. A directory outage leaves the catalog and watch-history import available and adds a coverage note in Sync status. Existing blank profiles are repaired on the next successful import; administrator-edited names and email addresses are preserved. Importing an email does not enable reports or grant library entitlements.
 
@@ -87,7 +86,7 @@ Current stable platforms are the compatibility target. API schemas and retention
 
 ## Cached posters and avatars
 
-Sync imports movie/series posters from Plex and Jellyfin, plus account avatars when a connection supplies them. This includes Plex's owner, invited users and managed profiles, Jellyfin users, and avatars supplied by Tautulli, Seerr or Wizarr. A linked person's available account images supply their People thumbnail. Missing or failed images keep the existing initials and title backgrounds.
+Sync imports movie/series posters from Plex and Jellyfin, plus account avatars when a connection supplies them. This includes Plex's owner, invited users and managed profiles, Jellyfin users, and avatars supplied by Tautulli or Seerr. A linked person's available account images supply their People thumbnail. Missing or failed images keep the existing initials and title backgrounds.
 
 Images are stored in `artwork/` inside the configured application data directory, so the Docker data volume preserves them across restarts. Page views use authenticated local image URLs and never download directly from a media provider. Provider tokens and source image URLs are not exposed to browsers.
 
@@ -103,7 +102,7 @@ For a failed import, expand **Technical details** to inspect and copy the except
 
 The first Plex import requests **all history retained by the server**, paging through the complete response. Later imports request updates with a two-day overlap and preserve older imported records. Use **Rescan all history** on a Plex connection to re-read every retained page, including backfilled older watches; stable event IDs prevent duplicates. Import details show the requested history scope. A failed rescan preserves the prior successful cursor and history. The dashboard's **Last 30 days** selector filters reports only; select **All recorded history** to view the full imported archive. Diagnostic-log retention does not limit playback history.
 
-Import diagnostics are retained for **30 days** by default. Set `Reporting__SyncHistoryRetentionDays=14` in the container environment to keep two weeks instead; valid values are 1–3650. For Compose, set `LIBRARY_SYNC_HISTORY_RETENTION_DAYS=14` in `.env`. GitHub Actions deployment accepts the same `LIBRARY_SYNC_HISTORY_RETENTION_DAYS` environment variable. Restart the application after changing it. Expiration runs at startup, before imports and during hourly housekeeping.
+Import diagnostics are retained for **30 days** by default. Set `Reporting__SyncHistoryRetentionDays=14` in the container environment to keep two weeks instead; valid values are 1–3650. For Compose, set `LENSARR_SYNC_HISTORY_RETENTION_DAYS=14` in `.env`. GitHub Actions deployment accepts the same `LENSARR_SYNC_HISTORY_RETENTION_DAYS` environment variable. Restart the application after changing it. Expiration runs at startup, before imports and during hourly housekeeping.
 
 Retention removes only import diagnostic records. Library data, playback history, people, requests, audit events and deletion safeguards are preserved. Each diagnostic record stores counts plus at most 100 movie/series and 100 people previews. Processed records include updates to existing data; these counts are separate from deduplicated plays and viewers. Live-session sampling does not create a diagnostic record for every observation.
 
@@ -115,7 +114,7 @@ Within linked connections, matching filenames and extensions identify the same f
 
 **Advanced: storage path mappings** remains available for folder-specific sharing. For example, map Plex's `/movies` and Jellyfin's `/media/movies` to the same `nas-movies` storage ID; matching relative paths then identify shared files. Shared-media connection links take precedence; path mappings apply when a connection is not linked. These are administrator assertions based on provider metadata; the application does not mount, hash or inspect NAS files.
 
-Repeated imports upsert stable source/event IDs. For a Plex server, detailed Tautulli records replace overlapping native Plex evidence. Sampled sessions are correlated with imported sessions. Jellyfin's aggregate counters stay separate from session counts; Wizarr membership and invitation counts never contribute to plays or hours. Two independent plays on two different media servers remain two plays. Ambiguous account matches require review.
+Repeated imports upsert stable source/event IDs. For a Plex server, detailed Tautulli records replace overlapping native Plex evidence. Sampled sessions are correlated with imported sessions. Jellyfin's aggregate counters stay separate from session counts. Request counts never contribute to playback. Two independent plays on two different media servers remain two plays. After every sync batch, a connection-independent pass reconciles matching valid account emails, including previously imported profiles. Explicitly unlinked accounts and keep-separate decisions remain separate; ambiguous matches require review.
 
 The headline **Recorded plays** combines qualified measured sessions and nonoverlapping native Plex/Jellyfin playback records, with their evidence counts shown separately. The default qualified-play threshold is **120 seconds of active viewing**. Provider counters are all-time snapshots and are not added to recorded plays. Runtime × play count is never presented as measured hours. Sampled viewing is a conservative lower bound: pauses, seeks, outages, and long sampling gaps do not add artificial duration. Unidentified accounts without activity are hidden from People; historical accounts with watches keep a recognizable identifier rather than a blank card.
 
@@ -190,7 +189,7 @@ OpenAI is optional and uses the Responses API with strict JSON-schema output. Un
 Requires .NET 10 SDK and Node.js 24.
 
 ```bash
-cd src/DavidHome.MediaLibrary.Reporting/Frontend
+cd src/DavidHome.Lensarr/Frontend
 npm ci
 npm run test:build
 npm run test:cleanup
@@ -201,9 +200,9 @@ npm run test:settings
 npm run test:preservation
 npm run build
 cd ../../..
-dotnet restore DavidHome.MediaLibrary.Reporting.sln --locked-mode
-dotnet test DavidHome.MediaLibrary.Reporting.sln --no-restore
-Reporting__DemoMode=true dotnet run --project src/DavidHome.MediaLibrary.Reporting --urls http://localhost:5080
+dotnet restore DavidHome.Lensarr.sln --locked-mode
+dotnet test DavidHome.Lensarr.sln --no-restore
+Reporting__DemoMode=true dotnet run --project src/DavidHome.Lensarr --urls http://localhost:5080
 ```
 
 Create your administrator account in the browser on first launch. Use a separate `Reporting__DataPath` to run multiple development instances. `npm run watch` rebuilds frontend assets during development.
@@ -213,12 +212,12 @@ Create your administrator account in the browser on first launch. Use a separate
 The opt-in browser tests create the first administrator through the initial setup form, verify automatic sign-in, and perform real API-backed desktop/mobile workflows against an isolated local app with demo data:
 
 ```bash
-dotnet test DavidHome.MediaLibrary.Reporting.sln --settings tests/browser.runsettings
+dotnet test DavidHome.Lensarr.sln --settings tests/browser.runsettings
 ```
 
-It uses `/usr/bin/google-chrome` by default; override `LIBRARY_CHROME_PATH` for your environment. Screenshots are written to `artifacts/browser/`. Test credentials exist only in isolated test data. The tests never contact your providers, send real email or delete real media.
+It uses `/usr/bin/google-chrome` by default; override `LENSARR_CHROME_PATH` for your environment. Screenshots are written to `artifacts/browser/`. Test credentials exist only in isolated test data. The tests never contact your providers, send real email or delete real media.
 
-CI publishes the host before running web/browser tests so they verify production Gzip/Brotli responses and cache headers. To run against a local publish, pass `--environment LIBRARY_WEB_TEST_PUBLISH_PATH=/absolute/path/to/publish` to `dotnet test`. Without this option, web tests use the development build and its Gzip assets.
+CI publishes the host before running web/browser tests so they verify production Gzip/Brotli responses and cache headers. To run against a local publish, pass `--environment LENSARR_WEB_TEST_PUBLISH_PATH=/absolute/path/to/publish` to `dotnet test`. Without this option, web tests use the development build and its Gzip assets.
 
 The solution follows the adjacent DavidHome reference: `src/` projects for Models, Contracts, Core, storage, integrations, AI, notifications and the web host; `tests/`; central package versions; DI extension methods; and a host-local Webpack frontend. Each C# type has its own file. Details are in [architecture](docs/architecture.md), [the implementation plan](docs/implementation-plan.md), [the application API](docs/application-api.md), [coding standards review](docs/code-review.md), and [validation results](docs/validation.md).
 

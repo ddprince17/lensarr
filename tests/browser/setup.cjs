@@ -1,10 +1,10 @@
 const path = require('node:path');
 const fs = require('node:fs');
-const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 (async () => {
   const browser = await chromium.launch({
-    executablePath: process.env.LIBRARY_CHROME_PATH || '/usr/bin/google-chrome',
+    executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome',
     headless: true,
     args: ['--no-sandbox'],
   });
@@ -13,18 +13,18 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(process.env.LIBRARY_TEST_URL);
+    await page.goto(process.env.LENSARR_TEST_URL);
     await expect(page.getByRole('heading', { name: 'Create your workspace', exact: true })).toBeVisible();
     await expect(page.locator('input[name="token"]')).toHaveCount(0);
     const artifactPath = path.resolve('artifacts/browser');
     fs.mkdirSync(artifactPath, { recursive: true });
     await page.screenshot({ path: path.join(artifactPath, 'first-run-setup.png'), fullPage: true });
     await page.getByLabel('Username', { exact: true }).fill('admin');
-    await page.getByLabel('Password', { exact: true }).fill(process.env.LIBRARY_TEST_PASSWORD);
+    await page.getByLabel('Password', { exact: true }).fill(process.env.LENSARR_TEST_PASSWORD);
     await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'A clearer view of your library' })).toBeVisible();
 
-    const response = await context.request.get(new URL('/api/v1/auth/session', process.env.LIBRARY_TEST_URL).href);
+    const response = await context.request.get(new URL('/api/v1/auth/session', process.env.LENSARR_TEST_URL).href);
     expect(response.ok()).toBe(true);
     const session = await response.json();
     expect(session.authenticated).toBe(true);

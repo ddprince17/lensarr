@@ -1,0 +1,30 @@
+@model DavidHome.Lensarr.ViewModels.RemovalNoticeViewModel
+@using DavidHome.Lensarr.ViewModels
+@{
+    Layout = null;
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>Planned library cleanup</title>
+</head>
+<body style="font-family:Arial,sans-serif;max-width:760px;margin:40px auto;color:#18222f">
+    <h1>Planned library cleanup</h1>
+    <p>Hello @Model.Report.Name.</p>
+    <p>
+        The following titles are planned for removal to make space. Earliest deletion:
+        @(Model.Report.DeleteAfter?.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "Awaiting approval and notice period").
+    </p>
+    @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Items you requested", Model.Report.Requested))
+    @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Other planned items", Model.Report.Other))
+    @foreach (var warning in Model.Report.Warnings)
+    {
+        <p>@warning</p>
+    }
+    @if (Model.KeepRequestUrl is not null)
+    {
+        <p><a href="@Model.KeepRequestUrl">Sign in to request that an item be kept</a>.</p>
+    }
+</body>
+</html>

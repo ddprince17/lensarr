@@ -667,6 +667,6 @@ FodyWeavers.xsd
 /tests/**/modules/_protected/**/*.zip
 /src/**/ClientResources/**
 
-# Generated Library Lens frontend assets
-/src/DavidHome.MediaLibrary.Reporting/wwwroot/dist/
-/src/DavidHome.MediaLibrary.Reporting/data/
+# Generated Lensarr frontend assets
+/src/DavidHome.Lensarr/wwwroot/dist/
+/src/DavidHome.Lensarr/data/

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="Asp.Versioning.Mvc" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DavidHome.Lensarr.Models/DavidHome.Lensarr.Models.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Contracts/DavidHome.Lensarr.Contracts.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Core/DavidHome.Lensarr.Core.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Storage.Sqlite/DavidHome.Lensarr.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Integrations/DavidHome.Lensarr.Integrations.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.AI.OpenAI/DavidHome.Lensarr.AI.OpenAI.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Notifications.Email/DavidHome.Lensarr.Notifications.Email.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Frontend/**;data/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

@@ -1,6 +1,6 @@
 # GitHub Actions, GitVersion and deployment
 
-The [workflow](../.github/workflows/build.yml) validates the application on pushes and pull requests. Successful pushes to `main`, `release/*` or `hotfix/*` publish an AMD64 image to `ghcr.io/<owner>/<repository>`. Repository names are normalized to lowercase. An optional self-hosted runner deploys the exact tested image digest.
+The [workflow](../.github/workflows/build.yml) validates the application on pushes and pull requests. Successful pushes to `main`, `release/*` or `hotfix/*` publish an AMD64 image to `ghcr.io/<owner>/lensarr`, using the lowercase GitHub owner. An optional self-hosted runner deploys the exact tested image digest.
 
 ## Versions and channels
 
@@ -32,12 +32,12 @@ The workflow uses the scoped `GITHUB_TOKEN`; no registry password or personal ac
 
 ## Enable automatic host deployment
 
-Set the repository Actions variable **`LIBRARY_DEPLOY_ENABLED=true`**. Leaving it unset still builds and publishes images.
+Set the repository Actions variable **`LENSARR_DEPLOY_ENABLED=true`**. Leaving it unset still builds and publishes images.
 
 Create GitHub environments named **`production`** and **`beta`**. Register a Linux AMD64 self-hosted runner on each target Docker host with the corresponding custom label:
 
-- Production: `library-lens-production`
-- Beta: `library-lens-beta`
+- Production: `lensarr-production`
+- Beta: `lensarr-beta`
 
 The standard `self-hosted`, `Linux` and `X64` labels must also be present. Keep the runner current. It needs Docker Engine, Docker Compose v2 with `--wait` support, Git, Bash, Python 3, curl, and access to the Docker daemon. The host deployment job pulls images; it does not need the .NET SDK or Node.js.
 
@@ -45,16 +45,16 @@ Set these variables independently in each environment:
 
 | Variable | Production default | Beta default | Purpose |
 | --- | --- | --- | --- |
-| `LIBRARY_DEPLOY_PROJECT` | `library-lens` | `library-lens-beta` | Compose project identity |
-| `LIBRARY_DATA_VOLUME` | `<project>_library-data` | `<project>_library-data` | Persistent database and key-ring volume |
-| `LIBRARY_PORT` | `8080` | `8081` | Published host port |
-| `LIBRARY_SECURE_COOKIES` | `false` | `false` | Set `true` when serving through HTTPS |
-| `LIBRARY_APPLICATION_URL` | Empty | Empty | Public application URL override; blank uses the saved Reporting & email preference |
-| `LIBRARY_SYNC_HISTORY_RETENTION_DAYS` | `30` | `30` | Import diagnostic retention, 1–3650 days; library and playback data are preserved |
+| `LENSARR_DEPLOY_PROJECT` | `lensarr` | `lensarr-beta` | Compose project identity |
+| `LENSARR_DATA_VOLUME` | `lensarr-data` | `lensarr-beta-data` | Persistent database and key-ring volume; defaults to `<project>-data` |
+| `LENSARR_PORT` | `8080` | `8081` | Published host port |
+| `LENSARR_SECURE_COOKIES` | `false` | `false` | Set `true` when serving through HTTPS |
+| `LENSARR_APPLICATION_URL` | Empty | Empty | Public application URL override; blank uses the saved Reporting & email preference |
+| `LENSARR_SYNC_HISTORY_RETENTION_DAYS` | `30` | `30` | Import diagnostic retention, 1–3650 days; library and playback data are preserved |
 
-For an existing installation, set `LIBRARY_DATA_VOLUME` to its **existing volume name** before enabling deployment. Changing the name starts with a different database and key ring. Beta and production must use separate volumes and ports, including when the runners share a Docker host.
+For an existing installation, set `LENSARR_DATA_VOLUME` to its **existing volume name** before enabling deployment. Changing the name starts with a different database and key ring. Beta and production must use separate volumes and ports, including when the runners share a Docker host.
 
-The deploy job logs into GHCR with its scoped read token, checks that its digest still represents the current `latest` or `beta` channel, pulls `image@sha256:...`, updates the container through [compose.deploy.yaml](../compose.deploy.yaml), and verifies `/health` against the published semantic version. Superseded queued jobs exit without changing containers. Secrets and settings remain in the persistent application volume. Set your public URL in application settings after initial setup, or configure `LIBRARY_APPLICATION_URL` in the GitHub environment. The workflow passes it through Compose as `Reporting__ApplicationUrl`; it takes precedence and makes the Settings field read-only without overwriting the stored preference. Removing the override restores that stored preference after container recreation. The workflow does not delete volumes.
+The deploy job logs into GHCR with its scoped read token, checks that its digest still represents the current `latest` or `beta` channel, pulls `image@sha256:...`, updates the container through [compose.deploy.yaml](../compose.deploy.yaml), and verifies `/health` against the published semantic version. Superseded queued jobs exit without changing containers. Secrets and settings remain in the persistent application volume. Set your public URL in application settings after initial setup, or configure `LENSARR_APPLICATION_URL` in the GitHub environment. The workflow passes it through Compose as `Reporting__ApplicationUrl`; it takes precedence and makes the Settings field read-only without overwriting the stored preference. Removing the override restores that stored preference after container recreation. The workflow does not delete volumes.
 
 If health verification fails, the job fails for operator review. It does not automatically roll back a potentially migrated database. Use a known image digest and a compatible full data-volume backup when recovery requires it.
 
@@ -67,7 +67,7 @@ CI runs frontend compilation, a dependency audit, C# file organization, formatti
 ```bash
 dotnet tool restore
 python3 scripts/test-versioning.py
-dotnet test DavidHome.MediaLibrary.Reporting.sln --settings tests/ci.runsettings
+dotnet test DavidHome.Lensarr.sln --settings tests/ci.runsettings
 ```
 
 Container publication and deployment have not run in this development workspace. They require a GitHub repository, the configured runner and Docker access; see [validation results](validation.md).

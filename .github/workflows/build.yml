@@ -27,13 +27,13 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: src/DavidHome.MediaLibrary.Reporting/Frontend/package-lock.json
+          cache-dependency-path: src/DavidHome.Lensarr/Frontend/package-lock.json
       - name: Lint GitHub Actions
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -color
       - name: Build frontend and audit dependencies
-        working-directory: src/DavidHome.MediaLibrary.Reporting/Frontend
+        working-directory: src/DavidHome.Lensarr/Frontend
         run: |
           npm ci
           npm run format:check
@@ -49,23 +49,23 @@ jobs:
           npm audit --audit-level=high
       - name: Restore .NET packages and version tool
         run: |
-          dotnet restore DavidHome.MediaLibrary.Reporting.sln --locked-mode
+          dotnet restore DavidHome.Lensarr.sln --locked-mode
           dotnet tool restore
       - name: Check file organization and formatting
         run: |
           python3 scripts/check-file-organization.py
-          dotnet format style DavidHome.MediaLibrary.Reporting.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
-          dotnet format whitespace DavidHome.MediaLibrary.Reporting.sln --no-restore --verify-no-changes
+          dotnet format style DavidHome.Lensarr.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
+          dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
       - name: Publish web host
-        run: dotnet publish src/DavidHome.MediaLibrary.Reporting --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
+        run: dotnet publish src/DavidHome.Lensarr --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
       - name: Run release, API, browser and versioning tests
         env:
-          LIBRARY_CHROME_PATH: /usr/bin/google-chrome
-          LIBRARY_WEB_TEST_PUBLISH_PATH: ${{ github.workspace }}/artifacts/publish
-        run: dotnet test DavidHome.MediaLibrary.Reporting.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
+          LENSARR_CHROME_PATH: /usr/bin/google-chrome
+          LENSARR_WEB_TEST_PUBLISH_PATH: ${{ github.workspace }}/artifacts/publish
+        run: dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
       - name: Validate deployment manifests
         env:
-          LIBRARY_IMAGE: ghcr.io/example/library-lens:0.0.0-local
+          LENSARR_IMAGE: ghcr.io/example/lensarr:0.0.0-local
         run: |
           docker compose config --quiet
           docker compose -f compose.deploy.yaml config --quiet
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 30
     # Serializes version/tag publication across stable and beta branches.
     concurrency:
-      group: library-lens-publication
+      group: lensarr-publication
       cancel-in-progress: false
     permissions:
       contents: write
@@ -122,12 +122,12 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: library-lens:check
+          tags: lensarr:check
           build-args: |
             VERSION=${{ steps.image.outputs.version }}
             REVISION=${{ github.sha }}
           labels: |
-            org.opencontainers.image.title=Library Lens
+            org.opencontainers.image.title=Lensarr
             org.opencontainers.image.version=${{ steps.image.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -136,7 +136,7 @@ jobs:
       - name: Smoke-test the image and embedded version
         env:
           EXPECTED_VERSION: ${{ steps.image.outputs.version }}
-        run: bash scripts/smoke-container.sh library-lens:check
+        run: bash scripts/smoke-container.sh lensarr:check
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -150,7 +150,7 @@ jobs:
           CHANNEL: ${{ steps.image.outputs.channel }}
         run: |
           for tag in "$VERSION" "$CHANNEL" "sha-$GITHUB_SHA"; do
-            docker tag library-lens:check "$IMAGE:$tag"
+            docker tag lensarr:check "$IMAGE:$tag"
             docker push "$IMAGE:$tag"
           done
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin))')
@@ -169,12 +169,12 @@ jobs:
   deploy:
     name: Deploy to Docker host
     needs: publish
-    if: vars.LIBRARY_DEPLOY_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, X64, 'library-lens-${{ needs.publish.outputs.environment }}']
+    if: vars.LENSARR_DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, X64, 'lensarr-${{ needs.publish.outputs.environment }}']
     environment:
       name: ${{ needs.publish.outputs.environment }}
     concurrency:
-      group: library-lens-deploy-${{ needs.publish.outputs.environment }}
+      group: lensarr-deploy-${{ needs.publish.outputs.environment }}
       cancel-in-progress: false
     timeout-minutes: 10
     permissions:
@@ -193,13 +193,13 @@ jobs:
           logout: true
       - name: Deploy the tested digest
         env:
-          LIBRARY_IMAGE: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
+          LENSARR_IMAGE: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
           EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
-          LIBRARY_DEPLOY_PROJECT: ${{ vars.LIBRARY_DEPLOY_PROJECT }}
-          LIBRARY_DATA_VOLUME: ${{ vars.LIBRARY_DATA_VOLUME }}
-          LIBRARY_PORT: ${{ vars.LIBRARY_PORT }}
-          LIBRARY_SECURE_COOKIES: ${{ vars.LIBRARY_SECURE_COOKIES }}
-          LIBRARY_APPLICATION_URL: ${{ vars.LIBRARY_APPLICATION_URL }}
-          LIBRARY_SYNC_HISTORY_RETENTION_DAYS: ${{ vars.LIBRARY_SYNC_HISTORY_RETENTION_DAYS }}
+          LENSARR_DEPLOY_PROJECT: ${{ vars.LENSARR_DEPLOY_PROJECT }}
+          LENSARR_DATA_VOLUME: ${{ vars.LENSARR_DATA_VOLUME }}
+          LENSARR_PORT: ${{ vars.LENSARR_PORT }}
+          LENSARR_SECURE_COOKIES: ${{ vars.LENSARR_SECURE_COOKIES }}
+          LENSARR_APPLICATION_URL: ${{ vars.LENSARR_APPLICATION_URL }}
+          LENSARR_SYNC_HISTORY_RETENTION_DAYS: ${{ vars.LENSARR_SYNC_HISTORY_RETENTION_DAYS }}
           DEPLOY_ENVIRONMENT: ${{ needs.publish.outputs.environment }}
         run: bash scripts/deploy-container.sh

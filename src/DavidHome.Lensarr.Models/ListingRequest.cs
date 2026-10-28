@@ -1,0 +1,31 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace DavidHome.Lensarr.Models;
+
+/// <summary>Shared bounded listing controls. Changing filters starts a new cursor sequence.</summary>
+public sealed record ListingRequest
+{
+    /// <summary>Free text applied to the listing’s searchable labels.</summary>
+    [MaxLength(300)]
+    public string? Search { get; init; }
+    /// <summary>Optional movie or series filter.</summary>
+    public string? Kind { get; init; }
+    /// <summary>The supported ordering for this listing.</summary>
+    public string? Sort { get; init; }
+    /// <summary>Optional linked-account provider filter.</summary>
+    public ProviderKind? Platform { get; init; }
+    /// <summary>All, active or inactive people.</summary>
+    public string Activity { get; init; } = "all";
+    /// <summary>An optional media-server scope used when explaining combined duration.</summary>
+    public string? MediaServerId { get; init; }
+    /// <summary>A rolling reporting window, or null for all retained history.</summary>
+    public int? Days { get; init; }
+    /// <summary>The opaque boundary returned by the preceding page.</summary>
+    [MaxLength(4096)]
+    public string? Cursor { get; init; }
+    /// <summary>The requested bounded result size.</summary>
+    [Range(1, 100)]
+    public int PageSize { get; init; } = 24;
+    /// <summary>Whether cleanup includes ineligible titles.</summary>
+    public bool ShowBlocked { get; init; }
+}

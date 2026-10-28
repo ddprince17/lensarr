@@ -104,7 +104,7 @@ For the runtime-estimation update, the Release build/publish, strict TypeScript,
 | Compose manifest validation | Both development and deployment manifests passed. |
 | Workflow/configuration syntax | YAML parsing and shell syntax checks passed. Actionlint is configured in CI; it was not available locally. |
 
-The test suite covers transactional SQLite persistence, shared-file identities, provider conflicts, repeated imports, Tautulli/native/observed history precedence, unlinked-account overlap, unknown durations, and pause/seek/gap handling. Connector fixtures cover Plex, Tautulli, Jellyfin and its optional plugin, Seerr and Wizarr. Plex-only fixtures import 205 watches across multiple pages, including older history, rescan without duplicates, distinguish the incremental cursor from report filters, enrich owner/friend/managed identities, preserve edited profiles, and hide unused identity stubs without deleting evidence. Cloud-directory outages preserve native imports; ownership mismatches and XML external entities are rejected. Verified owner aliases prevent duplicate people and overlapping native/observed plays. Malformed or interrupted imports preserve the previous completed snapshot.
+The test suite covers transactional SQLite persistence, shared-file identities, provider conflicts, repeated imports, Tautulli/native/observed history precedence, unlinked-account overlap, unknown durations, and pause/seek/gap handling. Connector fixtures cover Plex, Tautulli, Jellyfin and its optional plugin, Seerr. Plex-only fixtures import 205 watches across multiple pages, including older history, rescan without duplicates, distinguish the incremental cursor from report filters, enrich owner/friend/managed identities, preserve edited profiles, and hide unused identity stubs without deleting evidence. Cloud-directory outages preserve native imports; ownership mismatches and XML external entities are rejected. Verified owner aliases prevent duplicate people and overlapping native/observed plays. Malformed or interrupted imports preserve the previous completed snapshot.
 
 Plex duration fixtures cover typed year-resolution statistics, seconds-to-hours conversion, movie/TV breakdowns, repeated rows and verified owner aliases, overlapping resolutions, independent devices and years, music exclusion, explicit pagination and repeated/incomplete-page rejection. Repeated imports replace a single server snapshot. HTTP and malformed-payload failures preserve prior totals and their observation date without failing native history; cancellation and programming errors propagate. Aggregate duration supplies all-time headline hours when no enabled runtime estimate contributes from that server, replacing overlapping sessions. Independent servers can contribute their own duration once. Rolling windows, explicit library selections, changed server identities and person restrictions are checked. Aggregate buckets cannot create extra plays or per-title hours.
 
@@ -139,7 +139,7 @@ Jellyfin 12.2.0 and Playback Reporting 19.0.0.0 were checked using an authorized
 To repeat the main checks:
 
 ```bash
-cd src/DavidHome.MediaLibrary.Reporting/Frontend
+cd src/DavidHome.Lensarr/Frontend
 npm ci
 npm run test:build
 npm run test:cleanup
@@ -150,15 +150,15 @@ npm run build
 npm audit --audit-level=low
 npm run format:check
 cd ../../..
-dotnet restore DavidHome.MediaLibrary.Reporting.sln --locked-mode
+dotnet restore DavidHome.Lensarr.sln --locked-mode
 dotnet tool restore
 python3 scripts/check-file-organization.py
-dotnet format whitespace DavidHome.MediaLibrary.Reporting.sln --no-restore --verify-no-changes
-dotnet publish src/DavidHome.MediaLibrary.Reporting -c Release --no-restore -o artifacts/publish
-dotnet test DavidHome.MediaLibrary.Reporting.sln --no-restore -c Release -m:1 --settings tests/ci.runsettings --environment "LIBRARY_WEB_TEST_PUBLISH_PATH=$PWD/artifacts/publish"
+dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
+dotnet publish src/DavidHome.Lensarr -c Release --no-restore -o artifacts/publish
+dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 --settings tests/ci.runsettings --environment "LENSARR_WEB_TEST_PUBLISH_PATH=$PWD/artifacts/publish"
 docker compose config --quiet
-LIBRARY_IMAGE=ghcr.io/example/library-lens:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
+LENSARR_IMAGE=ghcr.io/example/lensarr:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
 docker compose up --build -d
 ```
 
-The browser run requires Chrome; set `LIBRARY_CHROME_PATH` if it is not installed at `/usr/bin/google-chrome`. The versioning fixtures require Git, Python and the pinned .NET tool; set `DOTNET_ROLL_FORWARD=Major` when running the tool with .NET 10 only. The default test run skips optional browser and real-tool versioning checks; `tests/ci.runsettings` enables both.
+The browser run requires Chrome; set `LENSARR_CHROME_PATH` if it is not installed at `/usr/bin/google-chrome`. The versioning fixtures require Git, Python and the pinned .NET tool; set `DOTNET_ROLL_FORWARD=Major` when running the tool with .NET 10 only. The default test run skips optional browser and real-tool versioning checks; `tests/ci.runsettings` enables both.

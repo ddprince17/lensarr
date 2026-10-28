@@ -9,7 +9,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: npm
-    directory: /src/DavidHome.MediaLibrary.Reporting/Frontend
+    directory: /src/DavidHome.Lensarr/Frontend
     schedule:
       interval: weekly
   - package-ecosystem: docker

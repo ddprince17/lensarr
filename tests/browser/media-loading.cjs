@@ -1,5 +1,5 @@
 const path = require('path');
-const { expect } = require('../../src/DavidHome.MediaLibrary.Reporting/Frontend/node_modules/@playwright/test');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyMediaLoading(page, artifactPath) {
   const pattern = '**/api/v1/library/*/watchers*';

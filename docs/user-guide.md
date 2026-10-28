@@ -1,4 +1,4 @@
-# Finding features in Library Lens
+# Finding features in Lensarr
 
 This guide uses the labels displayed in the application. The sidebar is the main navigation; Settings has its own tabs. Feature names in architecture documents and API routes can differ from these labels.
 
@@ -21,7 +21,7 @@ On narrow screens, open the menu button in the top bar to show the sidebar. Admi
 
 | Tab | Controls |
 | --- | --- |
-| Connections | Add/configure Plex, Jellyfin, Tautulli, Seerr, Wizarr, Radarr and Sonarr; select libraries, shared media, optional estimates and deletion permissions. |
+| Connections | Add/configure Plex, Jellyfin, Tautulli, Seerr, Radarr and Sonarr; select libraries, shared media, optional estimates and deletion permissions. |
 | Reporting & email | Public application URL, synchronization interval, playback qualification, notice period and SMTP settings. |
 | AI assistance | Enable OpenAI assistance, select or enter a model, and configure the API key. |
 | Access & accounts | Add/edit local sign-in accounts, administrator/viewer roles, linked people and disabled status. |

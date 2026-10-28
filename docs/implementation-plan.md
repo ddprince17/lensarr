@@ -1,4 +1,4 @@
-# Media Library Reporting implementation plan
+# Lensarr implementation plan
 
 Initial plan agreed on 2026-10-09. The owner accepted the recommended answers to both planning questionnaires. The screen labels below now match the current interface; see the [user guide](user-guide.md) for navigation and Settings tabs. Delivery-order notes describe the original implementation sequence.
 
@@ -16,7 +16,6 @@ Initial plan agreed on 2026-10-09. The owner accepted the recommended answers to
 - SMTP and downloadable HTML/CSV reports; users can request that an administrator keep an item.
 - Preview, administrator approval, configurable notice period, revalidation, then API deletion.
 - Jellyfin Playback Reporting history can be imported when installed.
-- Wizarr supplies membership and invitation insights; its current documented API has no playback feed. Aggregate plays only from playback evidence, never user/invitation/request totals.
 - OpenAI interprets exclusion prompts into reviewable metadata rules. The model is configurable.
 
 The development instance needs no NAS access or live service credentials. The owner's catalog contains approximately 870 movies and 123 series. Plex and Jellyfin share files; Radarr and Sonarr manage acquisition.
@@ -31,20 +30,20 @@ Planned projects:
 src/
   Directory.Build.props
   Directory.Packages.props
-  DavidHome.MediaLibrary.Reporting.Models/
-  DavidHome.MediaLibrary.Reporting.Contracts/
-  DavidHome.MediaLibrary.Reporting.Core/
-  DavidHome.MediaLibrary.Reporting.Storage.Sqlite/
-  DavidHome.MediaLibrary.Reporting.Integrations/
-    Plex/ Jellyfin/ Tautulli/ Seerr/ Wizarr/ Servarr/
-  DavidHome.MediaLibrary.Reporting.AI.OpenAI/
-  DavidHome.MediaLibrary.Reporting.Notifications.Email/
-  DavidHome.MediaLibrary.Reporting/
+  DavidHome.Lensarr.Models/
+  DavidHome.Lensarr.Contracts/
+  DavidHome.Lensarr.Core/
+  DavidHome.Lensarr.Storage.Sqlite/
+  DavidHome.Lensarr.Integrations/
+    Plex/ Jellyfin/ Tautulli/ Seerr/ Servarr/
+  DavidHome.Lensarr.AI.OpenAI/
+  DavidHome.Lensarr.Notifications.Email/
+  DavidHome.Lensarr/
     Frontend/
 tests/
   Directory.Build.props
   Directory.Packages.props
-  DavidHome.MediaLibrary.Reporting.Tests/
+  DavidHome.Lensarr.Tests/
   browser/
 docs/
 ```
@@ -132,4 +131,4 @@ Each phase contributes to the complete requested application; phases do not repl
 
 The solution, provider adapters, analytics, reviewed cleanup, exceptions, notifications, local authorization, Lit/Tailwind interface, isolated demo, Docker/Compose files, CI and documentation are implemented. Unit, API and browser checks cover source overlap, shared files, deletion safeguards and report access. Production provider calls and an actual Docker build are separate environment validations; no production credentials or media files were used. The initial release is 0.1.0.
 
-Wizarr targets the maintained `wizarrrr/wizarr` API, with explicit account linking. Plex cloud identifiers from Seerr are not silently equated to PMS account IDs. See [provider capabilities](provider-capabilities.md) and [architecture](architecture.md) for the final evidence and matching rules.
+Plex cloud identifiers from Seerr are not silently equated to PMS account IDs. See [provider capabilities](provider-capabilities.md) and [architecture](architecture.md) for the final evidence and matching rules.

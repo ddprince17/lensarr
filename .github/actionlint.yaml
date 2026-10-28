@@ -1,4 +1,4 @@
 self-hosted-runner:
   labels:
-    - library-lens-production
-    - library-lens-beta
+    - lensarr-production
+    - lensarr-beta
