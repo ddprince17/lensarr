@@ -14,6 +14,7 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
     await expect(page.getByRole('heading', { name: 'A clearer view of your library' })).toBeVisible();
     const artifacts = path.resolve('artifacts/browser'); fs.mkdirSync(artifacts, { recursive: true });
     await require('./people.cjs')(page, artifacts);
+    await require('./people-duplicates.cjs')(page, artifacts);
     await require('./watch-time-sources.cjs')(page, artifacts);
     await page.getByRole('link', { name: 'People', exact: true }).click();
     await page.locator('.person-card').first().getByRole('button', { name: 'View activity', exact: true }).click();

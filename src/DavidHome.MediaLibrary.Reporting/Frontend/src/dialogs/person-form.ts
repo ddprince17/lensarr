@@ -1,5 +1,4 @@
-import '../components/person-picker';
-import { html, nothing } from 'lit';
+import { html } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { PeopleController } from '../controllers/people-controller';
 import { checkbox } from '../templates/checkbox';
@@ -58,38 +57,10 @@ export class PersonForm extends ControllerView<PeopleController> {
         </div>
         <button class="button primary" ?disabled=${this.workspace.busy}>Save profile</button>
       </form>
-      <person-accounts .controller=${this.controller} .revision=${this.revision}></person-accounts>
-      ${
-        this.workspace.admin
-          ? html`<div class="report-section">
-              <h3>Merge duplicate profiles</h3>
-              <p class="field-help">
-                Review both profiles first. Playback and memberships will use the selected
-                destination person. Email and library access remain those of the destination
-                profile.
-              </p>
-              <div class="flex items-center gap-2 mt-3">
-                <person-picker
-                  .workspace=${this.workspace}
-                  label="Merge destination"
-                  .excludeId=${p.id}
-                  .value=${this.controller.state.mergeTarget}
-                  .onSelect=${(id: string) => {
-                    this.controller.state.mergeTarget = id;
-                  }}
-                ></person-picker
-                ><button
-                  class="button"
-                  ?disabled=${!this.controller.state.mergeTarget || this.workspace.busy}
-                  @click=${() =>
-                    this.workspace.run(() => this.controller.mergeProfile(p), 'Profiles merged.')}
-                >
-                  Merge
-                </button>
-              </div>
-            </div>`
-          : nothing
-      }`;
+      <person-accounts
+        .controller=${this.controller}
+        .revision=${this.revision}
+      ></person-accounts> `;
   }
 }
 customElements.define('person-form', PersonForm);

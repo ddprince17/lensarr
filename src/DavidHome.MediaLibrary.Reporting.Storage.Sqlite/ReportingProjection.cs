@@ -140,7 +140,9 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         WHERE e.type='SourceItem' AND json_extract(e.json,'$.kind')='episode';
         """, ct);
 
-    private Task RebuildAccountsAsync(CancellationToken ct) => ReportingDb.ExecuteAsync(connection, transaction, """
+    private async Task RebuildAccountsAsync(CancellationToken ct)
+    {
+        await ReportingDb.ExecuteAsync(connection, transaction, """
         DELETE FROM reporting_accounts;
         INSERT INTO reporting_accounts(connection,external,person,account)
         WITH RECURSIVE ancestry(origin,id,path,depth) AS (
@@ -165,6 +167,20 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         ) SELECT connection,external,person,account FROM (
           SELECT *,row_number() OVER(PARTITION BY connection,external ORDER BY priority DESC,account DESC) rank FROM aliases
         ) WHERE rank=1;
+        """, ct).ConfigureAwait(false);
+        await RebuildPersonEmailsAsync(ct).ConfigureAwait(false);
+    }
+
+    internal Task RebuildPersonEmailsAsync(CancellationToken ct) => ReportingDb.ExecuteAsync(connection, transaction, """
+        DELETE FROM reporting_person_emails;
+        INSERT OR IGNORE INTO reporting_person_emails(email,person)
+        SELECT reporting_email(json_extract(json,'$.email')),id FROM documents
+        WHERE type='Person' AND json_extract(json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(json,'$.email')) IS NOT NULL;
+        INSERT OR IGNORE INTO reporting_person_emails(email,person)
+        SELECT reporting_email(json_extract(u.json,'$.email')),a.person FROM reporting_accounts a
+        JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
+        JOIN documents p ON p.type='Person' AND p.id=a.person
+        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(u.json,'$.email')) IS NOT NULL;
         """, ct);
 
     private async Task RefreshTitleAsync(string key, CancellationToken ct)

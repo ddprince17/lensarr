@@ -37,6 +37,7 @@ First-run setup accepts the chosen username and password and signs in the new ad
 | GET `/people?days=30` | Signed in | Bounded authorized profiles; same controls as `/people/browse` |
 | GET `/people/browse` | Signed in | Search and filter authorized people before paging; controls described below |
 | GET `/people/choices` | Admin | Bounded searchable profile labels for account linking; no playback aggregation |
+| GET `/people/duplicates` | Admin | Cursor-paged shared-email profile pairs from indexed metadata; accepts `search`, `cursor`, `pageSize` |
 | GET `/people/{id}/activity` | Admin or linked person | Period summary, paged selected watches, reconciled media-server contributions and retained request counts |
 | GET `/status` | Signed in | Operation and connection status; detailed errors restricted to admins |
 | POST `/sync` | Admin | Queue a full catalog/incremental history refresh; 202 accepted |
@@ -72,7 +73,8 @@ People responses omit unidentified, unused account stubs while retaining their d
 | POST `/connections/plex/setup/{id}/server` | `{serverId}`; find a reachable advertised address, verify server identity and return libraries |
 | DELETE `/connections/plex/setup/{id}` | Discard temporary authorization credentials; idempotent |
 | PUT `/people/{id}` | Name/email/report preferences and explicitly confirmed library access |
-| POST `/people/{id}/merge` | `{targetPersonId}`; reviewed canonical person merge |
+| POST `/people/{id}/merge` | `{targetPersonId,matchingEmail?}`; atomic reviewed merge; rechecks a supplied shared email before combining |
+| POST `/people/duplicates/{id}/keep-separate` | `{targetPersonId,email}`; rechecks the shared email and remembers a separate-person decision |
 | PUT `/external-users/{id}/person` | `{personId}`; reviewed external account link |
 | GET `/external-users` | Cursor-paged searchable external account choices with canonical profile destinations |
 | GET `/accounts` | Cursor-paged redacted local accounts |
@@ -80,6 +82,8 @@ People responses omit unidentified, unused account stubs while retaining their d
 | GET `/audit` | Cursor-paged searchable audit records |
 
 These routes require admin authorization. Library entitlements use `connectionId:libraryId`; an explicitly configured `*` grants report access to all libraries.
+
+Duplicate suggestions compare valid normalized emails on profiles and canonical linked accounts; a match is a review suggestion, not proof of identity across independent services. The merge destination retains its personal settings, consent and entitlements. Account links and retained aliases update in the same transaction as the audit record. Merged profiles or changed shared emails produce 409; refresh suggestions before reviewing again. Keep-separate decisions and explicit account adjustments survive imports. Moving a person's final account through the link route retains the empty source as a merge alias.
 
 Connection `name` is optional and nullable. Blank names receive the first available platform name (`Plex`, `Plex 2`, …), reserving names case-insensitively even for disabled connections. Updates exclude their own connection ID; custom names are trimmed and preserved.
 

@@ -451,6 +451,7 @@ public sealed class WebApplicationTests
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync/runs/example")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/connections")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/external-users")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/people/duplicates")).StatusCode);
         using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new
         {
         }, await CsrfAsync(viewer));
@@ -672,6 +673,34 @@ public sealed class WebApplicationTests
             using var response = await admin.GetAsync("/api/v1/people/browse?" + query);
             Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
         }
+    }
+
+    [TestMethod]
+    public async Task DuplicateProfileRoutesUseBoundedAdminQueriesAndValidateReviewedChanges()
+    {
+        var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/duplicates?pageSize=12");
+        Assert.AreEqual(12, result.GetProperty("pageSize").GetInt32());
+        Assert.IsFalse(result.TryGetProperty("total", out _));
+        foreach (var query in new[] { "cursor=invalid", "pageSize=101", "search=" + new string('x', 301) })
+        {
+            using var response = await admin.GetAsync("/api/v1/people/duplicates?" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, query);
+        }
+        using var csrf = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam", email = "alex@example.test" }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, csrf.StatusCode);
+        using var stale = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam", email = "alex@example.test" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var missing = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "demo-sam" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missing.StatusCode);
+        using var empty = await SendAsync(admin, "/api/v1/people/duplicates/demo-alex/keep-separate", HttpMethod.Post,
+            new { targetPersonId = "", email = "same@example.test" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, empty.StatusCode);
+        using var emptyTarget = await SendAsync(admin, "/api/v1/people/demo-alex/merge", HttpMethod.Post,
+            new { targetPersonId = "" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, emptyTarget.StatusCode);
     }
 
     [TestMethod]

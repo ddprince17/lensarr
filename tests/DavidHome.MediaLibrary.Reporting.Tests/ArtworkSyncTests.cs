@@ -50,7 +50,7 @@ public sealed class ArtworkSyncTests
         Assert.IsTrue(poster.EndsWith(snapshot.Titles[0].Sources[0].PosterImage!.Hash));
         Assert.IsFalse(poster.Contains("local.test"));
         var accounts = fixture.CurrentPerson;
-        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Cleanup, fixture.Queries)
+        var people = new PeopleController(fixture.Gate, fixture.Store, accounts, fixture.Cleanup, fixture.Queries, fixture.Duplicates)
         {
             ControllerContext = new() { HttpContext = context }
         };

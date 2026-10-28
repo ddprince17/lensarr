@@ -132,10 +132,7 @@ module.exports = async function verifyPersonAccounts(page, artifactPath) {
       const restored = await page.request.put(origin + `/api/v1/external-users/${candidate.id}/person`, { headers, data: { personId: originalPersonId, previousPersonId: current.personId } });
       expect(restored.ok()).toBe(true);
     }
-    if (separatePersonId) {
-      const merged = await page.request.post(origin + `/api/v1/people/${separatePersonId}/merge`, { headers, data: { targetPersonId: originalPersonId } });
-      expect(merged.ok()).toBe(true);
-    }
+    // Moving the separate profile's final account retains it as a merge alias.
     await page.reload();
   }
 };

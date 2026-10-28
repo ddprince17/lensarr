@@ -36,8 +36,19 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         {
             return;
         }
-        await _store.CommitAsync([ModelJson.Change(user with { PersonId = person.Id }),
-            ModelJson.Change(Audit(actor, "account.linked", user.Name + " → " + person.Name))], ct).ConfigureAwait(false);
+        var sourceId = Identity.PersonId(user.PersonId, people);
+        var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
+        var changes = new List<StoredChange>
+        {
+            ModelJson.Change(user with { PersonId = person.Id, PersonLinkOverridden = true }),
+            ModelJson.Change(Audit(actor, "account.linked", user.Name + " → " + person.Name))
+        };
+        if (people.TryGetValue(sourceId, out var source) &&
+            !accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == sourceId))
+        {
+            changes.Add(ModelJson.Change(source with { MergedIntoId = person.Id }));
+        }
+        await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
     /// <summary>Detaches an account into a separate profile while retaining at least one linked account on the current profile.</summary>
@@ -65,8 +76,17 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
             throw new ReportingException("A profile must keep at least one linked account. Link another account before unlinking this one.", 409);
         }
         var separate = new Person { Name = string.IsNullOrWhiteSpace(user.Name) ? "Account " + user.ExternalId : user.Name, Email = user.Email };
-        await _store.CommitAsync([ModelJson.Change(separate), ModelJson.Change(user with { PersonId = separate.Id }),
-            ModelJson.Change(Audit(actor, "account.unlinked", user.Name + " detached from " + people[personId].Name))], ct).ConfigureAwait(false);
+        var changes = new List<StoredChange>
+        {
+            ModelJson.Change(separate), ModelJson.Change(user with { PersonId = separate.Id, PersonLinkOverridden = true }),
+            ModelJson.Change(Audit(actor, "account.unlinked", user.Name + " detached from " + people[personId].Name))
+        };
+        if (PersonEmail.Normalize(user.Email) is { } email && (PersonEmail.Normalize(people[personId].Email) == email ||
+            accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId && PersonEmail.Normalize(account.Email) == email)))
+        {
+            changes.Add(ModelJson.Change(PersonDuplicateService.Decision(personId, separate.Id, email, actor)));
+        }
+        await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return separate;
     }
 

@@ -7,12 +7,14 @@ import { periodPicker } from '../templates/period-picker';
 import '../components/listing-pagination';
 import '../components/people-toolbar';
 import '../components/person-card';
+import '../components/people-duplicates';
 
 export class PeoplePage extends ControllerView<PeopleController> {
   render() {
     const s = this.controller.state;
     const listing = this.controller.listing.state;
     return html`${heading(this.workspace.admin ? 'The people behind the plays' : 'Your viewing story', 'Watch time, favourite titles, and activity across linked platforms.', periodPicker(this.workspace))}
+      ${this.workspace.admin ? html`<people-duplicates .controller=${this.controller.duplicates} .revision=${this.revision}></people-duplicates>` : ''}
       <people-toolbar .controller=${this.controller} .revision=${this.revision}></people-toolbar>
       <section class="people-results" aria-label="People" aria-busy=${listing.loading}>
         ${

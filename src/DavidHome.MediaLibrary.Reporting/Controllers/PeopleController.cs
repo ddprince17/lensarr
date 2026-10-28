@@ -15,6 +15,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 /// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="queries">Indexed bounded reporting queries.</param>
+/// <param name="duplicates">Reviewed profile merges and retained aliases.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/people")]
 public sealed class PeopleController(
@@ -22,12 +23,13 @@ public sealed class PeopleController(
     IReportingStore store,
     CurrentPersonService accounts,
     CleanupService cleanup,
-    IReportingQueries queries) : ReportingControllerBase
+    IReportingQueries queries, PersonDuplicateService duplicates) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
+    private readonly PersonDuplicateService _duplicates = duplicates ?? throw new ArgumentNullException(nameof(duplicates));
 
     /// <summary>Returns the same authorized bounded directory as the browse route.</summary>
     [HttpGet]
@@ -122,17 +124,7 @@ public sealed class PeopleController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> MergePeopleAsync([FromRoute] string id, [FromBody] MergeInput input, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct);
-        var store = _store;
-        var person = await store.ReadAsync<Person>(id, ct) ?? throw new ReportingException("Person not found.", 404);
-        var target = await store.ReadAsync<Person>(input.TargetPersonId, ct) ?? throw new ReportingException("Target person not found.", 404);
-        if (person.Id == target.Id || person.MergedIntoId is not null || target.MergedIntoId is not null)
-        {
-            throw new ReportingException("Choose two distinct, unmerged people.");
-        }
-        person.MergedIntoId = target.Id;
-        await store.WriteAsync(person, ct);
-        await _cleanup.AuditAsync(Actor, "person.merged", person.Name + " → " + target.Name, ct);
+        await _duplicates.MergeAsync(id, input.TargetPersonId, input.MatchingEmail, Actor, ct);
         return Ok();
     }
 }

@@ -20,6 +20,7 @@ public static class SqliteServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));
         services.AddSingleton<IReportingQueries>(_ => new SqliteReportingQueries(path));
+        services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
         return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>()));
     }

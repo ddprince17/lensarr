@@ -193,6 +193,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var id = Identity.For(c.Id, evt.ExternalUserId);
             users.TryAdd(id, new ExternalUser { Id = id, ConnectionId = c.Id, ExternalId = evt.ExternalUserId, Name = "Account " + evt.ExternalUserId, IdentityResolved = false });
         }
+        var matching = new ImportedPersonMatching(await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false), existingUsers.Values, people, users.Values);
         foreach (var user in users.Values)
         {
             if (string.IsNullOrWhiteSpace(user.Name))
@@ -203,7 +204,9 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var existing = existingUsers.GetValueOrDefault(user.Id);
             var linked = c.MediaServerConnectionId is not null && user.MediaServerUserId is not null
                 ? existingUsers.Values.FirstOrDefault(x => x.ConnectionId == c.MediaServerConnectionId && x.ExternalId == user.MediaServerUserId) : null;
-            user.PersonId = existing?.PersonId ?? linked?.PersonId ?? Identity.For("person", user.Id);
+            user.Email = string.IsNullOrWhiteSpace(user.Email) ? existing?.Email : user.Email;
+            user.PersonLinkOverridden = existing?.PersonLinkOverridden ?? false;
+            user.PersonId = existing?.PersonId ?? linked?.PersonId ?? matching.Match(user) ?? Identity.For("person", user.Id);
             // A history stub must not replace names or membership information from a prior import.
             if (!user.IdentityResolved && existing is not null && !string.IsNullOrWhiteSpace(existing.Name))
             {
@@ -232,6 +235,9 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             }
             changes.Add(ModelJson.Change(user));
         }
+        matching.Reconcile(existingUsers.Values.Where(user => !users.ContainsKey(user.Id)).Concat(users.Values), people,
+            await _store.ReadAllAsync<PersonDuplicateDecision>(ct).ConfigureAwait(false), changes, run.RequestedBy);
+        newPeople.RemoveWhere(id => people[id].MergedIntoId is not null);
         changes.AddRange(snapshot.Events.Select(ModelJson.Change));
         changes.AddRange(snapshot.Counters.Select(ModelJson.Change));
         changes.AddRange(snapshot.Requests.Select(ModelJson.Change));

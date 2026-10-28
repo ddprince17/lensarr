@@ -17,7 +17,6 @@ export interface PeopleState {
   activityLoading: boolean;
   activityError: string;
   formPerson: Person | null;
-  mergeTarget: string;
   accountDirectory: LinkableAccount[];
   accountsLoading: boolean;
   accountsError: string;

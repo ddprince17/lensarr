@@ -1,5 +1,9 @@
 # Development validation
 
+The shared-email identity update was validated on **2026-10-27**, with .NET SDK 10.0.113 on Linux AMD64. The full run passes **500 MSTest cases**, including the host/API checks and all three Chrome workflows; one unrelated opt-in GitVersion history fixture was skipped. **19 Node checks** pass for people/duplicate review, shared pagination and Lit minification. The production frontend build, strict TypeScript and organization checks pass; generated assets remain minified and content-hashed.
+
+New coverage exercises Plex/Tautulli matching in both import orders, late-arriving emails repairing existing profiles, normalized addresses, independent/managed/ambiguous identities, preserved administrator preferences and Identity person links, manual unlink and keep-separate decisions surviving later imports, bounded/searchable duplicate metadata, stale-email rejection, atomic failure handling, admin authorization and CSRF. The Chrome review fixture covers retry, search with no-result recovery, paging, destination selection, combine/keep-separate actions, stale review errors, the single Linked accounts editor and light/dark desktop/mobile layouts. Tests use isolated demo data or fake providers; no real provider, live account, email or media deletion is involved.
+
 Validated on 2026-10-21 with .NET SDK 10.0.112 / runtime 10.0.12, Node.js 24.18.0, and Google Chrome on Linux AMD64.
 
 The People redesign passes **408 backend MSTest cases**, **16 published-host API/asset checks**, and a dedicated production Chrome workflow. One opt-in GitVersion fixture was skipped. All **37 Node regressions** pass. Release build/publish, strict TypeScript, production minification, formatting and organization pass for 290 C# and 159 TypeScript files. Current JS/CSS total 227,421 bytes; published Gzip/Brotli assets decode to the originals and source maps are absent.

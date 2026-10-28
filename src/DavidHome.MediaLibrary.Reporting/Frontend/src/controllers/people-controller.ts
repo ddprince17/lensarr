@@ -8,6 +8,7 @@ import { PagedListing } from './paged-listing';
 import type { PersonActivity } from '../models/person-activity';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { FeatureController } from './feature-controller';
+import { PeopleDuplicatesController } from './people-duplicates-controller';
 
 import type { Person } from '../models/person';
 import { api } from '../services/api-client';
@@ -15,6 +16,7 @@ export class PeopleController extends FeatureController<PeopleState> {
   readonly accountListing: PagedListing<LinkableAccount>;
   readonly listing: PagedListing<Person>;
   readonly activityListing: PagedListing<PersonWatchActivity>;
+  readonly duplicates: PeopleDuplicatesController;
   private activityEpoch = 0;
   constructor(workspace: WorkspaceHost) {
     super(workspace, {
@@ -33,7 +35,6 @@ export class PeopleController extends FeatureController<PeopleState> {
       activityLoading: false,
       activityError: '',
       formPerson: null,
-      mergeTarget: '',
       accountDirectory: [],
       accountsLoading: false,
       accountsError: '',
@@ -70,14 +71,19 @@ export class PeopleController extends FeatureController<PeopleState> {
         this.state.activityReport = (page as typeof page & { report: PersonActivity }).report;
       },
     );
+    this.duplicates = new PeopleDuplicatesController(workspace, async () => {
+      this.listing.reset();
+      await this.loadResults();
+    });
   }
   async load() {
-    await this.loadResults();
+    await Promise.all([this.loadResults(), this.duplicates.load()]);
   }
   override hostDisconnected(): void {
     this.cancelBrowse();
     this.cancelActivity();
     this.cancelAccountDirectory();
+    this.duplicates.listing.cancel();
   }
   cancelBrowse(): void {
     this.listing.cancel();
@@ -118,7 +124,6 @@ export class PeopleController extends FeatureController<PeopleState> {
   }
   async managePerson(person: Person): Promise<void> {
     this.state.formPerson = structuredClone(person);
-    this.state.mergeTarget = '';
     await this.workspace.openModal('person');
   }
   async showActivity(person: Person): Promise<void> {
@@ -190,12 +195,5 @@ export class PeopleController extends FeatureController<PeopleState> {
         accounts: this.state.formPerson.accounts.filter((account) => account.id !== a.id),
       };
     await Promise.all([this.load(), this.loadAccountDirectory()]);
-  }
-  async mergeProfile(p: Person): Promise<void> {
-    await api(`/people/${p.id}/merge`, 'POST', {
-      targetPersonId: this.state.mergeTarget,
-    });
-    this.workspace.modal = null;
-    await this.workspace.loadPage();
   }
 }

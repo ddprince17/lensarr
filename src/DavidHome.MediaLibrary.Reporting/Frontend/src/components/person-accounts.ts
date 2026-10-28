@@ -138,6 +138,10 @@ export class PersonAccounts extends ControllerView<PeopleController> {
     const canUnlink = person.accounts.length > 1;
     return html`<div class="report-section">
       <h3>Linked accounts</h3>
+      <p class="field-help">
+        Link accounts belonging to this person. Moving the last account from another profile
+        combines that profile with this one.
+      </p>
       ${
         person.accounts.length
           ? person.accounts.map(

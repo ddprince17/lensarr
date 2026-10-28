@@ -16,6 +16,8 @@ internal sealed class TestFixture : IAsyncDisposable
     internal string DatabasePath => Path.Combine(path, "tests.db");
     public SqliteDocumentListing Listings { get; }
     public SqliteReportingQueries Queries { get; }
+    public SqlitePersonDuplicateQueries DuplicateQueries { get; }
+    public PersonDuplicateService Duplicates { get; }
     public SqliteReportingStore Store { get; }
     public OperationGate Gate { get; } = new();
     private IdentityFixture? identity;
@@ -49,8 +51,10 @@ internal sealed class TestFixture : IAsyncDisposable
     {
         Listings = new SqliteDocumentListing(Path.Combine(path, "tests.db"));
         Queries = new SqliteReportingQueries(Path.Combine(path, "tests.db"));
+        DuplicateQueries = new SqlitePersonDuplicateQueries(Path.Combine(path, "tests.db"));
         Store = new SqliteReportingStore(Path.Combine(path, "tests.db"));
         Catalog = new CatalogService(Store);
+        Duplicates = new PersonDuplicateService(Store, Gate);
         var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);

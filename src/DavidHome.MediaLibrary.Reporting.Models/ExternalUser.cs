@@ -9,6 +9,8 @@ public record ExternalUser : Entity
     public string ExternalId { get; set; } = "";
     /// <summary>The canonical person identifier, resolved through reviewed merge links.</summary>
     public string PersonId { get; set; } = "";
+    /// <summary>Whether an administrator explicitly moved or detached this account, preventing automatic re-merging.</summary>
+    public bool PersonLinkOverridden { get; set; }
     /// <summary>The display name shown to the administrator or recipient.</summary>
     public string Name { get; set; } = "";
     /// <summary>The reviewed or provider-reported email address; reports require an explicit recipient mapping.</summary>

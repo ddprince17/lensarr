@@ -69,6 +69,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             _logger?.LogInformation("Reporting indexes are ready.");
         }
         await ReportingDb.ExecuteAsync(connection, transaction, "PRAGMA user_version=2", cancellationToken).ConfigureAwait(false);
+        await new ReportingProjection(connection, transaction).RebuildPersonEmailsAsync(cancellationToken).ConfigureAwait(false);
         transaction.Commit();
     }
 

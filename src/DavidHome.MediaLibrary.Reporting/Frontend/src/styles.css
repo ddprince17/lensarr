@@ -24,6 +24,130 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 }
+.people-duplicates {
+  margin-bottom: 24px;
+}
+.people-duplicates > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  cursor: pointer;
+}
+.people-duplicates > summary > span:first-child {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.people-duplicates > summary .muted {
+  font-size: 12px;
+}
+.duplicate-summary-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.people-duplicates[open] .duplicate-summary-action .icon {
+  transform: rotate(180deg);
+}
+.duplicate-results {
+  padding: 0 24px 8px;
+}
+.duplicate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+.duplicate-identities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  min-width: 0;
+  flex: 1;
+}
+.duplicate-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.duplicate-person > div {
+  min-width: 0;
+}
+.duplicate-email {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.duplicate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.duplicate-profile-choices {
+  border: 0;
+  padding: 0;
+  margin: 24px 0 16px;
+  min-width: 0;
+}
+.duplicate-profile-choices legend {
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.duplicate-profile-choice {
+  display: grid;
+  grid-template-columns: 16px 40px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.duplicate-profile-choice.selected {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+.duplicate-profile-choice input {
+  width: 16px;
+  height: 16px;
+  margin: 4px 0 0;
+  padding: 0;
+  accent-color: var(--green);
+}
+.duplicate-choice-details {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .people-duplicates > summary {
+    padding: 18px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .duplicate-results {
+    padding: 0 18px 8px;
+  }
+  .duplicate-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .duplicate-identities {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 * {
   box-sizing: border-box;
 }

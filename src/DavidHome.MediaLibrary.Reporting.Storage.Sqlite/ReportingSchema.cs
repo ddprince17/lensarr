@@ -19,6 +19,8 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_counter_user ON documents(
             json_extract(json,'$.connectionId'),json_extract(json,'$.externalUserId')) WHERE type='UsageCounter';
         CREATE INDEX IF NOT EXISTS reporting_account_person ON documents(json_extract(json,'$.personId'),id) WHERE type='ExternalUser';
+        CREATE INDEX IF NOT EXISTS reporting_duplicate_decision ON documents(json_extract(json,'$.email'),json_extract(json,'$.firstPersonId'),json_extract(json,'$.secondPersonId')) WHERE type='PersonDuplicateDecision';
+        CREATE TABLE IF NOT EXISTS reporting_person_emails(email TEXT NOT NULL,person TEXT NOT NULL,PRIMARY KEY(email,person));
         CREATE INDEX IF NOT EXISTS reporting_keep_item ON documents(json_extract(json,'$.itemKey'),json_extract(json,'$.status')) WHERE type='KeepRequest';
         CREATE INDEX IF NOT EXISTS reporting_sync_seek ON documents(julianday(json_extract(json,'$.queuedAt')) DESC,id) WHERE type='SyncRun';
         CREATE INDEX IF NOT EXISTS reporting_sync_filter ON documents(json_extract(json,'$.connectionId'),json_extract(json,'$.status'),julianday(json_extract(json,'$.queuedAt')) DESC,id) WHERE type='SyncRun';

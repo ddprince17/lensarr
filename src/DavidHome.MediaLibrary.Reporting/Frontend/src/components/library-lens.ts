@@ -171,7 +171,16 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
 
   async poll(): Promise<void> {
     try {
+      const previousSync = this.status?.lastSuccessfulSync;
       this.status = await this.workspaceService.readStatus();
+      if (
+        this.page === 'people' &&
+        this.admin &&
+        previousSync !== this.status.lastSuccessfulSync &&
+        !this.people.duplicates.listing.state.loading
+      ) {
+        void this.people.duplicates.load();
+      }
       if (this.page === 'sync' && !this.synchronization.listing.state.loading) {
         await this.synchronization.load();
       }
@@ -382,6 +391,13 @@ export class LibraryLens extends LightDomElement implements WorkspaceHost {
           .controller=${this.people}
           .revision=${revision}
         ></person-activity-detail>`;
+        break;
+      case 'personDuplicate':
+        heading = 'Review matching profiles';
+        content = html`<person-duplicate-review
+          .controller=${this.people.duplicates}
+          .revision=${revision}
+        ></person-duplicate-review>`;
         break;
       case 'account':
         heading = 'Local account';

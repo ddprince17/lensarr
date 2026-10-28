@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CleanupService>();
         services.AddScoped<ReportService>();
         services.AddScoped<PersonAccountService>();
+        services.AddScoped<PersonDuplicateService>();
         return services;
     }
 }

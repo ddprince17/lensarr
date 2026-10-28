@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DavidHome.MediaLibrary.Reporting.Models;
+using DavidHome.MediaLibrary.Reporting.Core;
 using Microsoft.Data.Sqlite;
 
 namespace DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
@@ -8,8 +9,11 @@ internal static class ReportingDb
 {
     // Large GROUP BY / materialized query intermediates may spill to temporary files.
     // Keep their page cache small instead of turning retained history into a process-wide memory cache.
-    internal static Task ConfigureAsync(SqliteConnection connection, CancellationToken ct) => ExecuteAsync(connection, null,
-        "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;", ct);
+    internal static Task ConfigureAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        connection.CreateFunction<string?, string?>("reporting_email", PersonEmail.Normalize, isDeterministic: true);
+        return ExecuteAsync(connection, null, "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;", ct);
+    }
 
     internal static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         params (string Name, object? Value)[] parameters)

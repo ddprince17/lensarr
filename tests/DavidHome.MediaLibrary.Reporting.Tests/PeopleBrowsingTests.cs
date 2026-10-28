@@ -155,7 +155,7 @@ public sealed class PeopleBrowsingTests
 
     private static PeopleController Controller(TestFixture fixture, string role = "admin") =>
         new(fixture.Gate, fixture.Store, fixture.CurrentPerson,
-            fixture.Cleanup, fixture.Queries)
+            fixture.Cleanup, fixture.Queries, fixture.Duplicates)
         {
             ControllerContext = new ControllerContext
             {

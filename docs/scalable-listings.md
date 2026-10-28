@@ -8,6 +8,8 @@ Listings use bounded keyset queries and one look-ahead row. An opaque cursor car
 
 The local-account directory queries ASP.NET Core Identity's EF Core user and role tables in its separate SQLite database. It uses bounded username/ID cursors protected by ASP.NET Core Data Protection, selects safe account fields only and reads at most one page plus one look-ahead account. Credentials, security stamps and tokens are never included in account-directory responses.
 
+Duplicate-profile suggestions use a derived email/person index built from valid normalized profile and canonical account emails. SQLite selects one unresolved partner for each matching profile, excludes reviewed keep-separate pairs, and returns one page plus one look-ahead row. Search and paging read metadata only; they do not read raw watches or calculate viewing totals. The index updates with account/profile transactions and is rebuilt from metadata at startup, including for existing databases. Merges retain profile aliases and update canonical account ownership atomically so subsequent metric reads use the existing deduplication rules.
+
 Visual treatment follows the existing quiet green workspace: compact controls above the results and a shared, accessible footer. Loading retains context, disables navigation while a request is pending, and exposes an accessible status. Empty and failed pages provide explicit recovery. Searchable selection controls keep their existing dropdown interaction while fetching bounded result pages.
 
 The cleanup browsing index is advisory. Creating, approving and executing a deletion still revalidates current metadata, playback evidence, preservation rules and file inventories through the existing safety workflow.
