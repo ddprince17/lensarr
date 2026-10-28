@@ -168,10 +168,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
           SELECT *,row_number() OVER(PARTITION BY connection,external ORDER BY priority DESC,account DESC) rank FROM aliases
         ) WHERE rank=1;
         """, ct).ConfigureAwait(false);
-        await RebuildPersonEmailsAsync(ct).ConfigureAwait(false);
+        await RebuildPersonMatchesAsync(ct).ConfigureAwait(false);
     }
 
-    internal Task RebuildPersonEmailsAsync(CancellationToken ct) => ReportingDb.ExecuteAsync(connection, transaction, """
+    internal Task RebuildPersonMatchesAsync(CancellationToken ct) => ReportingDb.ExecuteAsync(connection, transaction, """
         DELETE FROM reporting_person_emails;
         INSERT OR IGNORE INTO reporting_person_emails(email,person)
         SELECT reporting_email(json_extract(json,'$.email')),id FROM documents
@@ -181,6 +181,16 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
         JOIN documents p ON p.type='Person' AND p.id=a.person
         WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(u.json,'$.email')) IS NOT NULL;
+        DELETE FROM reporting_person_names;
+        INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
+        SELECT reporting_username(json_extract(json,'$.name')),json_extract(json,'$.name'),id FROM documents
+        WHERE type='Person' AND json_extract(json,'$.mergedIntoId') IS NULL AND reporting_username(json_extract(json,'$.name')) IS NOT NULL;
+        INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
+        SELECT reporting_username(json_extract(u.json,'$.name')),json_extract(u.json,'$.name'),a.person FROM reporting_accounts a
+        JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
+        JOIN documents p ON p.type='Person' AND p.id=a.person
+        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND json_extract(u.json,'$.identityResolved')=1
+          AND reporting_username(json_extract(u.json,'$.name')) IS NOT NULL;
         """, ct);
 
     private async Task RefreshTitleAsync(string key, CancellationToken ct)

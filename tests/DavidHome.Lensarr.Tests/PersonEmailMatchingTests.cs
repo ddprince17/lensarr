@@ -178,6 +178,38 @@ public sealed class PersonEmailMatchingTests
         Assert.IsTrue((await fixture.Store.ReadAllAsync<ExternalUser>()).All(user => !user.PersonLinkOverridden));
     }
 
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task UsernameMatchesOnlySuggestAndDismissedPairsStaySeparateWhenEmailsArrive(bool dismiss)
+    {
+        await using var fixture = new TestFixture();
+        await SetupAsync(fixture);
+        fixture.Plex.Snapshot.Users[0].Name = "ddprince";
+        fixture.Plex.Snapshot.Users[0].Email = null;
+        fixture.Tautulli.Snapshot.Users[0].Name = "ddprince";
+        fixture.Tautulli.Snapshot.Users[0].Email = null;
+        await fixture.Sync.RefreshConnectionAsync("plex", "admin", default);
+        await fixture.Sync.RefreshConnectionAsync("tautulli", "admin", default);
+        await fixture.Sync.RefreshConnectionAsync("plex", "admin", default);
+        var suggestion = (await fixture.DuplicateQueries.ReadAsync(new())).Items.Single();
+        Assert.IsTrue(suggestion.Username!.Exact);
+        Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<Person>()).Count(person => person.MergedIntoId is null));
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action == "person.auto-merged"));
+
+        if (dismiss)
+        {
+            await fixture.Duplicates.KeepSeparateAsync(suggestion.First.Id, suggestion.Second.Id, null, "admin", default, suggestion.Username);
+            fixture.Plex.Snapshot.Users[0].Email = "alex@example.test";
+            fixture.Tautulli.Snapshot.Users[0].Email = "alex@example.test";
+        }
+        await fixture.Sync.RefreshConnectionAsync("plex", "admin", default);
+        await fixture.Sync.RefreshConnectionAsync("tautulli", "admin", default);
+
+        Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<Person>()).Count(person => person.MergedIntoId is null));
+        Assert.AreEqual(dismiss ? 0 : 1, (await fixture.DuplicateQueries.ReadAsync(new())).Items.Length);
+    }
+
     private static async Task SetupAsync(TestFixture fixture)
     {
         await fixture.InitializeAsync();

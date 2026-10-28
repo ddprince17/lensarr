@@ -38,7 +38,7 @@ export class PeopleDuplicatesController extends FeatureController<PeopleDuplicat
     const source = keep === match.first.id ? match.second.id : match.first.id;
     await api(`/people/${encodeURIComponent(source)}/merge`, 'POST', {
       targetPersonId: keep,
-      matchingEmail: match.email,
+      ...(match.username ? { matchingUsername: match.username } : { matchingEmail: match.email }),
     });
     this.workspace.modal = null;
     this.state.review = null;
@@ -49,7 +49,7 @@ export class PeopleDuplicatesController extends FeatureController<PeopleDuplicat
   async keepSeparate(match: PersonDuplicate): Promise<void> {
     await api(`/people/duplicates/${encodeURIComponent(match.first.id)}/keep-separate`, 'POST', {
       targetPersonId: match.second.id,
-      email: match.email,
+      ...(match.username ? { username: match.username } : { email: match.email }),
     });
     if (this.state.review === match) {
       this.workspace.modal = null;

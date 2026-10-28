@@ -810,6 +810,44 @@ public sealed class WebApplicationTests
     }
 
     [TestMethod]
+    public async Task UsernameDuplicateRoutesRevalidateEvidenceAndPersistDismissalsAndReviewedMerges()
+    {
+        using var store = new SqliteReportingStore(Path.Combine(dataPath, "demo.db"));
+        await store.WriteManyAsync([new Person { Id = "username-route-first", Name = "routeviewer" },
+            new Person { Id = "username-route-second", Name = "routeviewr" }]);
+        try
+        {
+            var result = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/duplicates?search=routeview");
+            var suggestion = result.GetProperty("items").EnumerateArray().Single();
+            var username = suggestion.GetProperty("username");
+            Assert.IsFalse(username.GetProperty("exact").GetBoolean());
+            var firstId = suggestion.GetProperty("first").GetProperty("id").GetString()!;
+            var secondId = suggestion.GetProperty("second").GetProperty("id").GetString()!;
+            using var invalid = await SendAsync(admin, "/api/v1/people/duplicates/" + firstId + "/keep-separate", HttpMethod.Post,
+                new { targetPersonId = secondId, username = new { first = "", second = "routeviewer", exact = false } }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+            using var stale = await SendAsync(admin, "/api/v1/people/" + firstId + "/merge", HttpMethod.Post,
+                new { targetPersonId = secondId, matchingUsername = new { first = "changedviewer", second = "routeviewer", exact = false } }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+            using var dismissed = await SendAsync(admin, "/api/v1/people/duplicates/" + firstId + "/keep-separate", HttpMethod.Post,
+                new { targetPersonId = secondId, username }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.OK, dismissed.StatusCode, await dismissed.Content.ReadAsStringAsync());
+            var remaining = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/duplicates?search=routeview");
+            Assert.AreEqual(0, remaining.GetProperty("items").GetArrayLength());
+            Assert.IsNull((await store.ReadAsync<Person>(firstId))!.MergedIntoId);
+            using var merged = await SendAsync(admin, "/api/v1/people/" + firstId + "/merge", HttpMethod.Post,
+                new { targetPersonId = secondId, matchingUsername = username }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.OK, merged.StatusCode, await merged.Content.ReadAsStringAsync());
+            Assert.AreEqual(secondId, (await store.ReadAsync<Person>(firstId))!.MergedIntoId);
+        }
+        finally
+        {
+            await store.CommitAsync([new StoredChange(nameof(Person), "username-route-first", null),
+                new StoredChange(nameof(Person), "username-route-second", null)]);
+        }
+    }
+
+    [TestMethod]
     public async Task ConsistentListingsBrowser()
     {
         if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")

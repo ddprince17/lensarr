@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DavidHome.Lensarr.Controllers;
 
-/// <summary>Administrator review of unresolved shared-email profile matches.</summary>
+/// <summary>Administrator review of unresolved email and username profile matches.</summary>
 /// <param name="queries">Indexed bounded duplicate metadata queries.</param>
 /// <param name="duplicates">Reviewed identity decisions serialized with imports.</param>
 [ApiVersion("1.0")]
@@ -27,15 +27,15 @@ public sealed class PeopleDuplicatesController(IPersonDuplicateQueries queries, 
     public async Task<IActionResult> ListAsync([FromQuery] ListingRequest request, CancellationToken ct) =>
         Ok(await _queries.ReadAsync(request, ct));
 
-    /// <summary>Keeps a reviewed shared-email pair separate across future imports.</summary>
+    /// <summary>Dismisses a reviewed pair and keeps it separate across future imports.</summary>
     /// <param name="id">One profile in the pair.</param>
-    /// <param name="input">The other profile and the expected shared email.</param>
+    /// <param name="input">The other profile and the expected matching email or usernames.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>An empty successful result.</returns>
     [HttpPost("{id}/keep-separate")]
     public async Task<IActionResult> KeepSeparateAsync([FromRoute] string id, [FromBody] KeepProfilesSeparateInput input, CancellationToken ct)
     {
-        await _duplicates.KeepSeparateAsync(id, input.TargetPersonId, input.Email, Actor, ct);
+        await _duplicates.KeepSeparateAsync(id, input.TargetPersonId, input.Email, Actor, ct, input.Username);
         return Ok();
     }
 }

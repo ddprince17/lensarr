@@ -81,11 +81,10 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
             ModelJson.Change(separate), ModelJson.Change(user with { PersonId = separate.Id, PersonLinkOverridden = true }),
             ModelJson.Change(Audit(actor, "account.unlinked", user.Name + " detached from " + people[personId].Name))
         };
-        if (PersonEmail.Normalize(user.Email) is { } email && (PersonEmail.Normalize(people[personId].Email) == email ||
-            accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId && PersonEmail.Normalize(account.Email) == email)))
-        {
-            changes.Add(ModelJson.Change(PersonDuplicateService.Decision(personId, separate.Id, email, actor)));
-        }
+        var email = PersonEmail.Normalize(user.Email);
+        var sharedEmail = email is not null && (PersonEmail.Normalize(people[personId].Email) == email ||
+            accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId && PersonEmail.Normalize(account.Email) == email));
+        changes.Add(ModelJson.Change(PersonDuplicateService.Decision(personId, separate.Id, sharedEmail ? email : null, actor)));
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return separate;
     }

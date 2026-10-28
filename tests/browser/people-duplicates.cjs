@@ -12,19 +12,28 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
       second: { id: `review-profile-target-${suffix}`, name: `Viewer ${suffix} Plex`, email, providers: ['plex', 'tautulli'], reportEnabled: true, libraryAccessConfirmed: true }
     };
   });
+  const usernameMatch = { first: 'ddprince', second: 'ddprince', exact: true };
+  const similarMatch = { first: 'mediawatchr', second: 'mediawatcher', exact: false };
+  for (const [index, username] of [usernameMatch, similarMatch,
+    { first: 'film.collector.with.a.long.username', second: 'film.collector.with.a.long.usernmae', exact: false }].entries()) {
+    matches[index] = { ...matches[index], email: null, username,
+      first: { ...matches[index].first, name: username.first, email: null },
+      second: { ...matches[index].second, name: username.second }
+    };
+  }
   const reviewed = [], dismissed = [];
   let failList = true, failMerge = false;
   const browse = async route => {
     if (failList) return route.fulfill({ status: 503, json: { error: 'Matches temporarily unavailable.' } });
     const query = new URL(route.request().url()).searchParams;
     const search = (query.get('search') || '').trim().toLowerCase();
-    const filtered = matches.filter(match => [match.email, match.first.name, match.second.name].some(value => value.toLowerCase().includes(search)));
+    const filtered = matches.filter(match => [match.email, match.first.name, match.second.name].some(value => value?.toLowerCase().includes(search)));
     const offset = Number(query.get('cursor') || 0), size = Number(query.get('pageSize') || 12);
     await route.fulfill({ json: { items: filtered.slice(offset, offset + size), pageSize: size,
       hasMore: offset + size < filtered.length, nextCursor: offset + size < filtered.length ? String(offset + size) : null } });
   };
   const merge = async route => {
-    if (failMerge) return route.fulfill({ status: 409, json: { error: 'The shared email changed. Refresh the matches and review them again.' } });
+    if (failMerge) return route.fulfill({ status: 409, json: { error: 'The matching usernames changed. Refresh the matches and review them again.' } });
     const sourceId = new URL(route.request().url()).pathname.split('/').at(-2);
     const input = route.request().postDataJSON();
     reviewed.push({ sourceId, ...input });
@@ -34,7 +43,8 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
   const separate = async route => {
     const input = route.request().postDataJSON();
     dismissed.push(input);
-    matches = matches.filter(match => match.email !== input.email);
+    const sourceId = new URL(route.request().url()).pathname.split('/').at(-2);
+    matches = matches.filter(match => match.first.id !== sourceId || match.second.id !== input.targetPersonId);
     await route.fulfill({ json: {} });
   };
   await page.route('**/api/v1/people/duplicates?*', browse);
@@ -53,7 +63,10 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
     await expect(rows).toHaveCount(12);
     await expect(panel).not.toHaveAttribute('open');
     await panel.locator('summary').click();
-    await expect(rows.first()).toContainText('Shared email: viewer00@example.test');
+    await expect(rows.first()).toContainText('Same username: ddprince');
+    await expect(rows.nth(1)).toContainText('Similar usernames: mediawatchr and mediawatcher');
+    await expect(rows.nth(3)).toContainText('Shared email: viewer03@example.test');
+    expect(reviewed).toHaveLength(0);
     await paging.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Viewer 12');
@@ -77,6 +90,7 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
     await page.screenshot({ path: path.join(artifactPath, 'people-duplicate-suggestions.png'), animations: 'disabled' });
     await rows.first().getByRole('button', { name: 'Review profiles', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: 'Review matching profiles', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('Same username: ddprince');
     await expect(dialog).toContainText('The selected profile keeps its name, email');
     await expect(dialog.getByRole('radio').first()).toBeChecked();
     const sourceChoice = dialog.locator('input[value="review-profile-source-00"]');
@@ -85,20 +99,26 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
     await page.screenshot({ path: path.join(artifactPath, 'people-duplicate-review.png') });
     await dialog.getByRole('button', { name: 'Combine profiles', exact: true }).click();
     await expect(dialog).not.toBeVisible();
-    expect(reviewed).toEqual([{ sourceId: 'review-profile-target-00', targetPersonId: 'review-profile-source-00', matchingEmail: 'viewer00@example.test' }]);
+    expect(reviewed).toEqual([{ sourceId: 'review-profile-target-00', targetPersonId: 'review-profile-source-00', matchingUsername: usernameMatch }]);
     await expect(rows).toHaveCount(12);
 
     await rows.first().getByRole('button', { name: 'Review profiles', exact: true }).click();
     failMerge = true;
     await dialog.getByRole('button', { name: 'Combine profiles', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toContainText('The shared email changed.');
+    await expect(dialog.getByRole('alert')).toContainText('The matching usernames changed.');
     await expect(dialog.getByRole('radio').first()).toBeChecked();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     failMerge = false;
     await panel.getByRole('button', { name: 'Refresh matches', exact: true }).click();
-    await rows.first().getByRole('button', { name: 'Keep separate', exact: true }).click();
+    await rows.first().getByRole('button', { name: 'Dismiss suggestion', exact: true }).click();
     await expect(rows).toHaveCount(11);
-    expect(dismissed).toEqual([{ targetPersonId: 'review-profile-target-01', email: 'viewer01@example.test' }]);
+    expect(dismissed).toEqual([{ targetPersonId: 'review-profile-target-01', username: similarMatch }]);
+    await page.reload();
+    await expect(panel).toBeVisible();
+    await panel.locator('summary').click();
+    await expect(rows).toHaveCount(11);
+    await expect(panel).not.toContainText('mediawatchr');
+    expect(reviewed).toHaveLength(1);
 
     await page.getByLabel('Theme', { exact: true }).selectOption('dark');
     await page.setViewportSize({ width: 320, height: 844 });

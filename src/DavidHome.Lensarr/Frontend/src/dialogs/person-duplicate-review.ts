@@ -2,14 +2,18 @@ import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { PeopleDuplicatesController } from '../controllers/people-duplicates-controller';
 import { titleCase } from '../utils/formatting';
+import { personDuplicateReason } from '../templates/person-duplicate-reason';
 
 export class PersonDuplicateReview extends ControllerView<PeopleDuplicatesController> {
   render() {
     const state = this.controller.state;
     const match = state.review;
     if (!match) return nothing;
-    return html`<p class="subtitle">
-        Both profiles share ${match.email}. Confirm that they belong to the same person.
+    return html`<p class="duplicate-reason duplicate-review-reason">
+        ${personDuplicateReason(match)}
+      </p>
+      <p class="subtitle">
+        Confirm that these profiles belong to the same person before combining them.
       </p>
       <fieldset class="duplicate-profile-choices">
         <legend>Choose the profile to keep</legend>
@@ -59,9 +63,9 @@ export class PersonDuplicateReview extends ControllerView<PeopleDuplicatesContro
         <button
           class="button"
           ?disabled=${this.workspace.busy}
-          @click=${() => this.workspace.run(() => this.controller.keepSeparate(match), 'Profiles will stay separate.')}
+          @click=${() => this.workspace.run(() => this.controller.keepSeparate(match), 'Suggestion dismissed. Profiles will stay separate.')}
         >
-          Keep separate
+          Dismiss suggestion
         </button>
         <button
           class="button primary"
