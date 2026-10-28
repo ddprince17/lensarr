@@ -18,8 +18,8 @@ export class PreservationPage extends ControllerView<PreservationController> {
         <div>
           <h3 class="mb-1">Favourites have a place here</h3>
           <div class="subtitle">
-            Genres, ratings, tags, and collections can protect family films or other favourites.
-            OpenAI can suggest a rule for your review.
+            Genres, ratings, tags, and collections can protect family films or other favourites. AI
+            can suggest a rule for your review, using connected OpenAI or copy and paste.
           </div>
         </div>
       </div>

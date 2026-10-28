@@ -6,6 +6,11 @@ import { icon } from '../templates/icon';
 import { completeExpression, expressionText, ruleExpression } from '../utils/rule-expression';
 
 export class ProtectionForm extends ControllerView<PreservationController> {
+  override disconnectedCallback(): void {
+    this.controller.cancelPending();
+    super.disconnectedCallback();
+  }
+
   render() {
     const state = this.controller.state;
     const p = state.formProtection;
@@ -58,20 +63,33 @@ export class ProtectionForm extends ControllerView<PreservationController> {
                         <label for="rule-prompt">What should be kept?</label
                         ><textarea
                           id="rule-prompt"
+                          maxlength="2000"
                           placeholder="Preserve movies for children, especially animated ones."
                           .value=${state.rulePrompt}
                           @input=${(event: Event) => {
-                            state.rulePrompt = (event.target as HTMLTextAreaElement).value;
+                            this.controller.changeRulePrompt(
+                              (event.target as HTMLTextAreaElement).value,
+                            );
                           }}
                         ></textarea>
                       </div>
-                      <button
-                        class="button mb-5"
-                        ?disabled=${this.workspace.busy || !state.rulePrompt}
-                        @click=${() => this.workspace.run(() => this.controller.suggestRule())}
-                      >
-                        ${icon('sparkle')}Suggest a rule
-                      </button>
+                      <p class="field-help">
+                        Shares your request and available genres, tags, collections, ratings and
+                        library values. Viewing history, people, file paths and credentials are
+                        excluded.
+                      </p>
+                      <ai-assistance
+                        .controller=${this.controller.manual}
+                        .revision=${this.revision}
+                        .connected=${html`<button
+                            type="button"
+                            class="button mb-5"
+                            ?disabled=${this.workspace.busy || state.ruleAiLoading || state.rulePrompt.trim().length < 3}
+                            @click=${() => this.controller.suggestRule()}
+                          >
+                            ${icon('sparkle')}Suggest a rule</button
+                          >${state.ruleAiLoading ? html`<span class="field-help" role="status">Preparing a rule suggestion…</span><button type="button" class="button small" @click=${() => this.controller.cancelRuleSuggestions()}>Cancel suggestions</button>` : nothing}${state.ruleAiError ? html`<p class="error" role="alert">${state.ruleAiError}</p>` : nothing}`}
+                      ></ai-assistance>
                       ${state.ruleExplanation ? html`<div class="notice">${state.ruleExplanation}${state.ruleUnresolved.length ? html`<strong class="block mt-2">Needs review: ${state.ruleUnresolved.join(', ')}</strong>` : nothing}</div>` : nothing}`
                   : nothing
               }

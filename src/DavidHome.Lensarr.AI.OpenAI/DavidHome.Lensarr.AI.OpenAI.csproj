@@ -5,5 +5,6 @@
   <ItemGroup>
     <ProjectReference Include="../DavidHome.Lensarr.Models/DavidHome.Lensarr.Models.csproj" />
     <ProjectReference Include="../DavidHome.Lensarr.Contracts/DavidHome.Lensarr.Contracts.csproj" />
+    <ProjectReference Include="../DavidHome.Lensarr.Core/DavidHome.Lensarr.Core.csproj" />
   </ItemGroup>
 </Project>

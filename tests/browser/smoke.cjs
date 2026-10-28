@@ -14,6 +14,7 @@ const verifyPersonAccounts = require('./person-accounts.cjs');
 const verifyCleanupCandidates = require('./cleanup-candidates.cjs');
 const verifyPreservationRules = require('./preservation-rules.cjs');
 const verifyPreservationTitles = require('./preservation-titles.cjs');
+const verifyManualPreservationAi = require('./preservation-manual-ai.cjs');
 const verifyArtwork = require('./artwork.cjs');
 const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
@@ -81,6 +82,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
 
   await verifyPreservationRules(page, artifactPath);
   await verifyPreservationTitles(page, artifactPath);
+  await verifyManualPreservationAi(page);
   await page.getByRole('link', { name: /Library cleanup/ }).click();
   await expect(page.getByRole('heading', { name: 'Make room, thoughtfully' })).toBeVisible();
   await verifyCleanupCandidates(page, artifactPath);

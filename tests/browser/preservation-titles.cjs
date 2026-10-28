@@ -54,6 +54,7 @@ module.exports = async function verifyPreservationTitles(page, artifactPath) {
 
     await dialog.getByText('Suggest individual titles with AI', { exact: true }).click();
     await dialog.getByLabel('Which titles should be preserved?', { exact: true }).fill('Preserve movies for children, especially animated ones.');
+    await dialog.getByRole('button', { name: 'Use connected OpenAI', exact: true }).click();
     await dialog.getByRole('button', { name: 'Suggest titles', exact: true }).click();
     const proposals = dialog.getByRole('region', { name: 'AI title suggestions', exact: true });
     await expect(proposals).toContainText('3 suggested titles');

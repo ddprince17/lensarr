@@ -61,12 +61,45 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
         }
 
         var snapshot = await _catalog.ReadCatalogAsync(ct);
-        var candidates = snapshot.Titles.Select(title => new TitleSelectionCandidate(title.Key, title.Title, title.Kind, title.Year,
-            title.Genres, title.Tags, title.Collections, title.Ratings)).ToArray();
+        var candidates = Candidates(snapshot);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
         var draft = await _selector.SelectAsync(input.Prompt, candidates, settings, ct);
+        return Proposal(draft, snapshot);
+    }
+
+    /// <summary>Prepares bounded prompts covering the complete available catalog without a provider call.</summary>
+    /// <param name="input">The administrator's preservation request.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>Numbered portable prompts, their common fingerprint and full catalog count.</returns>
+    [HttpPost("ai-prompts")]
+    public async Task<IActionResult> ExportAiPromptsAsync([FromBody] AiInput input, CancellationToken ct)
+    {
+        PreservationAiPrompts.ValidatePrompt(input.Prompt);
+        var snapshot = await _catalog.ReadCatalogAsync(ct);
+        return Ok(ManualPreservationAi.ExportTitles(input.Prompt, Candidates(snapshot)));
+    }
+
+    /// <summary>Validates one pasted catalog-part reply using the original request and current title identities.</summary>
+    /// <param name="input">The request, exported fingerprint, part number and untrusted reply.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>Reviewable title suggestions for this part, without adding or saving selections.</returns>
+    [HttpPost("ai-import")]
+    public async Task<IActionResult> ImportAiTitlesAsync([FromBody] AiImportInput input, CancellationToken ct)
+    {
+        PreservationAiPrompts.ValidatePrompt(input.Prompt);
+        var snapshot = await _catalog.ReadCatalogAsync(ct);
+        var draft = ManualPreservationAi.ImportTitles(input.Prompt, input.RequestId, input.Part, input.Response, Candidates(snapshot));
+        return Proposal(draft, snapshot);
+    }
+
+    private static TitleSelectionCandidate[] Candidates(CatalogSnapshot snapshot) =>
+        [.. snapshot.Titles.Select(title => new TitleSelectionCandidate(title.Key, title.Title, title.Kind, title.Year,
+            title.Genres, title.Tags, title.Collections, title.Ratings))];
+
+    private IActionResult Proposal(TitleSelectionDraft draft, CatalogSnapshot snapshot)
+    {
         var titles = snapshot.Titles.ToDictionary(title => title.Key);
-        if (draft.Selections.Length > candidates.Length || draft.Selections.Any(selection => !titles.ContainsKey(selection.ItemKey)) ||
+        if (draft.Selections.Length > titles.Count || draft.Selections.Any(selection => !titles.ContainsKey(selection.ItemKey)) ||
             draft.Selections.DistinctBy(selection => selection.ItemKey).Count() != draft.Selections.Length)
         {
             throw new ReportingException("The AI proposal contains titles outside the available catalog. No exception was saved.", 502);
@@ -81,7 +114,7 @@ public sealed class PreservationTitlesController(CatalogService catalog, IReport
             }),
             draft.Explanation,
             draft.UnresolvedTerms,
-            catalogCount = candidates.Length
+            catalogCount = titles.Count
         });
     }
 }

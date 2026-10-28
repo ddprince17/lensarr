@@ -397,6 +397,7 @@
         "type": "Project",
         "dependencies": {
           "DavidHome.Lensarr.Contracts": "[0.0.0-local, )",
+          "DavidHome.Lensarr.Core": "[0.0.0-local, )",
           "DavidHome.Lensarr.Models": "[0.0.0-local, )"
         }
       },

@@ -30,6 +30,7 @@ import './rule-condition-picker';
 import './rule-condition-group';
 import './preservation-title-picker';
 import './preservation-title-suggestions';
+import './ai-assistance';
 import './preservation-titles-editor';
 import './lens-sidebar';
 import './lens-stat';
