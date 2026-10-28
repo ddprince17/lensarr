@@ -12,6 +12,8 @@ internal static class ReportingDb
     internal static Task ConfigureAsync(SqliteConnection connection, CancellationToken ct)
     {
         connection.CreateFunction<string?, string?>("reporting_email", PersonEmail.Normalize, isDeterministic: true);
+        connection.CreateFunction<string?, string?>("reporting_username", PersonUsername.Normalize, isDeterministic: true);
+        connection.CreateFunction<string?, string?, bool>("reporting_username_match", PersonUsername.Matches, isDeterministic: true);
         return ExecuteAsync(connection, null, "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;", ct);
     }
 

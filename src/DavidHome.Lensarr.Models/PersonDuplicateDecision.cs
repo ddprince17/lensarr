@@ -1,10 +1,10 @@
 namespace DavidHome.Lensarr.Models;
 
-/// <summary>An administrator's decision that two profiles sharing an email remain separate.</summary>
+/// <summary>An administrator's decision that two suggested profiles remain separate.</summary>
 public sealed record PersonDuplicateDecision : Entity
 {
-    /// <summary>The normalized shared email evaluated during review.</summary>
-    public string Email { get; init; } = "";
+    /// <summary>The normalized shared email, when the dismissed suggestion was based on email.</summary>
+    public string? Email { get; init; }
     /// <summary>The first profile identifier, ordered ordinally for stable decisions.</summary>
     public string FirstPersonId { get; init; } = "";
     /// <summary>The second profile identifier.</summary>

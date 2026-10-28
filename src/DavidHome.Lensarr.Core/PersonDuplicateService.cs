@@ -17,15 +17,16 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
     /// <param name="email">The expected shared email, or null for an explicit general merge.</param>
     /// <param name="actor">The reviewing administrator.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <param name="username">The expected usernames for a name-based suggestion.</param>
     /// <returns>A task completing after the profiles, account links and audit are committed atomically.</returns>
-    public async Task MergeAsync(string sourceId, string targetId, string? email, string actor, CancellationToken ct)
+    public async Task MergeAsync(string sourceId, string targetId, string? email, string actor, CancellationToken ct, PersonUsernameMatch? username = null)
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var source = Required(people, sourceId);
         var target = Required(people, targetId);
         var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
-        Validate(source, target, email, accounts, people);
+        Validate(source, target, email, username, accounts, people);
         var changes = new List<StoredChange> { ModelJson.Change(source with { MergedIntoId = target.Id }) };
         changes.AddRange(accounts.Where(account => Identity.PersonId(account.PersonId, people) == source.Id)
             .Select(account => ModelJson.Change(account with { PersonId = target.Id, PersonLinkOverridden = true })));
@@ -33,30 +34,35 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Records a shared-email match that should remain separate and survive future imports.</summary>
+    /// <summary>Dismisses a suggested pair so it remains separate across future imports.</summary>
     /// <param name="sourceId">The first profile under review.</param>
     /// <param name="targetId">The second profile under review.</param>
-    /// <param name="email">The email shown in the current suggestion.</param>
+    /// <param name="email">The email shown in an email-based suggestion.</param>
     /// <param name="actor">The reviewing administrator.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <param name="username">The names shown in a username-based suggestion.</param>
     /// <returns>A task completing after the decision and audit are committed.</returns>
-    public async Task KeepSeparateAsync(string sourceId, string targetId, string email, string actor, CancellationToken ct)
+    public async Task KeepSeparateAsync(string sourceId, string targetId, string? email, string actor, CancellationToken ct, PersonUsernameMatch? username = null)
     {
+        if (email is null && username is null)
+        {
+            throw new ReportingException("Provide the email or usernames shown in the suggestion.");
+        }
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var source = Required(people, sourceId);
         var target = Required(people, targetId);
-        Validate(source, target, email, await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false), people);
-        await _store.CommitAsync([ModelJson.Change(Decision(source.Id, target.Id, PersonEmail.Normalize(email)!, actor)),
+        Validate(source, target, email, username, await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false), people);
+        await _store.CommitAsync([ModelJson.Change(Decision(source.Id, target.Id, PersonEmail.Normalize(email), actor)),
             ModelJson.Change(Audit(actor, "person.kept-separate", source.Name + " / " + target.Name))], ct).ConfigureAwait(false);
     }
 
-    internal static PersonDuplicateDecision Decision(string first, string second, string email, string actor)
+    internal static PersonDuplicateDecision Decision(string first, string second, string? email, string actor)
     {
         var ids = new[] { first, second }.Order(StringComparer.Ordinal).ToArray();
         return new PersonDuplicateDecision
         {
-            Id = Identity.For("person-distinct", email, ids[0], ids[1]),
+            Id = Identity.For("person-distinct", ids[0], ids[1]),
             FirstPersonId = ids[0],
             SecondPersonId = ids[1],
             Email = email,
@@ -67,11 +73,26 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
     private static Person Required(Dictionary<string, Person> people, string id) => people.GetValueOrDefault(id) ??
         throw new ReportingException("Person not found.", 404);
 
-    private static void Validate(Person source, Person target, string? expectedEmail, ExternalUser[] accounts, Dictionary<string, Person> people)
+    private static void Validate(Person source, Person target, string? expectedEmail, PersonUsernameMatch? username, ExternalUser[] accounts, Dictionary<string, Person> people)
     {
         if (source.Id == target.Id || source.MergedIntoId is not null || target.MergedIntoId is not null)
         {
             throw new ReportingException("These profiles changed. Refresh the matches and review them again.", 409);
+        }
+        if (expectedEmail is not null && username is not null)
+        {
+            throw new ReportingException("Review one matching email or username pair at a time.");
+        }
+        if (username is not null)
+        {
+            bool HasName(Person person, string name) => person.Name == name || accounts.Any(account => account.IdentityResolved &&
+                Identity.PersonId(account.PersonId, people) == person.Id && account.Name == name);
+            if (!PersonUsername.Matches(PersonUsername.Normalize(username.First), PersonUsername.Normalize(username.Second)) ||
+                !(HasName(source, username.First) && HasName(target, username.Second) || HasName(source, username.Second) && HasName(target, username.First)))
+            {
+                throw new ReportingException("The matching usernames changed. Refresh the matches and review them again.", 409);
+            }
+            return;
         }
         if (expectedEmail is null)
         {

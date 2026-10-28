@@ -135,3 +135,35 @@ test('unavailable suggestions expose the shared retry state and can be loaded ag
   assert.equal(duplicates.listing.state.error, '');
   assert.deepEqual(duplicates.listing.state.items, [match]);
 });
+
+for (const exact of [true, false]) {
+  test(`${exact ? 'exact' : 'similar'} usernames require confirmation and send their evidence when combining or dismissing`, async (context) => {
+    const username = { first: 'ddprince', second: exact ? 'ddprince' : 'ddprinc', exact };
+    const suggestion = { ...match, email: null, username };
+    const { duplicates, refreshed } = controller();
+    const requests = [];
+    context.mock.method(globalThis, 'fetch', async (url, options) => {
+      requests.push({ url, ...options });
+      return response(options.method === 'GET' ? { ...page, items: [] } : undefined);
+    });
+    await duplicates.review(suggestion);
+    assert.equal(requests.length, 0);
+    duplicates.state.keepId = suggestion.first.id;
+    await duplicates.combine();
+    assert.deepEqual(JSON.parse(requests[0].body), {
+      targetPersonId: suggestion.first.id,
+      matchingUsername: username,
+    });
+    assert.equal(refreshed(), 1);
+    requests.length = 0;
+    await duplicates.review(suggestion);
+    await duplicates.keepSeparate(suggestion);
+    assert.deepEqual(JSON.parse(requests[0].body), {
+      targetPersonId: suggestion.second.id,
+      username,
+    });
+    assert.equal(refreshed(), 1);
+    assert.equal(duplicates.state.review, null);
+    assert.equal(duplicates.workspace.modal, null);
+  });
+}

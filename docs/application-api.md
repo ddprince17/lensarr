@@ -40,7 +40,7 @@ First-run setup accepts the chosen username and password and signs in the new ad
 | GET `/people?days=30` | Signed in | Bounded authorized profiles; same controls as `/people/browse` |
 | GET `/people/browse` | Signed in | Search and filter authorized people before paging; controls described below |
 | GET `/people/choices` | Admin | Bounded searchable profile labels for account linking; no playback aggregation |
-| GET `/people/duplicates` | Admin | Cursor-paged shared-email profile pairs from indexed metadata; accepts `search`, `cursor`, `pageSize` |
+| GET `/people/duplicates` | Admin | Cursor-paged email or username profile pairs from indexed metadata; accepts `search`, `cursor`, `pageSize`; includes `email` or `username: {first,second,exact}` as review evidence |
 | GET `/people/{id}/activity` | Admin or linked person | Period summary, paged selected watches, reconciled media-server contributions and retained request counts |
 | GET `/status` | Signed in | Operation and connection status; detailed errors restricted to admins |
 | POST `/sync` | Admin | Queue a full catalog/incremental history refresh; 202 accepted |
@@ -78,8 +78,8 @@ People responses omit unidentified, unused account stubs while retaining their d
 | POST `/connections/plex/setup/{id}/server` | `{serverId}`; find a reachable advertised address, verify server identity and return libraries |
 | DELETE `/connections/plex/setup/{id}` | Discard temporary authorization credentials; idempotent |
 | PUT `/people/{id}` | Name/email/report preferences and explicitly confirmed library access |
-| POST `/people/{id}/merge` | `{targetPersonId,matchingEmail?}`; atomic reviewed merge; rechecks a supplied shared email before combining |
-| POST `/people/duplicates/{id}/keep-separate` | `{targetPersonId,email}`; rechecks the shared email and remembers a separate-person decision |
+| POST `/people/{id}/merge` | `{targetPersonId,matchingEmail?,matchingUsername?:{first,second,exact}}`; atomic reviewed merge; rechecks supplied email or username evidence before combining |
+| POST `/people/duplicates/{id}/keep-separate` | `{targetPersonId,email}` or `{targetPersonId,username:{first,second,exact}}`; rechecks the displayed evidence and dismisses that profile pair across future imports |
 | PUT `/external-users/{id}/person` | `{personId}`; reviewed external account link |
 | GET `/external-users` | Cursor-paged searchable external account choices with canonical profile destinations |
 | GET `/accounts` | Cursor-paged redacted local accounts |
@@ -90,7 +90,7 @@ These routes require admin authorization. Library entitlements use `connectionId
 
 Connection saves accept `sharedMediaConnectionIds`, the other Plex/Jellyfin connections reviewed as sharing these assets. An empty array removes the current membership; omission preserves it. Saving updates affected peers and the audit atomically. Responses expose `sharedMediaGroupId` for deriving the members of the shared set. Invalid, self or non-media-server choices return 400 without changing peers. Sharing uses filename/extension within the same movie or numbered episode, with size/ambiguity checks; it does not associate people or alter playback evidence. Group changes refresh the metadata indexes and change file fingerprints used by approved cleanup batches.
 
-Duplicate suggestions compare valid normalized emails on profiles and canonical linked accounts; a match is a review suggestion, not proof of identity across independent services. The merge destination retains its personal settings, consent and entitlements. Account links and retained aliases update in the same transaction as the audit record. Merged profiles or changed shared emails produce 409; refresh suggestions before reviewing again. Keep-separate decisions and explicit account adjustments survive imports. Moving a person's final account through the link route retains the empty source as a merge alias.
+Duplicate suggestions compare valid normalized emails and exact or conservatively similar usernames on profiles and canonical linked accounts. Username matching ignores case, spaces, dots, underscores and hyphens, permits one typo from five characters or two from ten, and never automatically combines profiles. A match is a review suggestion, not proof of identity across independent services. The merge destination retains its personal settings, consent and entitlements. Account links and retained aliases update in the same transaction as the audit record. Merged profiles or changed matching emails or usernames produce 409; refresh suggestions before reviewing again. Dismissals apply to the profile pair and survive imports, including emails arriving later. Explicit account adjustments also survive imports. Moving a person's final account through the link route retains the empty source as a merge alias.
 
 In the frontend, these actions are under **People → Possible duplicate profiles**, visible to administrators when suggestions exist or the check needs attention. `/api/v1/people/duplicates` is a JSON endpoint, not a separate sidebar page. Media-file sharing is configured under **Settings → Connections → Configure → Shared media connections**.
 

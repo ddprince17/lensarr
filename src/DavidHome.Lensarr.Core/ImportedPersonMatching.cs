@@ -73,7 +73,7 @@ public sealed class ImportedPersonMatching
             if (ids.Length < 2 || members.Select(member => member.ConnectionId).Distinct().Count() < 2 ||
                 members.Any(member => member.PersonLinkOverridden) ||
                 members.Any(member => ambiguous.Contains((member.ConnectionId, key))) ||
-                decisions.Any(decision => PersonEmail.Normalize(decision.Email) == key && ids.Contains(Identity.PersonId(decision.FirstPersonId, profiles)) &&
+                decisions.Any(decision => ids.Contains(Identity.PersonId(decision.FirstPersonId, profiles)) &&
                     ids.Contains(Identity.PersonId(decision.SecondPersonId, profiles))))
             {
                 continue;

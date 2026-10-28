@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 import type { PeopleDuplicatesController } from '../controllers/people-duplicates-controller';
 import { icon } from '../templates/icon';
+import { personDuplicateReason } from '../templates/person-duplicate-reason';
 import { titleCase } from '../utils/formatting';
 import { ControllerView } from './controller-view';
 import './listing-pagination';
@@ -25,12 +26,16 @@ export class PeopleDuplicates extends ControllerView<PeopleDuplicatesController>
             >${state.error ? 'Duplicate check unavailable' : state.loading && !state.items.length ? 'Checking for duplicate profiles' : 'Possible duplicate profiles'}</strong
           >
           <span class="muted"
-            >${state.error ? 'Open this section to retry the check.' : state.loading && !state.items.length ? 'Comparing profile and linked-account email addresses.' : 'Some profiles share an email address. Review them before combining.'}</span
+            >${state.error ? 'Open this section to retry the check.' : state.loading && !state.items.length ? 'Comparing profile and linked-account emails and usernames.' : 'Matching emails or usernames may belong to the same person. You decide which profiles to combine.'}</span
           >
         </span>
         <span class="duplicate-summary-action">Review matches${icon('chevron')}</span>
       </summary>
       <div class="duplicate-results" aria-busy=${state.loading}>
+        <p class="field-help duplicate-guidance">
+          Dismiss a suggestion to keep both profiles separate and hide this pair from future
+          suggestions.
+        </p>
         <button
           class="button small mb-3"
           ?disabled=${state.loading || this.workspace.busy}
@@ -60,11 +65,11 @@ export class PeopleDuplicates extends ControllerView<PeopleDuplicatesController>
                       </div>
                     </div>`,
                 )}
-                <p class="field-help duplicate-email">Shared email: ${match.email}</p>
+                <p class="duplicate-reason">${personDuplicateReason(match)}</p>
               </div>
               <div class="duplicate-actions">
                 <button
-                  class="button small"
+                  class="button small primary"
                   ?disabled=${this.workspace.busy}
                   @click=${() => this.controller.review(match)}
                 >
@@ -73,9 +78,9 @@ export class PeopleDuplicates extends ControllerView<PeopleDuplicatesController>
                 <button
                   class="button small"
                   ?disabled=${this.workspace.busy}
-                  @click=${() => this.workspace.run(() => this.controller.keepSeparate(match), 'Profiles will stay separate.')}
+                  @click=${() => this.workspace.run(() => this.controller.keepSeparate(match), 'Suggestion dismissed. Profiles will stay separate.')}
                 >
-                  Keep separate
+                  Dismiss suggestion
                 </button>
               </div>
             </article>`,

@@ -124,7 +124,7 @@ public sealed class PeopleController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> MergePeopleAsync([FromRoute] string id, [FromBody] MergeInput input, CancellationToken ct)
     {
-        await _duplicates.MergeAsync(id, input.TargetPersonId, input.MatchingEmail, Actor, ct);
+        await _duplicates.MergeAsync(id, input.TargetPersonId, input.MatchingEmail, Actor, ct, input.MatchingUsername);
         return Ok();
     }
 }
