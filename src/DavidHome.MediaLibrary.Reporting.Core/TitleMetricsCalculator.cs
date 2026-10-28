@@ -22,8 +22,7 @@ internal sealed class TitleMetricsCalculator
         var detailed = events.Where(play => play.Evidence != EvidenceKind.NativeHistory).ToArray();
         var latest = allEvents.Select(play => play.EndedAt ?? (DateTimeOffset?)play.StartedAt)
             .Concat(counters.Select(counter => counter.LastPlayedAt)).Where(date => date.HasValue).ToArray();
-        var viewers = events.Select(index.PersonFor).Concat(counters.Where(counter => counter.PlayCount > 0 &&
-                (days is null || counter.LastPlayedAt >= now.AddDays(-days.Value))).Select(index.PersonFor))
+        var viewers = events.Where(play => play.Evidence == EvidenceKind.NativeHistory || play.ActiveSeconds >= settings.MinimumPlaySeconds).Select(index.PersonFor)
             .OfType<string>().Distinct().ToArray();
         return new TitleMetrics
         {

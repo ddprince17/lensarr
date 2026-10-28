@@ -131,7 +131,7 @@ public sealed class AnalyticsService
     /// <param name="settings">The playback qualification settings.</param>
     /// <param name="now">The current reporting instant.</param>
     /// <param name="days">The rolling period, or null for all retained history.</param>
-    /// <returns>People with retained activity for this title, in the same order as its viewer report.</returns>
+    /// <returns>People with positive recorded plays in the selected period, in the same order as its viewer report.</returns>
     public TitleViewerMetrics[] Viewers(LibrarySnapshot snapshot, string key, AppSettings settings, DateTimeOffset now, int? days = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -161,7 +161,7 @@ public sealed class AnalyticsService
                         WatchTime = metric.WatchTime,
                         LastPlayedAt = metric.LastPlayedAt
                     };
-                }).Where(viewer => viewer.Plays > 0 || viewer.NativeHistoryPlays > 0 || viewer.ProviderPlayCount > 0 || viewer.LastPlayedAt.HasValue)
+                }).Where(viewer => viewer.RecordedPlays > 0)
                 .OrderByDescending(viewer => viewer.RecordedPlays).ThenByDescending(viewer => viewer.ProviderPlayCount)
         ];
     }

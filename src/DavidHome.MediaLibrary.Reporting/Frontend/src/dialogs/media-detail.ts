@@ -15,8 +15,8 @@ export class MediaDetail extends ControllerView<MediaController> {
 
   render() {
     const m = this.controller.state.detailMedia!;
-    return html`<div class="flex items-start gap-5">
-        <div class="w-28 shrink-0">
+    return html`<div class="media-detail-heading">
+        <div>
           <lens-poster title=${m.title} .src=${m.posterUrl ?? ''}></lens-poster>
         </div>
         <div>
@@ -75,7 +75,7 @@ export class MediaDetail extends ControllerView<MediaController> {
                       ? nothing
                       : this.controller.listing.state.items.length
                         ? html`<div class="table-wrap">
-                            <table>
+                            <table class="viewer-table" aria-label="Who watched">
                               <thead>
                                 <tr>
                                   <th>Person</th>
@@ -95,7 +95,7 @@ export class MediaDetail extends ControllerView<MediaController> {
                                         native${w.providerPlayCount != null ? ` · ${w.providerPlayCount} counter` : ''}
                                       </td>
                                       <td>
-                                        ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime)}
+                                        ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime, true)}
                                       </td>
                                     </tr>`,
                                 )}

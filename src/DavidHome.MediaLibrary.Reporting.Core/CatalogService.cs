@@ -42,9 +42,10 @@ public sealed class CatalogService(IReportingStore store)
                 .. parentIds.SelectMany(parent => episodes[parent])
                     .OrderBy(source => source.Id, StringComparer.Ordinal)
             ];
+            var assets = new TitleAssetIdentity(identity.Id, leaves, connectionMap);
             var files = leaves.SelectMany(item => item.Files.Select(file =>
             {
-                var key = AssetIdentity.Key(connectionMap[item.ConnectionId], file, out var mapped);
+                var key = assets.Key(item, file, out var mapped);
                 return (Item: item, File: file, Key: key, Mapped: mapped);
             })).ToArray();
             var groups = files.GroupBy(x => x.Key).ToArray();
@@ -74,6 +75,8 @@ public sealed class CatalogService(IReportingStore store)
                 EstimatedBytes = groups.Length == 0 || groups.Any(x => x.All(f => f.File.SizeBytes is null)) ? null :
                     groups.Sum(x => x.Max(f => f.File.SizeBytes ?? 0)),
                 AssetKeys = [.. groups.Select(x => x.Key).Order()],
+                FileReferenceKeys = assets.FileReferenceKeys,
+                AmbiguousFileNames = assets.AmbiguousFileNames,
                 SharedAssetsVerified = files.Length > 0 && consistent && metadataConsistent && files.All(x => !x.Key.StartsWith("unknown:")) &&
                     (!multiServer || files.All(x => x.Mapped)),
                 Fingerprint = Identity.For([
@@ -81,7 +84,7 @@ public sealed class CatalogService(IReportingStore store)
                         x.Title, x.Year?.ToString() ?? "", x.SourceAddedAt?.ToString("O") ?? "",
                         string.Join('|', x.ProviderIds.OrderBy(p => p.Key).Select(p => p.Key.ToLowerInvariant() + "=" + p.Value)))).Order(),
 
-                    .. files.Select(x => $"{x.Item.Id}|{x.Key}|{x.File.SizeBytes}").Order()
+                    .. files.Select(x => $"{x.Item.Id}|{AssetIdentity.Normalize(x.File.Path) ?? x.File.Path}|{x.Key}|{x.File.SizeBytes}").Order()
                 ])
             });
         }

@@ -25,6 +25,8 @@ public record Connection : Entity
     public string[] LibraryIds { get; set; } = [];
     /// <summary>Reviewed server-path mappings to shared storage identities.</summary>
     public List<StorageRoot> StorageRoots { get; set; } = [];
+    /// <summary>The administrator-reviewed group of connections sharing media files, matched by title/episode and filename.</summary>
+    public string? SharedMediaGroupId { get; set; }
     /// <summary>The optional administrator-confirmed earliest reliable history date; missing coverage is informational during cleanup.</summary>
     public DateTimeOffset? HistoryReliableSince { get; set; }
     /// <summary>The beginning of successfully imported authoritative detailed history.</summary>

@@ -33,7 +33,7 @@ internal sealed class ReportingChanges
         bool Changed(params string[] fields) => fields.Any(field => Value(old?.RootElement, field) != Value(updated?.RootElement, field));
         if (change.Type == nameof(Connection))
         {
-            if (Changed("enabled", "kind", "storageRoots"))
+            if (Changed("enabled", "kind", "storageRoots", "sharedMediaGroupId"))
             {
                 AllTitles = true;
             }
@@ -95,7 +95,7 @@ internal sealed class ReportingChanges
                 }
 
                 if (Changed("connectionId", "externalId", "seriesExternalId", "kind", "title", "year", "libraryId", "libraryName", "genres", "tags",
-                    "collections", "contentRating", "providerIds", "sourceAddedAt", "firstObservedAt", "available", "files", "posterImage"))
+                    "collections", "contentRating", "providerIds", "sourceAddedAt", "firstObservedAt", "available", "files", "posterImage", "seasonNumber", "episodeNumber"))
                 {
                     SourceIds.Add(change.Id);
                     var parent = Get(root, "seriesExternalId");

@@ -82,7 +82,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var connections = snapshot.Connections.ToDictionary(x => x.Id);
         var history = new CleanupHistoryEvaluator(snapshot.Connections, settings, now);
         var pending = keepRequests.Where(x => x.Status == "pending").Select(x => x.ItemKey).ToHashSet();
-        var duplicatedAssets = snapshot.Titles.SelectMany(x => x.AssetKeys.Select(a => (a, x.Key)))
+        var duplicatedAssets = snapshot.Titles.SelectMany(x => x.AssetKeys.Concat(x.FileReferenceKeys).Select(a => (a, x.Key)))
             .GroupBy(x => x.a).Where(x => x.Select(y => y.Key).Distinct().Count() > 1).Select(x => x.Key).ToHashSet();
         return
         [
@@ -123,9 +123,10 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         reasons.AddRange(historyAssessment.Reasons);
         if (!item.SharedAssetsVerified)
         {
-            reasons.Add("File identity is unverified or inconsistent; configure storage mappings");
+            reasons.Add(item.AmbiguousFileNames ? "Several files have the same name for this movie or episode; review shared-media links or use path mappings" :
+                "File identity is unverified or inconsistent; review shared-media links or storage mappings");
         }
-        if (item.AssetKeys.Any(duplicatedAssets.Contains))
+        if (item.AssetKeys.Concat(item.FileReferenceKeys).Any(duplicatedAssets.Contains))
         {
             reasons.Add("Files are also referenced by another title");
         }
@@ -180,9 +181,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     }
 
     private static Dictionary<string, HashSet<string>> SourceAssetSets(CatalogTitle item, Dictionary<string, Connection> connections) =>
-        item.Sources.ToDictionary(x => x.Id, source => item.Leaves.Where(x => x.ConnectionId == source.ConnectionId &&
-            (item.Kind == MediaKind.Movie ? x.Id == source.Id : x.SeriesExternalId == source.ExternalId))
-            .SelectMany(x => x.Files).Select(x => AssetIdentity.Key(connections[source.ConnectionId], x, out _)).ToHashSet());
+        TitleAssetIdentity.SourceSets(item, connections);
 
     /// <summary>Saves a draft for the exact eligible title selection and captures its physical inventory.</summary>
     /// <param name="name">A display name or optional provider JSON property name.</param>

@@ -8,9 +8,9 @@ export function watchHours(hours: number | null, time?: WatchTime, suffix = '') 
   >`;
 }
 
-export function watchTimeDetails(time?: WatchTime) {
+export function watchTimeDetails(time?: WatchTime, collapsible = false) {
   if (!time?.estimatedPlays) return nothing;
-  return html`<div class="watch-time-estimate field-help mt-1">
+  const explanation = html`<div class="watch-time-estimate field-help mt-1">
     ${time.knownHours != null ? `${number(time.knownHours)} known hrs + ` : ''}${number(time.estimatedHours)}
     estimated hrs · ${number(time.estimatedPlays)} ${time.estimatedPlays === 1 ? 'play' : 'plays'} ·
     ${time.activityEstimatedPlays === time.estimatedPlays ? 'Matched playback activity' : 'Full viewing assumed for runtime estimates'}${time.missingDurationPlays ? ` · ${number(time.missingDurationPlays)} ${time.missingDurationPlays === 1 ? 'play' : 'plays'} with unknown duration` : ''}
@@ -26,4 +26,10 @@ export function watchTimeDetails(time?: WatchTime) {
         : nothing
     }
   </div>`;
+  return collapsible
+    ? html`<details class="watch-time-disclosure">
+        <summary>Time breakdown</summary>
+        ${explanation}
+      </details>`
+    : explanation;
 }

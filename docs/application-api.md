@@ -1,5 +1,7 @@
 # Application API
 
+These are HTTP resources. The [user guide](user-guide.md) maps the actual sidebar pages and Settings tabs.
+
 Base path: `/api/v1`. JSON uses camelCase properties and string enums. All API responses are non-cacheable. Application error bodies have an `error` string and, for an unexpected failure, a `traceId`. A missing API route or unsupported URL version returns 404 JSON from the application's API fallback. The frontend also understands ASP.NET Core problem details (`type`, `title`, `status`, `detail`).
 
 ## Versioning and routing
@@ -51,6 +53,8 @@ Listings return `{items,hasMore,nextCursor,pageSize}` without exact totals. Page
 
 Dashboard `topPeople` ranks all visible people by requested-period watch hours, including enabled estimates, before selecting five. Recorded plays break equal-hour ties, followed by applicable provider counters. Unknown duration sorts after known hours, with the same play-count fallback among people whose duration is unknown. Estimate provenance and the ≈ indicator are unchanged.
 
+Title `uniqueViewers` and `GET /library/{key}/watchers` count only canonical people with positive recorded plays (qualified measured/observed sessions or native history records) in the selected period. The watchers query applies this condition before cursor paging; old activity dates, provider counters and sub-threshold sessions alone cannot create zero-play viewer rows. Native records remain visible when watch duration is unknown. Counters, historical dates and measured duration remain available to their separate metrics.
+
 Dashboard responses include `cleanupSummary: {eligibleTitles, estimatedBytes}` for administrators and `null` for viewers. The summary applies the default cleanup policy independently of the reporting period and includes pending keep requests and uncertain deletion outcomes. It avoids a second full cleanup-preview request from Overview; the cleanup screen still uses its own detailed preview.
 
 People responses omit unidentified, unused account stubs while retaining their documents. Unresolved historical profiles with viewing evidence remain visible with an identifier fallback. Accounts include `identityResolved` and `isManaged`; a null email can be expected for managed or removed profiles. Provider directory enrichment repairs earlier blank profiles without replacing administrator edits. Saving a profile marks its name and email as administrator overrides, including an intentionally cleared email.
@@ -65,7 +69,7 @@ People responses omit unidentified, unused account stubs while retaining their d
 | --- | --- |
 | GET/PUT `/settings` | Reporting, AI and SMTP preferences; blank key/password updates preserve saved secrets |
 | GET `/connections` | Redacted connection DTOs |
-| PUT `/connections/{id}` | Configure/probe a connection, libraries, roots, explicit history coverage and deletion controls |
+| PUT `/connections/{id}` | Configure/probe a connection, libraries, shared-media membership, advanced roots, optional history coverage and deletion controls |
 | POST `/connections/{id}/probe` | Identity/version and available libraries |
 | DELETE `/connections/{id}` | Disable connection and deletion; retain provenance |
 | POST `/connections/plex/setup` | `{connectionId}`; start Plex-hosted authorization and return `{id,authorizationUrl,expiresAt}` |
@@ -83,7 +87,11 @@ People responses omit unidentified, unused account stubs while retaining their d
 
 These routes require admin authorization. Library entitlements use `connectionId:libraryId`; an explicitly configured `*` grants report access to all libraries.
 
+Connection saves accept `sharedMediaConnectionIds`, the other Plex/Jellyfin connections reviewed as sharing these assets. An empty array removes the current membership; omission preserves it. Saving updates affected peers and the audit atomically. Responses expose `sharedMediaGroupId` for deriving the members of the shared set. Invalid, self or non-media-server choices return 400 without changing peers. Sharing uses filename/extension within the same movie or numbered episode, with size/ambiguity checks; it does not associate people or alter playback evidence. Group changes refresh the metadata indexes and change file fingerprints used by approved cleanup batches.
+
 Duplicate suggestions compare valid normalized emails on profiles and canonical linked accounts; a match is a review suggestion, not proof of identity across independent services. The merge destination retains its personal settings, consent and entitlements. Account links and retained aliases update in the same transaction as the audit record. Merged profiles or changed shared emails produce 409; refresh suggestions before reviewing again. Keep-separate decisions and explicit account adjustments survive imports. Moving a person's final account through the link route retains the empty source as a merge alias.
+
+In the frontend, these actions are under **People → Possible duplicate profiles**, visible to administrators when suggestions exist or the check needs attention. `/api/v1/people/duplicates` is a JSON endpoint, not a separate sidebar page. Media-file sharing is configured under **Settings → Connections → Configure → Shared media connections**.
 
 Connection `name` is optional and nullable. Blank names receive the first available platform name (`Plex`, `Plex 2`, …), reserving names case-insensitively even for disabled connections. Updates exclude their own connection ID; custom names are trimmed and preserved.
 

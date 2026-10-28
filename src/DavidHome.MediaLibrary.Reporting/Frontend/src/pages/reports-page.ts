@@ -159,7 +159,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
               .revision=${this.revision}
             ></listing-search>
             <div class="table-wrap">
-              <table>
+              <table class="deliveries-table" aria-label="Email acceptance">
                 <thead>
                   <tr>
                     <th>Recipient</th>

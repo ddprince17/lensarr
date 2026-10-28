@@ -7,6 +7,7 @@ import { icon } from '../templates/icon';
 
 import type { Connection } from '../models/connection';
 import { titleCase } from '../utils/formatting';
+import '../components/connection-media-sharing';
 export class ConnectionForm extends ControllerView<SettingsController> {
   override disconnectedCallback(): void {
     this.controller?.plexSetup.cancel();
@@ -40,6 +41,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
               this.controller.plexSetup.cancel();
               update('kind', (e.target as HTMLSelectElement).value);
               update('estimateWatchTime', false);
+              update('sharedMediaConnectionIds', []);
             }}
           >
             ${['plex', 'jellyfin', 'tautulli', 'seerr', 'wizarr', 'radarr', 'sonarr'].map((k) => html`<option value=${k} .selected=${c.kind === k}>${titleCase(k)}</option>`)}
@@ -93,56 +95,70 @@ export class ConnectionForm extends ControllerView<SettingsController> {
                       </div>`
                   : nothing
               }
-              <h3>Storage path mappings</h3>
-              <div class="field-help mb-3">
-                Same storage ID + same relative path = same file. Paths and known sizes must agree.
-              </div>
-              ${c.storageRoots.map(
-                (root, i) =>
-                  html`<div class="root-row">
-                      <input
-                        aria-label="Media-server root path"
-                        placeholder="/movies"
-                        .value=${root.prefix}
-                        @input=${(e: Event) => {
-                          const roots = [...c.storageRoots];
-                          roots[i] = { ...root, prefix: (e.target as HTMLInputElement).value };
-                          update('storageRoots', roots);
-                        }}
-                      /><input
-                        aria-label="Shared storage ID"
-                        placeholder="nas-movies"
-                        .value=${root.storageId}
-                        @input=${(e: Event) => {
-                          const roots = [...c.storageRoots];
-                          roots[i] = { ...root, storageId: (e.target as HTMLInputElement).value };
-                          update('storageRoots', roots);
-                        }}
-                      /><button
-                        type="button"
-                        class="icon-button"
-                        aria-label="Remove storage mapping"
-                        @click=${() =>
-                          update(
-                            'storageRoots',
-                            c.storageRoots.filter((_, index) => index !== i),
-                          )}
-                      >
-                        ${icon('close')}
-                      </button>
-                    </div>
-                    ${checkbox('Case-sensitive path matching', root.caseSensitive, (v) => {
-                      const roots = [...c.storageRoots];
-                      roots[i] = { ...root, caseSensitive: v };
-                      update('storageRoots', roots);
-                    })}`,
-              )}<button
-                type="button"
-                class="button small mb-5"
-                @click=${() => update('storageRoots', [...c.storageRoots, { prefix: '', storageId: '', caseSensitive: true }])}
+              <connection-media-sharing
+                .controller=${this.controller}
+                .revision=${this.revision}
+              ></connection-media-sharing>
+              <details
+                class="advanced-media-paths"
+                ?open=${c.storageRoots.length > 0 && !c.sharedMediaGroupId}
               >
-                ${icon('plus')}Add path mapping
-              </button>`
+                <summary>Advanced: storage path mappings</summary>
+                <p class="field-help">
+                  Use these for folder-specific sharing. Shared-media connection links take
+                  precedence over path mappings.
+                </p>
+                <div class="field-help mb-3">
+                  Same storage ID + same relative path = same file. Paths and known sizes must
+                  agree.
+                </div>
+                ${c.storageRoots.map(
+                  (root, i) =>
+                    html`<div class="root-row">
+                        <input
+                          aria-label="Media-server root path"
+                          placeholder="/movies"
+                          .value=${root.prefix}
+                          @input=${(e: Event) => {
+                            const roots = [...c.storageRoots];
+                            roots[i] = { ...root, prefix: (e.target as HTMLInputElement).value };
+                            update('storageRoots', roots);
+                          }}
+                        /><input
+                          aria-label="Shared storage ID"
+                          placeholder="nas-movies"
+                          .value=${root.storageId}
+                          @input=${(e: Event) => {
+                            const roots = [...c.storageRoots];
+                            roots[i] = { ...root, storageId: (e.target as HTMLInputElement).value };
+                            update('storageRoots', roots);
+                          }}
+                        /><button
+                          type="button"
+                          class="icon-button"
+                          aria-label="Remove storage mapping"
+                          @click=${() =>
+                            update(
+                              'storageRoots',
+                              c.storageRoots.filter((_, index) => index !== i),
+                            )}
+                        >
+                          ${icon('close')}
+                        </button>
+                      </div>
+                      ${checkbox('Case-sensitive path matching', root.caseSensitive, (v) => {
+                        const roots = [...c.storageRoots];
+                        roots[i] = { ...root, caseSensitive: v };
+                        update('storageRoots', roots);
+                      })}`,
+                )}<button
+                  type="button"
+                  class="button small mb-5"
+                  @click=${() => update('storageRoots', [...c.storageRoots, { prefix: '', storageId: '', caseSensitive: true }])}
+                >
+                  ${icon('plus')}Add path mapping
+                </button>
+              </details>`
           : nothing
       }
       ${['plex', 'jellyfin', 'tautulli'].includes(c.kind) ? html`${field('Confirmed reliable history since', c.historyReliableSince?.slice(0, 10), (v) => update('historyReliableSince', v ? new Date(v + 'T00:00:00Z').toISOString() : null), 'date', 'Optional confirmation of history coverage. Leave blank to evaluate cleanup from imported playback history.')}` : nothing}

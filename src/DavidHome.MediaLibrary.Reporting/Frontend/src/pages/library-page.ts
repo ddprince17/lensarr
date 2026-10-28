@@ -48,7 +48,7 @@ export class LibraryPage extends ControllerView<LibraryController> {
         ${
           this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
-                <table>
+                <table class="library-table" aria-label="Media library">
                   <thead>
                     <tr>
                       <th>Title</th>
@@ -89,7 +89,7 @@ export class LibraryPage extends ControllerView<LibraryController> {
                             >${m.nativeHistoryPlays ? html`<div class="muted text-xs mt-1">${m.plays} qualified · ${m.nativeHistoryPlays} native records</div>` : nothing}${m.providerPlayCount != null ? html`<div class="muted text-xs mt-1">${m.providerPlayCount} provider counter</div>` : nothing}
                           </td>
                           <td>
-                            ${watchHours(m.watchHours, m.watchTime)}${watchTimeDetails(m.watchTime)}
+                            ${watchHours(m.watchHours, m.watchTime)}${watchTimeDetails(m.watchTime, true)}
                           </td>
                           <td>${number(m.uniqueViewers)}</td>
                           <td>${date(m.lastPlayedAt)}</td>

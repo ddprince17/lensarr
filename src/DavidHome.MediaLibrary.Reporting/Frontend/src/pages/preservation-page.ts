@@ -32,7 +32,7 @@ export class PreservationPage extends ControllerView<PreservationController> {
         ${
           this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
-                <table>
+                <table class="preservation-table" aria-label="Preservation rules">
                   <thead>
                     <tr>
                       <th>Preservation rule</th>
@@ -67,23 +67,25 @@ export class PreservationPage extends ControllerView<PreservationController> {
                           <td>${p.expiresAt ? date(p.expiresAt) : 'Never'}</td>
                           <td>${p.createdBy}</td>
                           <td>
-                            <button
-                              class="button small mr-2"
-                              @click=${() => this.workspace.run(() => this.controller.editProtection(p))}
-                            >
-                              Edit</button
-                            ><button
-                              class="button small"
-                              @click=${() =>
-                                this.workspace.confirm(
-                                  'Remove this preservation rule?',
-                                  `“${p.name}” will stop excluding its matching titles from future cleanup checks.`,
-                                  'REMOVE RULE',
-                                  () => this.controller.removeProtection(p),
-                                )}
-                            >
-                              Remove
-                            </button>
+                            <div class="table-actions">
+                              <button
+                                class="button small"
+                                @click=${() => this.workspace.run(() => this.controller.editProtection(p))}
+                              >
+                                Edit</button
+                              ><button
+                                class="button small"
+                                @click=${() =>
+                                  this.workspace.confirm(
+                                    'Remove this preservation rule?',
+                                    `“${p.name}” will stop excluding its matching titles from future cleanup checks.`,
+                                    'REMOVE RULE',
+                                    () => this.controller.removeProtection(p),
+                                  )}
+                              >
+                                Remove
+                              </button>
+                            </div>
                           </td>
                         </tr>`,
                     )}

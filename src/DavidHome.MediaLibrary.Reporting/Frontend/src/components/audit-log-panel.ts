@@ -20,7 +20,7 @@ export class AuditLogPanel extends ControllerView<SettingsController> {
       ${
         this.controller.auditListing.state.items.length
           ? html`<div class="table-wrap">
-              <table>
+              <table class="audit-table" aria-label="Workspace activity">
                 <thead>
                   <tr>
                     <th>When</th>

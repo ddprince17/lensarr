@@ -99,6 +99,7 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Platform connections' })).toBeVisible();
   await verifyConnectionSettings(page, artifactPath);
+  await require('./shared-media-connections.cjs')(page, artifactPath);
   await page.getByRole('button', { name: 'Configure', exact: true }).first().click();
   await expect(page.getByLabel('Base URL', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close dialog' }).click();

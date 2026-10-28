@@ -39,14 +39,7 @@ export class ConnectionsPanel extends ControllerView<SettingsController> {
                       </div>
                       ${badge(!c.enabled ? 'disabled' : c.error ? 'failed' : c.lastSuccessfulSync ? 'active' : 'pending')}<button
                         class="button small"
-                        @click=${() => {
-                          this.controller.state.formConnection = {
-                            ...structuredClone(c),
-                            secret: '',
-                          };
-                          this.controller.state.probeLibraries = [];
-                          void this.workspace.openModal('connection');
-                        }}
+                        @click=${() => this.controller.editConnection(c)}
                       >
                         Configure
                       </button>
@@ -55,6 +48,17 @@ export class ConnectionsPanel extends ControllerView<SettingsController> {
                       Last import
                       ${date(c.lastSuccessfulSync)}${c.historyReliableSince ? ` · Confirmed history since ${date(c.historyReliableSince)}` : ''}${c.deletionEnabled ? ' · Deletion enabled' : ''}
                     </div>
+                    ${
+                      this.controller.mediaPeers(c).length
+                        ? html`<p class="field-help mt-2">
+                            Shared media with
+                            ${this.controller
+                              .mediaPeers(c)
+                              .map((peer) => peer.name)
+                              .join(', ')}
+                          </p>`
+                        : nothing
+                    }
                     ${c.error ? html`<div class="error mt-3 mb-0">${c.error}</div>` : nothing}${c.warnings?.map((w) => html`<div class="field-help mt-2">${w}</div>`)}
                     ${
                       c.enabled

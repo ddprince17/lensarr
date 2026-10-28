@@ -63,7 +63,7 @@ public sealed class AnalyticsScalabilityTests
             foreach (var person in snapshot.People.Where(person => person.MergedIntoId is null))
             {
                 var expected = analytics.Titles(snapshot, new(), AnalyticsScalabilityFixture.Now, days, person.Id).Single(metric => metric.Item.Key == title.Key);
-                var visible = expected.Plays > 0 || expected.NativeHistoryPlays > 0 || expected.ProviderPlayCount > 0 || expected.LastPlayedAt.HasValue;
+                var visible = expected.RecordedPlays > 0;
                 Assert.AreEqual(visible, actual.ContainsKey(person.Id));
                 if (!visible)
                 {

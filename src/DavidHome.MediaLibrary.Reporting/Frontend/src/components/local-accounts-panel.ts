@@ -41,7 +41,7 @@ export class LocalAccountsPanel extends ControllerView<SettingsController> {
           .revision=${this.revision}
         ></listing-search>
         <div class="table-wrap">
-          <table>
+          <table class="accounts-table" aria-label="Local accounts">
             <thead>
               <tr>
                 <th>Username</th>

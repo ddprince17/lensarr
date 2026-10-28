@@ -83,7 +83,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
       ${
         page.items.length
           ? html`<div class="table-wrap">
-              <table aria-label="Cleanup titles">
+              <table class="cleanup-table" aria-label="Cleanup titles">
                 <thead>
                   <tr>
                     <th scope="col">
@@ -187,8 +187,8 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
             : nothing
         }
       </td>
-      <td class="cleanup-watch-hours">
-        ${watchHours(item.watchHours, item.watchTime)}${watchTimeDetails(item.watchTime)}
+      <td>
+        ${watchHours(item.watchHours, item.watchTime)}${watchTimeDetails(item.watchTime, true)}
       </td>
       <td>${size(item.estimatedBytes)}</td>
     </tr>`;

@@ -26,10 +26,8 @@ internal static class ReportingSql
           SELECT title,sum(plays) provider,max(last) last,max(resume) resume FROM reporting_counters GROUP BY title
         ), history AS (SELECT title,max(last) last FROM reporting_history GROUP BY title),
         viewers AS (
-          SELECT title,count(DISTINCT person) viewers FROM (
-            SELECT title,person FROM period WHERE person<>''
-            UNION ALL SELECT title,person FROM reporting_counters WHERE plays>0 AND person IS NOT NULL AND ($all OR last>=$since)
-          ) GROUP BY title
+          SELECT title,count(DISTINCT person) viewers FROM period
+          WHERE person<>'' AND (title_plays>0 OR native>0) GROUP BY title
         ), metrics AS (
           SELECT t.*,coalesce(s.plays,0) plays,coalesce(s.native,0) native,coalesce(s.plays,0)+coalesce(s.native,0) recorded,
             CASE WHEN $all THEN c.provider END provider,s.completions,s.known,s.known_n,s.runtime,s.runtime_n,s.activity,s.activity_n,s.missing,

@@ -69,6 +69,7 @@ export class SettingsController extends FeatureController<SettingsState> {
       mediaServerConnectionId: null,
       libraryIds: [],
       storageRoots: [],
+      sharedMediaConnectionIds: [],
       historyReliableSince: null,
       deletionEnabled: false,
       unmonitorBeforeDelete: false,
@@ -78,6 +79,48 @@ export class SettingsController extends FeatureController<SettingsState> {
       estimateWatchTime: false,
     };
     void this.workspace.openModal('connection');
+  }
+  mediaPeers(connection: Connection): Connection[] {
+    return connection.sharedMediaGroupId
+      ? this.state.connections.filter(
+          (other) =>
+            other.id !== connection.id &&
+            other.sharedMediaGroupId === connection.sharedMediaGroupId,
+        )
+      : [];
+  }
+  editConnection(connection: Connection): void {
+    this.state.formConnection = {
+      ...structuredClone(connection),
+      secret: '',
+      sharedMediaConnectionIds: this.mediaPeers(connection).map((other) => other.id),
+    };
+    this.state.probeLibraries = [];
+    void this.workspace.openModal('connection');
+  }
+  linkSharedMedia(id: string): void {
+    const form = this.state.formConnection;
+    const other = this.state.connections.find(
+      (connection) => connection.id === id && ['plex', 'jellyfin'].includes(connection.kind),
+    );
+    if (!form || !other || id === form.id || !['plex', 'jellyfin'].includes(form.kind)) return;
+    const ids = new Set([
+      ...(form.sharedMediaConnectionIds ?? []),
+      other.id,
+      ...this.mediaPeers(other).map((peer) => peer.id),
+    ]);
+    ids.delete(form.id);
+    this.state.formConnection = { ...form, sharedMediaConnectionIds: [...ids] };
+  }
+  unlinkSharedMedia(id: string): void {
+    const form = this.state.formConnection;
+    if (form)
+      this.state.formConnection = {
+        ...form,
+        sharedMediaConnectionIds: (form.sharedMediaConnectionIds ?? []).filter(
+          (other) => other !== id,
+        ),
+      };
   }
   get defaultConnectionName(): string {
     const connection = this.state.formConnection;

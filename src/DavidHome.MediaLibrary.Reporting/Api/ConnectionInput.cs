@@ -12,7 +12,7 @@ namespace DavidHome.MediaLibrary.Reporting.Api;
 /// <param name="MediaServerConnectionId">The associated media-server connection identifier.</param>
 /// <param name="LibraryIds">Selected library identifiers; an empty selection means all applicable libraries.</param>
 /// <param name="StorageRoots">Reviewed server-path mappings to shared storage identities.</param>
-/// <param name="HistoryReliableSince">The administrator-confirmed earliest reliable history date; null blocks cleanup.</param>
+/// <param name="HistoryReliableSince">The optional administrator-confirmed earliest reliable history date; missing coverage remains informational.</param>
 /// <param name="DeletionEnabled">Whether an administrator explicitly enabled deletion through this connection.</param>
 /// <param name="UnmonitorBeforeDelete">Whether associated acquisition monitoring must be disabled before deletion.</param>
 /// <param name="LegacyQueryApiKey">Whether Tautulli requires its credential in the query instead of a header.</param>
@@ -21,6 +21,7 @@ namespace DavidHome.MediaLibrary.Reporting.Api;
 /// <param name="PlexSetupId">An optional, administrator-scoped authorization attempt supplying the Plex credential.</param>
 /// <param name="PlexServerId">The owned Plex server selected during that authorization attempt.</param>
 /// <param name="EstimateWatchTime">Whether to include Plex native-play runtime estimates or matched Jellyfin playback-activity intervals.</param>
+/// <param name="SharedMediaConnectionIds">Other Plex/Jellyfin connections sharing the same media assets; null preserves existing membership.</param>
 public record ConnectionInput(
     ProviderKind Kind,
     string? Name,
@@ -38,4 +39,5 @@ public record ConnectionInput(
     int HistoryImportDays = 3650,
     string? PlexSetupId = null,
     string? PlexServerId = null,
-    bool EstimateWatchTime = false);
+    bool EstimateWatchTime = false,
+    string[]? SharedMediaConnectionIds = null);

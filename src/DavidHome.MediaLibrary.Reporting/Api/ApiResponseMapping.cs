@@ -102,6 +102,7 @@ internal static class ApiResponseMapping
         x.Version,
         x.LibraryIds,
         x.StorageRoots,
+        x.SharedMediaGroupId,
         x.HistoryReliableSince,
         x.DeletionEnabled,
         x.UnmonitorBeforeDelete,

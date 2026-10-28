@@ -14,6 +14,8 @@ export interface Connection {
   version?: string | null;
   libraryIds: string[];
   storageRoots: StorageRoot[];
+  sharedMediaGroupId?: string | null;
+  sharedMediaConnectionIds?: string[];
   historyReliableSince: string | null;
   deletionEnabled: boolean;
   unmonitorBeforeDelete: boolean;

@@ -1,6 +1,6 @@
 # Media Library Reporting implementation plan
 
-Agreed on 2026-10-09. The owner accepted the recommended answers to both planning questionnaires.
+Initial plan agreed on 2026-10-09. The owner accepted the recommended answers to both planning questionnaires. The screen labels below now match the current interface; see the [user guide](user-guide.md) for navigation and Settings tabs. Delivery-order notes describe the original implementation sequence.
 
 ## Agreed product and deployment choices
 
@@ -55,32 +55,28 @@ The host composes services. Models have no provider dependencies. Contracts expo
 
 Store source-reported catalog dates separately from the application's first-observed date. Preserve observation dates across rescans. Neither timestamps nor missing history prove that an item has never been played.
 
-Keep source counters, detailed sessions, completion information and observed playback duration separate. Exclude pauses from active time where the source provides it. Missing duration is unavailable; multiplying play counts by a movie's runtime would misrepresent viewing hours. Record source health, import coverage and uncertainty.
+Keep source counters, detailed sessions, completion information and observed playback duration separate. Exclude pauses from active time where the source provides it. Missing measured duration remains unavailable. Optional, explicitly labeled Plex runtime and Jellyfin activity-interval estimates are separate from measured hours. Record source health, import coverage and uncertainty.
 
 Tautulli is the preferred detailed source for its associated Plex server. Avoid adding Plex history to Tautulli history for overlapping coverage. Provider-native history remains useful when a detailed source is absent. Preserve historical evidence after a catalog item disappears.
 
 Link people using stable provider IDs and explicit administrator mappings. Display names alone cannot establish identity. Match catalog titles by media type and provider IDs such as TMDB/TVDB/IMDb, while preserving individual editions and copies.
 
-For shared storage, an administrator declares root aliases, for example:
-
-| Server | Path prefix | Storage identity |
-| --- | --- | --- |
-| Plex | `/movies` | `nas-movies` |
-| Jellyfin | `/media/movies` | `nas-movies` |
-
-An identical normalized relative file path within that storage identity identifies a shared asset. Use size as a consistency check when available. Content IDs group titles but do not establish file equality. Unknown mappings remain separate and block ambiguous deletion. File hashes are an optional future verification mechanism; hashing a NAS library is unnecessary for initial deployment.
+For shared storage, an administrator links media-server connections under **Settings → Connections → Configure → Shared media connections**. Matching filenames and extensions within a logical movie or numbered episode identify shared assets despite different directory layouts. Group membership is symmetric and removable from either connection. Known size conflicts, ambiguous filenames and partial overlaps block cleanup. Advanced root/path mappings remain available for folder-specific sharing. Content IDs group titles; file identity still requires a reviewed sharing assertion. The application uses provider metadata without mounting or hashing NAS files.
 
 ## Screens
 
-| Screen | Behavior |
+| Sidebar label | Behavior |
 | --- | --- |
-| Dashboard | Popularity, unique viewers, active watch hours, recent trends, source health and time filters. |
-| Library | Search/sort movies and series, inspect provider copies, episodes, availability dates and viewing evidence. |
-| People | Administrator leaderboards and account linking; personal viewing hours, favorite titles and recent activity. |
-| Cleanup | Executive summary, condition builder, affected titles/files, estimated space, exceptions and reviewed batches. |
-| Exceptions | Permanent/expiring item protection, dynamic metadata rules, prompt interpretation and match previews. |
-| Reports | Recipient previews, requested/other sections, downloads, delivery tracking and keep-request decisions. |
-| Settings | Connections, library selection, storage aliases, coverage settings, synchronization, SMTP, AI, accounts and deletion policy. |
+| Overview | Popularity, unique viewers, watch hours with provenance, recent trends, source health and time filters. |
+| Media library | Search/sort movies and series; open title details for provider copies, episodes, dates and viewing evidence. |
+| People | Search/filter/paging, viewing activity and, for administrators, profile/account linking and duplicate review. |
+| Library cleanup | Administrator cleanup conditions, affected titles/files, estimated space, exclusions and reviewed batches. |
+| Preservation rules | Administrator title protection, nested metadata expressions, optional AI proposals and match previews. |
+| Removal notices | Administrator recipient previews, requested/other sections, exports, sending and keep-request decisions; personal notices for viewers. |
+| Sync status | Administrator per-connection progress, import history, processed counts, failures and technical diagnostics. |
+| Settings | Administrator tabs: Connections, Reporting & email, AI assistance, Access & accounts, Activity log. |
+
+Earlier working names Dashboard, Library, Cleanup, Exceptions and Reports refer to these screens. Account administration and audit records are Settings tabs; source project names and API resources do not imply additional menu items.
 
 Use responsive tables, pagination, keyboard-accessible dialogs, dark/light themes and explicit empty/error states. Match the reference's Lit light-DOM components so compiled Tailwind utilities apply consistently. [Lit render-root documentation](https://lit.dev/docs/components/shadow-dom/), [Tailwind PostCSS documentation](https://tailwindcss.com/docs/installation/using-postcss).
 

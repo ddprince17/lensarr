@@ -37,7 +37,7 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
         separate server dashboard total.
       </p>`;
     return html`<div class="table-wrap">
-      <table>
+      <table class="watch-history-table" aria-label="Recent watches">
         <thead>
           <tr>
             <th>Title</th>

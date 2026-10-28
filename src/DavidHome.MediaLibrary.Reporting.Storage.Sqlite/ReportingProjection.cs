@@ -210,15 +210,14 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         }
 
         var connectionMap = connections.ToDictionary(c => c.Id);
-        var sets = item.Sources.Select(root => item.Leaves.Where(leaf => leaf.ConnectionId == root.ConnectionId &&
-                (item.Kind == MediaKind.Movie ? leaf.Id == root.Id : leaf.SeriesExternalId == root.ExternalId))
-            .SelectMany(leaf => leaf.Files).Select(file => AssetIdentity.Key(connectionMap[root.ConnectionId], file, out _)).ToHashSet()).ToArray();
+        var sets = TitleAssetIdentity.SourceSets(item, connectionMap).Values.ToArray();
         var overlaps = sets.Any(a => sets.Any(b => a.Overlaps(b) && !a.SetEquals(b)));
         var metadata = item with
         {
             Sources = [.. item.Sources.Select(source => source with { Files = [] })],
             Leaves = [],
-            AssetKeys = []
+            AssetKeys = [],
+            FileReferenceKeys = []
         };
         await ReportingDb.ExecuteAsync(connection, transaction, """
             INSERT INTO reporting_titles(id,json,name,search,kind,year,added,size,partial_overlap)
@@ -233,7 +232,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 ("$key", image.Key), ("$title", key)).ConfigureAwait(false);
         }
 
-        foreach (var asset in item.AssetKeys)
+        foreach (var asset in item.AssetKeys.Concat(item.FileReferenceKeys).Distinct(StringComparer.Ordinal))
         {
             await ReportingDb.ExecuteAsync(connection, transaction, "INSERT INTO reporting_assets(title,asset) VALUES($id,$asset)", ct,
                 ("$id", key), ("$asset", asset)).ConfigureAwait(false);

@@ -36,7 +36,7 @@ export class KeepRequestsTable extends LightDomElement {
     return html`<section class="card">
       ${this.listing ? html`<listing-search label="Search keep requests" .listing=${this.listing} .revision=${this.revision}></listing-search>` : nothing}
       <div class="table-wrap">
-        <table>
+        <table class="keep-requests-table" aria-label="Keep requests">
           <thead>
             <tr>
               <th>Person</th>
@@ -57,7 +57,7 @@ export class KeepRequestsTable extends LightDomElement {
                   <td>${date(k.createdAt)}</td>
                   <td>${badge(k.status)}</td>
                   <td>
-                    ${this.admin && k.status === 'pending' ? html`<div class="flex gap-2"><button class="button small" @click=${() => this.onDecision(k.id, 'accepted')}>Keep title</button><button class="button small" @click=${() => this.onDecision(k.id, 'declined')}>Decline</button></div>` : nothing}
+                    ${this.admin && k.status === 'pending' ? html`<div class="table-actions"><button class="button small" @click=${() => this.onDecision(k.id, 'accepted')}>Keep title</button><button class="button small" @click=${() => this.onDecision(k.id, 'declined')}>Decline</button></div>` : nothing}
                   </td>
                 </tr>`,
             )}

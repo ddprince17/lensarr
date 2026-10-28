@@ -25,7 +25,7 @@ internal static class ReportingViewers
                 CASE WHEN $all THEN c.provider END provider,s.known,s.known_n,s.runtime,s.runtime_n,s.activity,s.activity_n,s.missing,
                 max(coalesce(h.last,-1e100),coalesce(c.last,-1e100)) last
               FROM reporting_people p LEFT JOIN stats s ON s.person=p.id LEFT JOIN counters c ON c.person=p.id LEFT JOIN history h ON h.person=p.id
-            ) SELECT *,{cursor.Columns} FROM metrics WHERE (recorded>0 OR provider>0 OR last>0) AND {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit
+            ) SELECT *,{cursor.Columns} FROM metrics WHERE recorded>0 AND {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$title", key);

@@ -88,7 +88,7 @@ export class SynchronizationPage extends ControllerView<SynchronizationControlle
         ${
           this.controller.listing.state.items.length
             ? html`<div class="table-wrap">
-                <table>
+                <table class="sync-table" aria-label="Import history">
                   <thead>
                     <tr>
                       <th>Connection</th>

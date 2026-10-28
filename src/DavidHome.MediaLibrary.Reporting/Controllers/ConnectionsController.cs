@@ -85,6 +85,8 @@ public sealed class ConnectionsController(
             throw new ReportingException("Create a new connection to change its platform type.");
         }
         var all = await store.ReadAllAsync<Connection>(ct);
+        // Validate sharing choices before any provider calls; commit peer changes together after probing succeeds.
+        SharedMediaGroups.Update(c, input.SharedMediaConnectionIds, all);
         var associated = string.IsNullOrWhiteSpace(input.MediaServerConnectionId) ? null : all.FirstOrDefault(x => x.Id == input.MediaServerConnectionId &&
             x.Kind is ProviderKind.Plex or ProviderKind.Jellyfin);
         if (input.Kind == ProviderKind.Tautulli && associated?.Kind != ProviderKind.Plex ||
@@ -191,13 +193,19 @@ public sealed class ConnectionsController(
         }
         // A change to scope or credentials requires a fresh import before cleanup.
         c.LastSuccessfulSync = null;
-        await store.WriteAsync(c, ct);
-        await _cleanup.AuditAsync(Actor, "connection.updated", c.Name, ct);
+        var sharing = SharedMediaGroups.Update(c, input.SharedMediaConnectionIds, all);
+        await store.CommitAsync(sharing.Select(ModelJson.Change).Append(ModelJson.Change(new AuditEntry
+        {
+            At = DateTimeOffset.UtcNow,
+            Actor = Actor,
+            Action = "connection.updated",
+            Detail = c.Name
+        })), ct);
         if (input.PlexSetupId is not null)
         {
             _plexSetup.Cancel(User.FindFirstValue(ClaimTypes.NameIdentifier)!, input.PlexSetupId);
         }
-        return Ok(ApiResponseMapping.ConnectionDto(c));
+        return Ok(ApiResponseMapping.ConnectionDto(sharing.Single(connection => connection.Id == c.Id)));
     }
 
     /// <summary>Probes one configured provider without changing its imported snapshot.</summary>

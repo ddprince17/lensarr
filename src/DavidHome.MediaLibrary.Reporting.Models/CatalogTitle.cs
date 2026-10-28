@@ -37,6 +37,10 @@ public record CatalogTitle
     public long? EstimatedBytes { get; init; }
     /// <summary>Normalized physical file identities; verified shared assets are counted once.</summary>
     public string[] AssetKeys { get; init; } = [];
+    /// <summary>Exact source/path references retained to detect one file catalogued under multiple logical titles.</summary>
+    public string[] FileReferenceKeys { get; init; } = [];
+    /// <summary>Whether a linked connection reports several different paths for the same title/episode and filename.</summary>
+    public bool AmbiguousFileNames { get; init; }
     /// <summary>Whether shared-server path assertions, sizes and provider identities are consistent.</summary>
     public bool SharedAssetsVerified { get; init; }
     /// <summary>A hash of approved metadata, source identities and normalized physical file inventory.</summary>

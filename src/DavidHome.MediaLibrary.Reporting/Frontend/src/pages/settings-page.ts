@@ -36,16 +36,18 @@ export class SettingsPage extends ControllerView<SettingsController> {
             detailed viewing history. Seerr connects requests to people. Wizarr adds invitation and
             membership insights.
           </p>
-          <h3>Same files, different paths?</h3>
+          <h3>Same files on several servers?</h3>
           <p>
-            Map each media-server path to the same storage ID. For example, Plex's /movies and
-            Jellyfin's /media/movies both map to nas-movies. Relative paths must match.
+            Link Plex and Jellyfin under Shared media connections. Matching filenames and extensions
+            identify the same file within a movie or episode, even when folder paths differ. Remove
+            a link whenever the servers use separate copies. Advanced path mappings remain available
+            for folder-specific sharing.
           </p>
           <h3>History needs context</h3>
           <p>
             Confirm the earliest reliable history date from your providers. Retention, outages, or
-            manual counter changes can leave gaps. The app blocks cleanup outside confirmed
-            coverage.
+            manual counter changes can leave gaps. Unknown or shorter coverage adds a review note;
+            cleanup can still use the imported playback history.
           </p>
           <h3>Downloads & monitoring</h3>
           <p>

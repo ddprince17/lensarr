@@ -64,6 +64,7 @@ const { chromium, expect } = require('../../src/DavidHome.MediaLibrary.Reporting
     await page.getByRole('button', { name: /Planned batches/ }).click(); await check('Plans');
     await page.getByRole('button', { name: /Keep requests/ }).click(); await check('Requests');
     await page.goto(new URL('/#reports', process.env.LIBRARY_TEST_URL).href); await check('Plans'); await check('Deliveries'); await check('Recipients'); await check('Requests');
+    await require('./responsive-tables.cjs')(page, artifactPath);
     expect(errors).toEqual([]);
     console.log('Shared cursor navigation, page sizes, keyboard focus, bounded real responses, file loading, mobile layout and every listing footer passed.');
   } finally { await browser.close(); }
