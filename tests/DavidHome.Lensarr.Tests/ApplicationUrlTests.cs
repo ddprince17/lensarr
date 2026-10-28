@@ -150,7 +150,7 @@ public sealed class ApplicationUrlTests
     }
 
     private static SettingsController Controller(TestFixture fixture, ReportingRuntime runtime) =>
-        new(fixture.Gate, fixture.Store, fixture.Cleanup, new PlainSecrets(), runtime)
+        new(fixture.Gate, fixture.Store, fixture.Cleanup, new PlainSecrets(), runtime, fixture.Sender)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };

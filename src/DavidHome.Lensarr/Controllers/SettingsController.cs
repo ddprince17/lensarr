@@ -5,6 +5,7 @@ using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MimeKit;
 
 namespace DavidHome.Lensarr.Controllers;
 
@@ -14,15 +15,17 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="secrets">Persistent application secret protection.</param>
 /// <param name="runtime">Validated host configuration and public URL precedence.</param>
+/// <param name="sender">The SMTP sender used to submit configuration test emails.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/settings")]
-public sealed class SettingsController(OperationGate gate, IReportingStore store, CleanupService cleanup, ISecretProtector secrets, ReportingRuntime runtime) : ReportingControllerBase
+public sealed class SettingsController(OperationGate gate, IReportingStore store, CleanupService cleanup, ISecretProtector secrets, ReportingRuntime runtime, IReportSender sender) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+    private readonly IReportSender _sender = sender ?? throw new ArgumentNullException(nameof(sender));
 
     /// <summary>Reads or updates administrator reporting, AI and email preferences with secret redaction.</summary>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
@@ -92,18 +95,53 @@ public sealed class SettingsController(OperationGate gate, IReportingStore store
         {
             s.AiKeyCiphertext = secrets.Protect(input.AiKey.Trim());
         }
-        s.Smtp = new SmtpSettings
-        {
-            Host = input.Smtp.Host.Trim(),
-            Port = input.Smtp.Port,
-            Security = input.Smtp.Security,
-            Username = input.Smtp.Username,
-            FromAddress = input.Smtp.FromAddress,
-            FromName = input.Smtp.FromName,
-            PasswordCiphertext = string.IsNullOrEmpty(input.Smtp.Password) ? s.Smtp.PasswordCiphertext : secrets.Protect(input.Smtp.Password)
-        };
+        s.Smtp = BuildSmtpSettings(input.Smtp, s.Smtp.PasswordCiphertext);
         await store.WriteAsync(s, ct);
         await _cleanup.AuditAsync(Actor, "settings.updated", "Reporting, AI and SMTP preferences", ct);
         return await SettingsAsync(ct);
     }
+
+    /// <summary>Submits a test email using draft SMTP settings without saving them.</summary>
+    /// <param name="input">The SMTP configuration and test recipient supplied by the administrator.</param>
+    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
+    /// <returns>Confirmation that the SMTP server accepted the test message.</returns>
+    [HttpPost("smtp/test")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> TestSmtpAsync([FromBody] SmtpTestInput input, CancellationToken ct)
+    {
+        if (_runtime.DemoMode)
+        {
+            throw new ReportingException("SMTP tests are disabled in the isolated demo.");
+        }
+        if (string.IsNullOrWhiteSpace(input.Smtp.Host) || input.Smtp.Host.Length > 253 ||
+            input.Smtp.Port is < 1 or > 65535 || input.Smtp.Security is not ("ssl" or "starttls"))
+        {
+            throw new ReportingException("Configure an SMTP host, a port between 1 and 65535, and STARTTLS or TLS on connect.");
+        }
+        if (!MailboxAddress.TryParse(input.Recipient, out _) || !MailboxAddress.TryParse(input.Smtp.FromAddress, out _))
+        {
+            throw new ReportingException("Configure valid recipient and sender email addresses.");
+        }
+        var saved = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
+        var smtp = BuildSmtpSettings(input.Smtp, saved.Smtp.PasswordCiphertext);
+        await _sender.SendAsync(new ReportDelivery
+        {
+            Recipient = input.Recipient.Trim(),
+            Subject = "Lensarr SMTP test",
+            Html = "<p>This is a test email from Lensarr.</p><p>If you received this message, your SMTP configuration is working.</p>",
+            CreatedAt = DateTimeOffset.UtcNow
+        }, smtp, ct);
+        return Ok(new { message = "The SMTP server accepted the test email. Check the recipient's inbox." });
+    }
+
+    private SmtpSettings BuildSmtpSettings(SmtpInput input, string savedPasswordCiphertext) => new()
+    {
+        Host = input.Host.Trim(),
+        Port = input.Port,
+        Security = input.Security,
+        Username = input.Username,
+        FromAddress = input.FromAddress,
+        FromName = input.FromName,
+        PasswordCiphertext = string.IsNullOrEmpty(input.Password) ? savedPasswordCiphertext : _secrets.Protect(input.Password)
+    };
 }
