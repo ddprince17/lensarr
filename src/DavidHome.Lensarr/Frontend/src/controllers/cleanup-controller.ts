@@ -11,6 +11,7 @@ import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 import type { PeopleController } from './people-controller';
 import type { ReportsController } from './reports-controller';
+import type { MediaController } from './media-controller';
 export class CleanupController extends FeatureController<CleanupState> {
   readonly selectionLimit = 200;
   readonly listing: PagedListing<Candidate>;
@@ -21,6 +22,7 @@ export class CleanupController extends FeatureController<CleanupState> {
     workspace: WorkspaceHost,
     readonly people: PeopleController,
     readonly reports: ReportsController,
+    readonly media: MediaController,
   ) {
     super(workspace, {
       policy: defaultPolicy(),

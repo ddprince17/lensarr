@@ -52,7 +52,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   private readonly preservation = new PreservationController(this);
   private readonly media = new MediaController(this, this.preservation);
   private readonly reports = new ReportsController(this, this.people);
-  private readonly cleanup = new CleanupController(this, this.people, this.reports);
+  private readonly cleanup = new CleanupController(this, this.people, this.reports, this.media);
   private readonly dashboard = new DashboardController(this, this.media);
   private readonly library = new LibraryController(this, this.media, this.preservation);
   private readonly settings = new SettingsController(this, this.people);

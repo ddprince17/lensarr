@@ -154,7 +154,12 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         />
       </td>
       <td>
-        <div class="title-cell">
+        <button
+          type="button"
+          class="title-cell text-left border-0 bg-transparent p-0"
+          aria-label=${`View details for ${item.title}`}
+          @click=${() => this.controller.media.showMedia(item)}
+        >
           <lens-poster title=${item.title} .src=${item.posterUrl ?? ''} compact></lens-poster>
           <div>
             <strong>${item.title}</strong>
@@ -171,7 +176,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
                 html`<div class="candidate-warning">${icon('info')}<span>${warning}</span></div>`,
             )}
           </div>
-        </div>
+        </button>
       </td>
       <td>${date(item.lastPlayedAt)}</td>
       <td>
