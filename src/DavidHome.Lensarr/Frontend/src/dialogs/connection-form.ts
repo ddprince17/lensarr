@@ -27,7 +27,9 @@ export class ConnectionForm extends ControllerView<SettingsController> {
         e.preventDefault();
         void this.workspace.run(
           () => this.controller.saveConnection(c),
-          'Connection saved. Sync to import its data.',
+          c.enabled
+            ? 'Connection saved. Choose Sync connection to import its data and make it Active.'
+            : 'Connection saved as disabled. Choose Configure to enable it when you are ready to sync.',
         );
       }}
     >
@@ -195,6 +197,7 @@ export class ConnectionForm extends ControllerView<SettingsController> {
       ${c.kind === 'tautulli' ? checkbox('Use legacy API key in query string', c.legacyQueryApiKey, (v) => update('legacyQueryApiKey', v)) : nothing}
       ${checkbox('Enable this connection', c.enabled, (v) => update('enabled', v))}
       ${['plex', 'jellyfin'].includes(c.kind) ? html`${checkbox('Allow permanent media deletion through this server', c.deletionEnabled, (v) => update('deletionEnabled', v))}${checkbox('Unmonitor in Radarr / Sonarr before deletion', c.unmonitorBeforeDelete, (v) => update('unmonitorBeforeDelete', v))}${c.deletionEnabled ? html`<div class="notice">Provider deletion removes the underlying media files. Reviewed batches, confirmed notices, and fresh checks still apply.</div>` : nothing}` : nothing}
+      ${c.enabled ? html`<p class="field-help mt-4">Saving checks your connection. After saving, choose Sync connection to import its data and make it Active.</p>` : nothing}
       <div class="flex justify-end gap-2 mt-5">
         <button type="button" class="button" @click=${() => this.workspace.closeModal()}>
           Cancel</button
