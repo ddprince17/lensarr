@@ -19,6 +19,10 @@ function setup() {
       this.modal = name;
     },
     async loadPage() {},
+    pollCalls: 0,
+    async poll() {
+      this.pollCalls++;
+    },
   };
   const controller = new SettingsController(workspace, {});
   controller.state.connections = [
@@ -105,6 +109,106 @@ test('sharing choices persist only on save and failed saves retain the reviewed 
   assert.equal(requests[1].url, '/api/v1/connections/plex');
   assert.deepEqual(JSON.parse(requests[1].body).sharedMediaConnectionIds, []);
   assert.equal(controller.workspace.modal, null);
+});
+
+test('connection refresh loads current health and per-connection queue state together', async (context) => {
+  const controller = setup();
+  const connections = [{ id: 'new-jellyfin', enabled: true, lastSuccessfulSync: null }];
+  const overview = {
+    running: false,
+    queued: true,
+    allConnectionsQueued: false,
+    queuedConnectionIds: ['new-jellyfin'],
+    connections: [],
+  };
+  const requests = [];
+  let failOverview = false;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, ...options });
+    const sync = url === '/api/v1/sync?pageSize=1';
+    return {
+      ok: !(sync && failOverview),
+      status: sync && failOverview ? 503 : 200,
+      async text() {
+        return JSON.stringify(sync ? overview : connections);
+      },
+      async json() {
+        return { error: 'Sync status is temporarily unavailable.' };
+      },
+    };
+  });
+
+  await controller.loadConnections();
+  assert.deepEqual(
+    requests.map(({ url, method }) => [url, method]),
+    [
+      ['/api/v1/connections', 'GET'],
+      ['/api/v1/sync?pageSize=1', 'GET'],
+    ],
+  );
+  assert.deepEqual(controller.state.connections, connections);
+  assert.deepEqual(controller.state.syncOverview, overview);
+
+  connections[0].lastSuccessfulSync = '2026-10-28T12:00:00Z';
+  failOverview = true;
+  await assert.rejects(
+    () => controller.loadConnections(),
+    /Sync status is temporarily unavailable/,
+  );
+  assert.equal(controller.state.connections[0].lastSuccessfulSync, null);
+  assert.deepEqual(controller.state.syncOverview, overview);
+});
+
+test('sync actions target the selected connection or all enabled connections and refresh status', async (context) => {
+  const controller = setup();
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, ...options });
+    return {
+      ok: true,
+      status: options.method === 'POST' ? 202 : 200,
+      async text() {
+        return options.method === 'POST'
+          ? ''
+          : JSON.stringify(url.endsWith('/connections') ? [] : { queued: true });
+      },
+    };
+  });
+
+  await controller.syncLibrary('server / special');
+  await controller.syncLibrary();
+  assert.deepEqual(
+    requests.filter(({ method }) => method === 'POST').map(({ url }) => url),
+    ['/api/v1/sync/server%20%2F%20special', '/api/v1/sync'],
+  );
+  assert.equal(requests.filter(({ method }) => method === 'GET').length, 4);
+  assert.equal(controller.workspace.pollCalls, 2);
+  assert.equal(controller.state.syncOverview.queued, true);
+});
+
+test('a rejected sync preserves connection health and propagates the error', async (context) => {
+  const controller = setup();
+  const connections = structuredClone(controller.state.connections);
+  let requests = 0;
+  context.mock.method(globalThis, 'fetch', async () => {
+    requests++;
+    return {
+      ok: false,
+      status: 503,
+      async json() {
+        return { error: 'The sync queue is temporarily unavailable. Try again.' };
+      },
+    };
+  });
+
+  await assert.rejects(
+    () => controller.syncLibrary('plex'),
+    /sync queue is temporarily unavailable/,
+  );
+  assert.deepEqual(controller.state.connections, connections);
+  assert.equal(controller.state.syncOverview, null);
+  assert.equal(controller.workspace.pollCalls, 0);
+  assert.equal(requests, 1);
 });
 
 function smtpSetup() {

@@ -171,6 +171,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
 
   async poll(): Promise<void> {
     try {
+      const previousStatus = this.status;
       const previousSync = this.status?.lastSuccessfulSync;
       this.status = await this.workspaceService.readStatus();
       if (
@@ -183,6 +184,19 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       }
       if (this.page === 'sync' && !this.synchronization.listing.state.loading) {
         await this.synchronization.load();
+      }
+      if (
+        this.page === 'settings' &&
+        this.settings.state.tab === 'connections' &&
+        !this.modal &&
+        (this.status.syncRunning ||
+          this.status.syncQueued ||
+          previousStatus?.syncRunning ||
+          previousStatus?.syncQueued ||
+          previousSync !== this.status.lastSuccessfulSync ||
+          previousStatus?.syncFailureCount !== this.status.syncFailureCount)
+      ) {
+        await this.settings.loadConnections();
       }
       if (
         this.page === 'cleanup' &&

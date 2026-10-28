@@ -3,6 +3,7 @@ import type { Connection } from '../models/connection';
 import type { LocalAccount } from '../models/local-account';
 import type { Settings } from '../models/settings';
 import type { SettingsState } from '../models/settings-state';
+import type { SyncOverview } from '../models/sync-overview';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
 import { uid } from '../utils/uid';
@@ -27,6 +28,7 @@ export class SettingsController extends FeatureController<SettingsState> {
       smtpTestError: '',
       smtpTestMessage: '',
       connections: [],
+      syncOverview: null,
       accounts: [],
       audit: [],
       formConnection: null,
@@ -52,14 +54,21 @@ export class SettingsController extends FeatureController<SettingsState> {
     this.plexSetup = new PlexSetupController(workspace, this);
   }
   async load() {
-    const [settings, connections] = await Promise.all([
+    const [settings] = await Promise.all([
       api<Settings>('/settings'),
-      api<Connection[]>('/connections'),
+      this.loadConnections(),
       this.accountListing.load(),
       this.auditListing.load(),
     ]);
     this.state.settings = settings;
+  }
+  async loadConnections(): Promise<void> {
+    const [connections, overview] = await Promise.all([
+      api<Connection[]>('/connections'),
+      api<SyncOverview>('/sync?pageSize=1'),
+    ]);
     this.state.connections = connections;
+    this.state.syncOverview = overview;
   }
   public newConnection() {
     this.state.probeLibraries = [];
@@ -175,9 +184,9 @@ export class SettingsController extends FeatureController<SettingsState> {
     await api(`/connections/${c.id}`, 'DELETE');
     await this.workspace.loadPage();
   }
-  async syncLibrary(): Promise<void> {
-    await api('/sync', 'POST');
-    await this.workspace.poll();
+  async syncLibrary(connectionId?: string): Promise<void> {
+    await api(connectionId ? `/sync/${encodeURIComponent(connectionId)}` : '/sync', 'POST');
+    await Promise.all([this.loadConnections(), this.workspace.poll()]);
   }
 
   async saveAccount(a: LocalAccount): Promise<void> {
