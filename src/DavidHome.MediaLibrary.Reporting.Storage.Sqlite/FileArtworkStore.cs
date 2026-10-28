@@ -23,7 +23,8 @@ public sealed class FileArtworkStore(string path, ILogger<FileArtworkStore> logg
 
         try
         {
-            await using var input = new FileStream(Location(key, "json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            await using var input = new FileStream(Location(key, "json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
             return await JsonSerializer.DeserializeAsync<ArtworkCacheEntry>(input, ModelJson.Options, ct).ConfigureAwait(false);
         }
         catch (JsonException exception)

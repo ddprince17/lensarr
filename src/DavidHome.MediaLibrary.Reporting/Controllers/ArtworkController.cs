@@ -15,6 +15,7 @@ namespace DavidHome.MediaLibrary.Reporting.Controllers;
 [Route("api/v{version:apiVersion}/artwork")]
 public sealed class ArtworkController(IReportingQueries queries, CurrentPersonService accounts, IArtworkFiles files) : ReportingControllerBase
 {
+    private const int CacheSeconds = 86400;
     private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
     private readonly IArtworkFiles _files = files ?? throw new ArgumentNullException(nameof(files));
 
@@ -24,6 +25,7 @@ public sealed class ArtworkController(IReportingQueries queries, CurrentPersonSe
     /// <returns>A conditional image result or not found when unavailable or outside the caller's access.</returns>
     [HttpGet("{key:length(64)}")]
     [HttpHead("{key:length(64)}")]
+    [ResponseCache(Duration = CacheSeconds, Location = ResponseCacheLocation.Client)]
     public async Task<IActionResult> ImageAsync([FromRoute] string key, CancellationToken ct)
     {
         var personId = IsAdministrator ? null : await _accounts.PersonIdAsync(HttpContext, ct);
@@ -39,7 +41,7 @@ public sealed class ArtworkController(IReportingQueries queries, CurrentPersonSe
             return NotFound();
         }
 
-        Response.Headers.CacheControl = "private, max-age=86400";
+        Response.Headers.CacheControl = $"private, max-age={CacheSeconds}";
         return File(image.Value.Content, image.Value.Entry.ContentType, image.Value.Entry.DownloadedAt,
             new EntityTagHeaderValue('"' + image.Value.Entry.Image.Hash + '"'));
     }

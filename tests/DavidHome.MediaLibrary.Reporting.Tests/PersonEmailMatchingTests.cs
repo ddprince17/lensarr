@@ -44,8 +44,8 @@ public sealed class PersonEmailMatchingTests
 
         var users = await fixture.Store.ReadAllAsync<ExternalUser>();
         Assert.AreEqual(originalId, users.Single(user => user.ConnectionId == second).PersonId);
-        Assert.AreNotEqual(originalId, users.Single(user => user.ConnectionId == "jellyfin").PersonId);
-        Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<Person>()).Count(person => person.MergedIntoId is null));
+        Assert.AreEqual(originalId, users.Single(user => user.ConnectionId == "jellyfin").PersonId);
+        Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<Person>()).Count(person => person.MergedIntoId is null));
         var import = (await fixture.Store.ReadAllAsync<SyncRun>()).Single(run => run.ConnectionId == second);
         Assert.AreEqual(0, import.Counts.NewPeople);
         var stats = fixture.Analytics.People(await fixture.Catalog.ReadAsync(), new(), fixture.Now).Single(person => person.Person.Id == originalId);
@@ -53,8 +53,8 @@ public sealed class PersonEmailMatchingTests
         var indexed = await fixture.Queries.PeopleAsync(new() { PageSize = 100 }, null);
         var indexedPerson = indexed.Items.Single(person => person.Person.Id == originalId);
         Assert.AreEqual(1, indexedPerson.RecordedPlays, "The indexed People page uses the same canonical identity and playback selection.");
-        Assert.AreEqual(2, indexedPerson.Accounts.Length);
-        Assert.AreEqual(1, (await fixture.DuplicateQueries.ReadAsync(new())).Items.Length, "The independent Jellyfin profile needs administrator review.");
+        Assert.AreEqual(3, indexedPerson.Accounts.Length);
+        Assert.AreEqual(0, (await fixture.DuplicateQueries.ReadAsync(new())).Items.Length);
     }
 
     [TestMethod]
@@ -104,7 +104,7 @@ public sealed class PersonEmailMatchingTests
     [DataRow("missing", 2)]
     [DataRow("invalid", 2)]
     [DataRow("managed", 2)]
-    [DataRow("unrelated", 2)]
+    [DataRow("unrelated", 1)]
     [DataRow("ambiguous", 3)]
     public async Task IncompleteManagedUnrelatedOrAmbiguousEmailsAreNotAutomaticallyMerged(string scenario, int expectedProfiles)
     {

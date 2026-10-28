@@ -1,36 +1,33 @@
 import { html } from 'lit';
 import { LightDomElement } from './light-dom-element';
+import { ArtworkController } from '../controllers/artwork-controller';
 export class LensPoster extends LightDomElement {
   static properties = {
     title: { type: String },
     src: { type: String },
-    failedSource: { state: true },
     compact: { type: Boolean },
     index: { type: Number },
   };
   title = '';
   src = '';
-  private failedSource = '';
+  private readonly artwork = new ArtworkController(this, () => this.src, '.poster');
   compact = false;
   index = 0;
   render() {
-    const source = this.src;
     const hash = Array.from(this.title).reduce((s, c) => s + c.charCodeAt(0), 0);
     return html`<div
       class="poster ${this.compact ? 'poster-small' : ''} tone-${hash % 6}"
       aria-hidden="true"
     >
       ${
-        this.src && this.failedSource !== this.src
+        this.artwork.url
           ? html`<img
               class="poster-image"
-              src=${this.src}
+              src=${this.artwork.url}
               alt=""
-              loading="lazy"
               decoding="async"
-              @error=${() => {
-                this.failedSource = source;
-              }}
+              @error=${(event: Event) =>
+                this.artwork.rejectImage((event.currentTarget as HTMLImageElement).src)}
             />`
           : html`<div class="poster-orbit"></div>
               <span class="poster-mark"

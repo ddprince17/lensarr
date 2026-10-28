@@ -49,6 +49,7 @@ public sealed class SyncStatus
 
     internal void Started() => Interlocked.Increment(ref activeImports);
     internal void ConnectionStarted(string id) => Volatile.Write(ref activeConnectionId, id);
+    internal void ConnectionsCompleted() => Volatile.Write(ref activeConnectionId, null);
     internal void Completed()
     {
         Volatile.Write(ref activeConnectionId, null);

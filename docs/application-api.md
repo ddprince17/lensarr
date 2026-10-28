@@ -2,7 +2,7 @@
 
 These are HTTP resources. The [user guide](user-guide.md) maps the actual sidebar pages and Settings tabs.
 
-Base path: `/api/v1`. JSON uses camelCase properties and string enums. All API responses are non-cacheable. Application error bodies have an `error` string and, for an unexpected failure, a `traceId`. A missing API route or unsupported URL version returns 404 JSON from the application's API fallback. The frontend also understands ASP.NET Core problem details (`type`, `title`, `status`, `detail`).
+Base path: `/api/v1`. JSON uses camelCase properties and string enums. JSON API responses are non-cacheable. Successful authenticated artwork responses are the exception: they use a private one-day browser cache and support ETag/Last-Modified revalidation. Application error bodies have an `error` string and, for an unexpected failure, a `traceId`. A missing API route or unsupported URL version returns 404 JSON from the application's API fallback. The frontend also understands ASP.NET Core problem details (`type`, `title`, `status`, `detail`).
 
 ## Versioning and routing
 
@@ -34,6 +34,7 @@ First-run setup accepts the chosen username and password and signs in the new ad
 | --- | --- | --- |
 | GET `/dashboard?days=30` | Signed in | Period totals, activity timeline, top titles; named community stats for admins; own profile for viewers |
 | GET `/library` | Signed in | Bounded title metrics; `search`, `kind`, `sort`, `days`, `cursor`, `pageSize` |
+| GET / HEAD `/artwork/{key}?v={hash}` | Signed in, with image access | Locally cached poster/avatar; private browser cache, ETag and Last-Modified; unavailable or unauthorized images are not cached |
 | GET `/library/{key}/watchers?days=30` | Admin | Bounded named per-person title metrics, with native records/counters separate |
 | GET `/library/{key}/sources/{connectionId}/files` | Admin | Bounded file inventory, loaded only when requested |
 | GET `/people?days=30` | Signed in | Bounded authorized profiles; same controls as `/people/browse` |

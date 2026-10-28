@@ -5,7 +5,10 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using DavidHome.MediaLibrary.Reporting.Core;
 using DavidHome.MediaLibrary.Reporting.Models;
+using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 
 namespace DavidHome.MediaLibrary.Reporting.Tests;
 
@@ -262,6 +265,63 @@ public sealed class WebApplicationTests
         }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.Accepted, rescan.StatusCode);
         Assert.IsFalse(missing.Headers.CacheControl?.Public ?? false);
+    }
+
+    [TestMethod]
+    public async Task ArtworkResponsesRetainPrivateCachingAndConditionalRequestsAcrossTheHttpPipeline()
+    {
+        using var store = new SqliteReportingStore(Path.Combine(dataPath, "demo.db"));
+        var original = (await store.ReadAllAsync<SourceItem>()).First(source => source.Kind == MediaKind.Movie);
+        var bytes = ArtworkFixture.Png;
+        var image = new CachedImage(Identity.For("http-artwork-cache-test"), Convert.ToHexStringLower(SHA256.HashData(bytes)));
+        var files = new FileArtworkStore(Path.Combine(dataPath, "artwork"), NullLogger<FileArtworkStore>.Instance);
+        await files.SaveAsync(new ArtworkCacheEntry
+        {
+            Image = image,
+            Url = "https://fixture.example.test/poster",
+            ContentType = "image/png",
+            DownloadedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
+        }, bytes, default);
+        try
+        {
+            await store.WriteAsync(original with
+            {
+                PosterImage = image
+            });
+            var path = $"/api/v1/artwork/{image.Key}?v={image.Hash}";
+            using var first = await admin.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+            Assert.IsTrue(first.Headers.CacheControl!.Private);
+            Assert.IsFalse(first.Headers.CacheControl.NoStore);
+            Assert.AreEqual(TimeSpan.FromDays(1), first.Headers.CacheControl.MaxAge);
+            Assert.AreEqual('"' + image.Hash + '"', first.Headers.ETag!.ToString());
+            CollectionAssert.AreEqual(bytes, await first.Content.ReadAsByteArrayAsync());
+            StringAssert.Contains(first.Headers.GetValues("Content-Security-Policy").Single(), "img-src 'self' data: blob:");
+
+            using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
+            conditional.Headers.IfNoneMatch.Add(first.Headers.ETag);
+            using var unchanged = await admin.SendAsync(conditional);
+            Assert.AreEqual(HttpStatusCode.NotModified, unchanged.StatusCode);
+            Assert.IsTrue(unchanged.Headers.CacheControl!.Private);
+            Assert.IsFalse(unchanged.Headers.CacheControl.NoStore);
+            Assert.AreEqual(0, (await unchanged.Content.ReadAsByteArrayAsync()).Length);
+
+            using var head = await admin.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+            Assert.AreEqual(HttpStatusCode.OK, head.StatusCode);
+            Assert.IsTrue(head.Headers.CacheControl!.Private);
+            Assert.AreEqual(bytes.Length, head.Content.Headers.ContentLength);
+
+            using var anonymous = Client();
+            using var denied = await anonymous.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.IsTrue(denied.Headers.CacheControl!.NoStore);
+            using var session = await admin.GetAsync("/api/v1/auth/session");
+            Assert.IsTrue(session.Headers.CacheControl!.NoStore);
+        }
+        finally
+        {
+            await store.WriteAsync(original);
+        }
     }
 
     [TestMethod]

@@ -1,29 +1,26 @@
 import { html } from 'lit';
 import { LightDomElement } from './light-dom-element';
+import { ArtworkController } from '../controllers/artwork-controller';
 
 export class LensAvatar extends LightDomElement {
   static properties = {
     name: { type: String },
     src: { type: String },
-    failedSource: { state: true },
   };
   name = '';
   src = '';
-  private failedSource = '';
+  private readonly artwork = new ArtworkController(this, () => this.src, '.avatar');
 
   render() {
-    const source = this.src;
     return html`<span class="avatar" aria-hidden="true">
       ${
-        this.src && this.failedSource !== this.src
+        this.artwork.url
           ? html`<img
-              src=${this.src}
+              src=${this.artwork.url}
               alt=""
-              loading="lazy"
               decoding="async"
-              @error=${() => {
-                this.failedSource = source;
-              }}
+              @error=${(event: Event) =>
+                this.artwork.rejectImage((event.currentTarget as HTMLImageElement).src)}
             />`
           : this.name
               .split(' ')

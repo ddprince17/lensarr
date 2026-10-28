@@ -27,6 +27,8 @@ public record ExternalUser : Entity
     public bool IsManaged { get; set; }
     /// <summary>An upstream media-server user identifier only when the provider supplies a verified association.</summary>
     public string? MediaServerUserId { get; set; }
+    /// <summary>The upstream server or tenant scope when one provider manages accounts on several servers.</summary>
+    public string? IdentityScope { get; set; }
     /// <summary>Provider-reported membership creation time, when available.</summary>
     public DateTimeOffset? JoinedAt { get; set; }
     /// <summary>The exception or membership expiry, or null when no expiry is supplied.</summary>

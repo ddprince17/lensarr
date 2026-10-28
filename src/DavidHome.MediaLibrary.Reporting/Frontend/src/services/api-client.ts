@@ -14,6 +14,7 @@ export async function api<T>(
   const response = await fetch(apiUrl(path), {
     method,
     credentials: 'same-origin',
+    priority: 'high',
     signal: signal ?? null,
     headers: {
       'Content-Type': 'application/json',

@@ -91,6 +91,8 @@ Sync imports movie/series posters from Plex and Jellyfin, plus account avatars w
 
 Images are stored in `artwork/` inside the configured application data directory, so the Docker data volume preserves them across restarts. Page views use authenticated local image URLs and never download directly from a media provider. Provider tokens and source image URLs are not exposed to browsers.
 
+Posters and avatars load near the viewport through a shared limit of two low-priority downloads. Scrolling away or changing an image cancels its pending transfer and releases its displayed image data. Page-data requests have higher priority and pagination does not wait for artwork. Versioned image URLs use a private one-day browser cache and support conditional requests; JSON APIs remain uncached.
+
 An unchanged image-specific API revision, such as a Plex thumbnail timestamp or Jellyfin image tag, reuses the cache without another image request. Otherwise, cached HTTP ETags or Last-Modified dates allow a HEAD check and conditional GET when needed; unchanged content is not downloaded again. If an image has no revision or HTTP validators, its cached copy is retained without future requests while its source URL stays the same. A changed image revision or URL can refresh it. Sync status reports images downloaded, reused and failed; an optional image failure preserves cached artwork and does not fail the library import.
 
 ## Sync status and retention

@@ -108,6 +108,9 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                 _status.ConnectionStarted(connections[index].Id);
                 runs[index] = await RefreshConnectionUnlockedAsync(connections[index], runs[index], ct).ConfigureAwait(false);
             }
+            current = -1;
+            _status.ConnectionsCompleted();
+            await ReconcilePeopleUnlockedAsync(actor, ct).ConfigureAwait(false);
             await _catalog.ReconcileAsync(ct).ConfigureAwait(false);
             completed = true;
         }
@@ -125,6 +128,20 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         {
             _status.Completed();
             await _history.FinishBatchAsync(runs, completed, ct.IsCancellationRequested).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReconcilePeopleUnlockedAsync(string actor, CancellationToken ct)
+    {
+        var connections = await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false);
+        var users = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
+        var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
+        var decisions = await _store.ReadAllAsync<PersonDuplicateDecision>(ct).ConfigureAwait(false);
+        var changes = new List<StoredChange>();
+        new ImportedPersonMatching(connections, users, people, [], decisions).Reconcile(users, people, decisions, changes, actor);
+        if (changes.Count > 0)
+        {
+            await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         }
     }
 
@@ -193,7 +210,8 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var id = Identity.For(c.Id, evt.ExternalUserId);
             users.TryAdd(id, new ExternalUser { Id = id, ConnectionId = c.Id, ExternalId = evt.ExternalUserId, Name = "Account " + evt.ExternalUserId, IdentityResolved = false });
         }
-        var matching = new ImportedPersonMatching(await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false), existingUsers.Values, people, users.Values);
+        var matching = new ImportedPersonMatching(await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false), existingUsers.Values, people, users.Values,
+            await _store.ReadAllAsync<PersonDuplicateDecision>(ct).ConfigureAwait(false));
         foreach (var user in users.Values)
         {
             if (string.IsNullOrWhiteSpace(user.Name))
@@ -235,9 +253,6 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             }
             changes.Add(ModelJson.Change(user));
         }
-        matching.Reconcile(existingUsers.Values.Where(user => !users.ContainsKey(user.Id)).Concat(users.Values), people,
-            await _store.ReadAllAsync<PersonDuplicateDecision>(ct).ConfigureAwait(false), changes, run.RequestedBy);
-        newPeople.RemoveWhere(id => people[id].MergedIntoId is not null);
         changes.AddRange(snapshot.Events.Select(ModelJson.Change));
         changes.AddRange(snapshot.Counters.Select(ModelJson.Change));
         changes.AddRange(snapshot.Requests.Select(ModelJson.Change));

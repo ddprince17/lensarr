@@ -2,42 +2,48 @@ using DavidHome.MediaLibrary.Reporting.Models;
 
 namespace DavidHome.MediaLibrary.Reporting.Core;
 
-/// <summary>Matches associated Plex/Tautulli identities while leaving independent-server matches for review.</summary>
+/// <summary>Matches unique verified emails across providers while preserving reviewed identity decisions.</summary>
 public sealed class ImportedPersonMatching
 {
     private readonly Dictionary<string, Connection> connections;
-    private readonly Dictionary<(string Family, string Email), List<ExternalUser>> groups = [];
+    private readonly Dictionary<string, List<ExternalUser>> groups = [];
     private readonly IReadOnlyDictionary<string, Person> people;
-    private readonly HashSet<(string Connection, string Email)> ambiguous = [];
+    private readonly HashSet<(string Connection, string Scope, string Email)> ambiguous = [];
+    private readonly PersonDuplicateDecision[] decisions;
 
     /// <summary>Indexes imported accounts once for this provider snapshot.</summary>
     /// <param name="connections">Configured provider relationships and server identities.</param>
     /// <param name="users">Previously imported accounts.</param>
     /// <param name="people">Current profiles and retained merge aliases.</param>
     /// <param name="incoming">Incoming identities, used to reject emails shared by several accounts on one platform.</param>
+    /// <param name="decisions">Administrator decisions that must survive further imports.</param>
     public ImportedPersonMatching(IEnumerable<Connection> connections, IEnumerable<ExternalUser> users, IReadOnlyDictionary<string, Person> people,
-        IEnumerable<ExternalUser> incoming)
+        IEnumerable<ExternalUser> incoming, PersonDuplicateDecision[] decisions)
     {
         this.connections = connections.ToDictionary(connection => connection.Id);
         this.people = people;
-        foreach (var group in incoming.Where(user => !user.IsManaged && user.IdentityResolved)
-            .GroupBy(user => (user.ConnectionId, Email: PersonEmail.Normalize(user.Email)))
-            .Where(group => group.Key.Email is not null && group.Select(user => user.ExternalId).Distinct().Count() > 1))
+        this.decisions = decisions;
+        var existing = users.ToArray();
+        foreach (var group in existing.Concat(incoming).Where(user => !user.IsManaged && user.IdentityResolved)
+            .GroupBy(user => (user.ConnectionId, Scope: user.IdentityScope ?? "", Email: PersonEmail.Normalize(user.Email)))
+            .Where(group => group.Key.Email is not null && group.Select(AccountKey).Distinct().Count() > 1))
         {
-            ambiguous.Add((group.Key.ConnectionId, group.Key.Email!));
+            ambiguous.Add((group.Key.ConnectionId, group.Key.Scope, group.Key.Email!));
         }
-        foreach (var user in users)
+        foreach (var user in existing)
         {
             Add(user);
         }
     }
 
-    /// <summary>Finds a unique existing associated profile for a newly encountered account.</summary>
+    /// <summary>Finds a unique existing profile for a newly encountered account on any platform.</summary>
     /// <param name="user">The enriched incoming account.</param>
     /// <returns>The existing canonical person, or null when matching needs review.</returns>
     public string? Match(ExternalUser user)
     {
-        if (Key(user) is not { } key || ambiguous.Contains((user.ConnectionId, key.Email)) || !groups.TryGetValue(key, out var members))
+        if (Key(user) is not { } key || ambiguous.Contains((user.ConnectionId, user.IdentityScope ?? "", key)) ||
+            !groups.TryGetValue(key, out var members) || user.PersonLinkOverridden || members.Any(member => member.PersonLinkOverridden) ||
+            decisions.Any(decision => PersonEmail.Normalize(decision.Email) == key))
         {
             return null;
         }
@@ -46,7 +52,7 @@ public sealed class ImportedPersonMatching
         return ids.Length == 1 ? ids[0] : null;
     }
 
-    /// <summary>Repairs pre-existing associated duplicates after newly available emails are imported.</summary>
+    /// <summary>Repairs retained duplicates after every connection in the batch has finished importing.</summary>
     /// <param name="users">The complete account metadata after applying this snapshot.</param>
     /// <param name="profiles">Mutable current profiles and retained aliases.</param>
     /// <param name="decisions">Reviewed requests to keep matching profiles separate.</param>
@@ -64,10 +70,10 @@ public sealed class ImportedPersonMatching
         foreach (var (key, members) in groups)
         {
             var ids = members.Select(member => Identity.PersonId(member.PersonId, profiles)).Distinct().ToArray();
-            if (ids.Length < 2 || members.Select(member => member.ConnectionId).Distinct().Count() < 2 ||
+            if (ids.Length < 2 || members.Select(member => (member.ConnectionId, member.IdentityScope)).Distinct().Count() < 2 ||
                 members.Any(member => member.PersonLinkOverridden) ||
-                members.GroupBy(member => member.ConnectionId).Any(group => group.Select(member => Identity.PersonId(member.PersonId, profiles)).Distinct().Count() > 1) ||
-                decisions.Any(decision => decision.Email == key.Email && ids.Contains(Identity.PersonId(decision.FirstPersonId, profiles)) &&
+                members.Any(member => ambiguous.Contains((member.ConnectionId, member.IdentityScope ?? "", key))) ||
+                decisions.Any(decision => PersonEmail.Normalize(decision.Email) == key && ids.Contains(Identity.PersonId(decision.FirstPersonId, profiles)) &&
                     ids.Contains(Identity.PersonId(decision.SecondPersonId, profiles))))
             {
                 continue;
@@ -86,7 +92,7 @@ public sealed class ImportedPersonMatching
                 var merged = source with { MergedIntoId = target.Id };
                 profiles[source.Id] = merged;
                 changes.Add(ModelJson.Change(merged));
-                changes.Add(ModelJson.Change(new AuditEntry { At = DateTimeOffset.UtcNow, Actor = actor, Action = "person.auto-merged", Detail = source.Name + " → " + target.Name + " (associated Plex/Tautulli email match)" }));
+                changes.Add(ModelJson.Change(new AuditEntry { At = DateTimeOffset.UtcNow, Actor = actor, Action = "person.auto-merged", Detail = source.Name + " → " + target.Name + " (matching imported email across connections)" }));
             }
         }
         foreach (var user in all)
@@ -112,23 +118,15 @@ public sealed class ImportedPersonMatching
         }
     }
 
-    private (string Family, string Email)? Key(ExternalUser user)
+    private string? Key(ExternalUser user)
     {
         if (!user.IdentityResolved || user.IsManaged || PersonEmail.Normalize(user.Email) is not { } email ||
-            !connections.TryGetValue(user.ConnectionId, out var connection))
+            !connections.TryGetValue(user.ConnectionId, out var connection) || !connection.Enabled)
         {
             return null;
         }
-        if (connection.Kind == ProviderKind.Plex)
-        {
-            return (connection.Id, email);
-        }
-        if (connection.Kind == ProviderKind.Tautulli && connection.MediaServerConnectionId is { } id &&
-            connections.TryGetValue(id, out var server) && server.Kind == ProviderKind.Plex &&
-            (connection.ServerIdentity is null || server.ServerIdentity is null || connection.ServerIdentity == server.ServerIdentity))
-        {
-            return (id, email);
-        }
-        return null;
+        return email;
     }
+
+    private static string AccountKey(ExternalUser user) => user.ProviderAccountId ?? user.MediaServerUserId ?? user.ExternalId;
 }

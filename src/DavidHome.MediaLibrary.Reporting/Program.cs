@@ -15,6 +15,7 @@ using DavidHome.MediaLibrary.Reporting.Security;
 using DavidHome.MediaLibrary.Reporting.Storage.Sqlite;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
 var reporting = builder.Configuration.GetSection(ReportingOptions.SectionName).Get<ReportingOptions>() ?? new();
@@ -97,10 +98,17 @@ app.Use(async (context, next) =>
     {
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Referrer-Policy"] = "same-origin";
-        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
         if (context.Request.Path.StartsWithSegments("/api"))
         {
-            context.Response.Headers.CacheControl = "no-store";
+            // Identity cookie renewal also changes cache headers. Restore only an explicitly
+            // private MVC policy on successful, authenticated responses; keep other APIs uncached.
+            var cache = context.GetEndpoint()?.Metadata.GetMetadata<ResponseCacheAttribute>();
+            context.Response.Headers.CacheControl = cache is { Location: ResponseCacheLocation.Client, NoStore: false } &&
+                                                    context.User.Identity?.IsAuthenticated == true &&
+                                                    context.Response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status304NotModified
+                ? $"private, max-age={cache.Duration}"
+                : "no-store";
         }
         else if (!app.Environment.IsDevelopment() && context.Request.Path.StartsWithSegments("/dist") &&
             Path.GetExtension(context.Request.Path.Value) is ".js" or ".css" &&
