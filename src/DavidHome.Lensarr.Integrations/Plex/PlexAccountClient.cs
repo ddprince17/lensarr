@@ -9,6 +9,9 @@ namespace DavidHome.Lensarr.Integrations.Plex;
 /// <param name="client">The injected client configured for the fixed Plex account API.</param>
 public sealed class PlexAccountClient(HttpClient client)
 {
+    /// <summary>The product identity shared by Plex API requests and the hosted authorization context.</summary>
+    public const string ProductName = "Lensarr";
+
     private readonly HttpClient _client = client ?? throw new ArgumentNullException(nameof(client));
     private static readonly JsonSerializerOptions ResponseOptions = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true };
 
@@ -52,7 +55,7 @@ public sealed class PlexAccountClient(HttpClient client)
         var request = new HttpRequestMessage(method, path);
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Add("X-Plex-Client-Identifier", clientIdentifier);
-        request.Headers.Add("X-Plex-Product", "Lensarr");
+        request.Headers.Add("X-Plex-Product", ProductName);
         return request;
     }
 
