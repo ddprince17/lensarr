@@ -46,8 +46,9 @@ public sealed class PlexSetupService(PlexAccountClient client, PlexSetupSessions
         }
         var session = new PlexSetupSession(connectionId, clientIdentifier, pin.Id, pin.Code, expiresAt);
         _sessions.Set(owner, session);
+        // Plex uses this context as X-Plex-Product when claiming the PIN.
         var url = "https://app.plex.tv/auth#?clientID=" + Uri.EscapeDataString(clientIdentifier) +
-            "&code=" + Uri.EscapeDataString(pin.Code) + "&context%5Bdevice%5D%5Bproduct%5D=Library%20Lens";
+            "&code=" + Uri.EscapeDataString(pin.Code) + "&context%5Bdevice%5D%5Bproduct%5D=" + Uri.EscapeDataString(PlexAccountClient.ProductName);
         return new PlexSetupChallenge(session.Id, url, expiresAt);
     }
 

@@ -9,6 +9,7 @@ using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.PlexSetup;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace DavidHome.Lensarr.Tests;
@@ -35,6 +36,43 @@ public sealed class PlexSetupTests
           {"name":"Unusable","clientIdentifier":"no-token","provides":"server","owned":true,"connections":[]}
         ]
         """;
+
+    [TestMethod]
+    public async Task AuthorizationUrlPreservesPinClientIdentity()
+    {
+        await using var fixture = new TestFixture();
+        var requests = new List<(string Product, string ClientIdentifier)>();
+        using var handler = new TestHttpHandler((request, _) =>
+        {
+            requests.Add((request.Headers.GetValues("X-Plex-Product").Single(),
+                request.Headers.GetValues("X-Plex-Client-Identifier").Single()));
+            return Task.FromResult(Json(Pin));
+        });
+        using var client = AccountClient(handler);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var setup = Service(client, cache, TimeProvider.System, fixture.Plex);
+
+        var started = await setup.StartAsync("admin-id", "new-plex", default);
+        var url = new Uri(started.AuthorizationUrl);
+        var parameters = QueryHelpers.ParseQuery(url.Fragment[1..]);
+        var status = await setup.CheckAsync("admin-id", started.Id, default);
+
+        Assert.AreEqual("https", url.Scheme);
+        Assert.AreEqual("app.plex.tv", url.Host);
+        Assert.AreEqual("/auth", url.AbsolutePath);
+        Assert.AreEqual("", url.Query, "Authorization parameters belong in the URL fragment.");
+        Assert.AreEqual("a+b code", parameters["code"].ToString());
+        Assert.AreEqual("Lensarr", parameters["context[device][product]"].ToString());
+        Assert.AreEqual("lensarr-new-plex", parameters["clientID"].ToString());
+        Assert.AreEqual("waiting", status.State);
+        Assert.AreEqual(2, requests.Count);
+        foreach (var request in requests)
+        {
+            Assert.AreEqual(request.Product, parameters["context[device][product]"].ToString(),
+                "Plex uses the authorization context as X-Plex-Product when claiming the PIN.");
+            Assert.AreEqual(request.ClientIdentifier, parameters["clientID"].ToString());
+        }
+    }
 
     [TestMethod]
     public async Task AuthorizationFindsOwnedServersKeepsTokensPrivateAndConsumesSetupOnSave()
