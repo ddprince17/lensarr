@@ -127,7 +127,12 @@ export class ReportingSettingsPanel extends ControllerView<SettingsController> {
         class="card mt-6"
         @submit=${(e: SubmitEvent) => {
           e.preventDefault();
-          void this.workspace.run(() => this.controller.testSmtp());
+          void this.workspace.run(async () => {
+            await this.controller.testSmtp();
+            await this.workspace.updateComplete;
+            await this.updateComplete;
+            this.querySelector('#smtp-test-feedback')?.scrollIntoView({ block: 'nearest' });
+          });
         }}
       >
         <section class="form-section">
@@ -148,13 +153,39 @@ export class ReportingSettingsPanel extends ControllerView<SettingsController> {
               true,
             )}
           </div>
-          <button
-            type="submit"
-            class="button secondary"
-            ?disabled=${this.workspace.busy || this.controller.state.smtpTesting}
-          >
-            ${this.controller.state.smtpTesting ? 'Sending test email…' : 'Send test email'}
-          </button>
+          <div id="smtp-test-feedback" aria-atomic="true">
+            ${
+              this.controller.state.smtpTestError
+                ? html`<div class="error" role="alert">
+                    <strong>Test email failed</strong>
+                    <p class="whitespace-pre-wrap break-words">
+                      ${this.controller.state.smtpTestError}
+                    </p>
+                    <p>Update the settings above, then retry the test with the current values.</p>
+                  </div>`
+                : nothing
+            }
+            ${
+              this.controller.state.smtpTestMessage
+                ? html`<div class="success" role="status">
+                    ${this.controller.state.smtpTestMessage}
+                  </div>`
+                : nothing
+            }
+            <button
+              type="submit"
+              class="button secondary"
+              ?disabled=${this.workspace.busy || this.controller.state.smtpTesting}
+            >
+              ${
+                this.controller.state.smtpTesting
+                  ? 'Sending test email…'
+                  : this.controller.state.smtpTestError
+                    ? 'Retry test email'
+                    : 'Send test email'
+              }
+            </button>
+          </div>
         </section>
       </form>`;
   }

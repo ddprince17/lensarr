@@ -6,17 +6,25 @@ module.exports = async function verifySmtpSettings(page) {
   const tests = [];
   const saves = [];
   let fail = false;
+  let settingsReads = 0;
+  const failureMessage =
+    "SMTP authentication failed for smtp.draft.example.test:465 (TLS on connect). Check whether SMTP authentication is enabled.\nServer detail: 535 5.7.139 SMTP AUTH disabled for this account.";
   let release;
+  let releaseFailure;
   const pending = new Promise((resolve) => {
     release = resolve;
+  });
+  const failurePending = new Promise((resolve) => {
+    releaseFailure = resolve;
   });
   const testRoute = async (route) => {
     tests.push(route.request().postDataJSON());
     await pending;
+    if (fail) await failurePending;
     await route.fulfill({
       status: fail ? 502 : 200,
       json: fail
-        ? { error: "SMTP connection, authentication or submission failed." }
+        ? { error: failureMessage }
         : {
             message:
               "The SMTP server accepted the test email. Check the recipient's inbox.",
@@ -24,7 +32,10 @@ module.exports = async function verifySmtpSettings(page) {
     });
   };
   const settingsRoute = async (route) => {
-    if (route.request().method() !== "PUT") return route.continue();
+    if (route.request().method() !== "PUT") {
+      settingsReads++;
+      return route.continue();
+    }
     const settings = route.request().postDataJSON();
     saves.push(settings);
     const { password, ...smtp } = settings.smtp;
@@ -44,6 +55,7 @@ module.exports = async function verifySmtpSettings(page) {
     await expect(
       page.getByRole("heading", { name: "Test email delivery", exact: true }),
     ).toBeVisible();
+    const panel = page.locator("reporting-settings-panel");
     await page
       .getByLabel("SMTP host", { exact: true })
       .fill("smtp.draft.example.test");
@@ -98,23 +110,60 @@ module.exports = async function verifySmtpSettings(page) {
     });
     expect(saves).toHaveLength(0);
     release();
-    await expect(
-      page.getByText(
-        "The SMTP server accepted the test email. Check the recipient's inbox.",
-        { exact: true },
-      ),
-    ).toBeVisible();
+    await expect(panel.getByRole("status")).toContainText(
+      "The SMTP server accepted the test email. Check the recipient's inbox.",
+    );
+    await expect(panel.getByRole("status")).toBeInViewport();
     await expect(send).toBeEnabled();
     fail = true;
     await send.click();
-    await expect(page.getByRole("alert")).toContainText(
-      "SMTP connection, authentication or submission failed.",
-    );
-    await expect(send).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Sending test email…", exact: true }),
+    ).toBeDisabled();
+    await page
+      .getByRole("heading", { name: "Your workspace, connected", exact: true })
+      .scrollIntoViewIfNeeded();
+    releaseFailure();
+    const feedback = panel.getByRole("alert");
+    await expect(feedback).toContainText("535 5.7.139 SMTP AUTH disabled");
+    await expect(feedback).toBeInViewport();
+    await expect(page.locator(".workspace > .error")).toHaveCount(0);
+    const retry = panel.getByRole("button", {
+      name: "Retry test email",
+      exact: true,
+    });
+    await expect(retry).toBeEnabled();
+    await expect(retry).toBeInViewport();
     await expect(page.getByLabel("SMTP password", { exact: true })).toHaveValue(
       "draft-password",
     );
     await expect(recipient).toHaveValue("recipient@example.test");
+    expect(saves).toHaveLength(0);
+
+    const readsBeforeRetry = settingsReads;
+    await page
+      .getByLabel("SMTP host", { exact: true })
+      .fill("smtp.corrected.example.test");
+    await page
+      .getByLabel("SMTP password", { exact: true })
+      .fill("corrected-password");
+    await recipient.fill("corrected@example.test");
+    fail = false;
+    await retry.click();
+    await expect(panel.getByRole("status")).toContainText(
+      "The SMTP server accepted the test email.",
+    );
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    expect(tests).toHaveLength(3);
+    expect(tests[2]).toMatchObject({
+      recipient: "corrected@example.test",
+      smtp: {
+        host: "smtp.corrected.example.test",
+        password: "corrected-password",
+      },
+    });
+    expect(settingsReads).toBe(readsBeforeRetry);
     expect(saves).toHaveLength(0);
 
     await recipient.fill("");
@@ -132,6 +181,7 @@ module.exports = async function verifySmtpSettings(page) {
     );
   } finally {
     release();
+    releaseFailure();
     await page.unroute("**/api/v1/settings/smtp/test", testRoute);
     await page.unroute("**/api/v1/settings", settingsRoute);
     await page.reload();

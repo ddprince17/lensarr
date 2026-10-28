@@ -24,6 +24,8 @@ export class SettingsController extends FeatureController<SettingsState> {
       settings: null,
       smtpTestRecipient: '',
       smtpTesting: false,
+      smtpTestError: '',
+      smtpTestMessage: '',
       connections: [],
       accounts: [],
       audit: [],
@@ -149,12 +151,21 @@ export class SettingsController extends FeatureController<SettingsState> {
   async testSmtp(): Promise<void> {
     if (!this.state.settings || this.state.smtpTesting) return;
     this.state.smtpTesting = true;
+    this.state.smtpTestError = '';
+    this.state.smtpTestMessage = '';
     try {
       const result = await api<{ message: string }>('/settings/smtp/test', 'POST', {
         smtp: this.state.settings.smtp,
         recipient: this.state.smtpTestRecipient.trim(),
       });
-      this.workspace.notify(result.message);
+      this.state.smtpTestMessage = result.message;
+    } catch (error) {
+      this.state.smtpTestError =
+        error instanceof TypeError
+          ? 'The SMTP test could not reach Lensarr. Check the application connection and retry the test.'
+          : error instanceof Error
+            ? error.message
+            : 'The SMTP test failed. Check the settings and retry the test.';
     } finally {
       this.state.smtpTesting = false;
     }

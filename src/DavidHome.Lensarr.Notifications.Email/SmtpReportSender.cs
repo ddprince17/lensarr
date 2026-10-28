@@ -39,18 +39,18 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         message.Body = new BodyBuilder { HtmlBody = delivery.Html }.ToMessageBody();
         using var client = new SmtpClient();
         client.Timeout = 60000;
-        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection").ConfigureAwait(false);
         if (settings.Username.Length > 0)
         {
             var password = _secrets.Unprotect(settings.PasswordCiphertext);
-            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings).ConfigureAwait(false);
+            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings, "authentication").ConfigureAwait(false);
         }
-        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission").ConfigureAwait(false);
         // SMTP acceptance is persisted separately from delivery to an inbox.
-        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect").ConfigureAwait(false);
     }
 
-    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings)
+    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step)
     {
         try
         {
@@ -59,8 +59,52 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         catch (Exception ex) when (ex is SocketException or IOException or SslHandshakeException or
             AuthenticationException or SmtpCommandException or SmtpProtocolException or NotSupportedException)
         {
-            var diagnostic = _diagnostics.Sanitize(ex, new Connection { SecretCiphertext = settings.PasswordCiphertext });
-            throw new ReportingException("SMTP connection, authentication or submission failed. Verify the server settings and delivery outcome.", 502, diagnostic);
+            var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext };
+            var diagnostic = _diagnostics.Sanitize(ex, provider);
+            var message = _diagnostics.SanitizeText(FailureMessage(ex, settings, step), provider);
+            throw new ReportingException(message, 502, diagnostic);
         }
     }
+
+    private static string FailureMessage(Exception exception, SmtpSettings settings, string step)
+    {
+        var security = settings.Security == "ssl" ? "TLS on connect" : "STARTTLS";
+        var advice = exception switch
+        {
+            SocketException socket => SocketAdvice(socket),
+            SslHandshakeException => "TLS negotiation failed. Check the port and security mode, and the server certificate's hostname, trust and expiration.",
+            AuthenticationException => "The server refused authentication. Check the username and password, app-password requirements, and whether SMTP authentication is enabled for this account.",
+            SmtpCommandException command => $"The server returned SMTP {(int)command.StatusCode} ({command.ErrorCode}). {CommandAdvice(command)}",
+            NotSupportedException => "The server does not support the requested TLS or authentication method. Check the security mode, port and server capabilities.",
+            SmtpProtocolException => "The server returned an invalid or unexpected SMTP response. Check the host, port and security mode.",
+            IOException { InnerException: SocketException socket } => SocketAdvice(socket),
+            _ => $"The SMTP connection was interrupted (I/O error 0x{exception.HResult:X8}). Check network availability and server timeouts."
+        };
+        var outcome = step == "disconnect" || (step == "message submission" && exception is not SmtpCommandException)
+            ? " The message may already have been accepted; check the recipient's inbox before retrying."
+            : "";
+        // Omit oversized provider text in full; truncating it before redaction could expose part of a credential.
+        var response = exception.Message.Length <= 4096 ? exception.Message : "[Server response omitted because it exceeded the diagnostic limit.]";
+        return $"SMTP {step} failed for {settings.Host}:{settings.Port} ({security}). {advice}{outcome}\nServer detail: {response}";
+    }
+
+    private static string SocketAdvice(SocketException socket)
+    {
+        var advice = socket.SocketErrorCode switch
+        {
+            SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => "The SMTP hostname could not be resolved. Check the host and DNS configuration.",
+            SocketError.ConnectionRefused => "The server refused the connection. Check that SMTP is listening on this port and the firewall allows access.",
+            SocketError.TimedOut => "The connection timed out. Check the host, port, firewall and server availability.",
+            _ => "The server could not be reached or the connection was interrupted. Check network connectivity and firewall rules."
+        };
+        return $"{advice} Socket error: {socket.SocketErrorCode} (native code {socket.NativeErrorCode}).";
+    }
+
+    private static string CommandAdvice(SmtpCommandException command) => command.ErrorCode switch
+    {
+        SmtpErrorCode.SenderNotAccepted => "Check Sender email and which sender addresses this account is allowed to use.",
+        SmtpErrorCode.RecipientNotAccepted => "Check the recipient address and the account's relay permissions.",
+        SmtpErrorCode.MessageNotAccepted => "Check sending limits, relay permissions and the server's message policy.",
+        _ => "Check the server response and its SMTP configuration."
+    };
 }
