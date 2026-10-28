@@ -14,7 +14,7 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
 {
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
-    /// <summary>Submits a prepared removal notice through TLS SMTP without bypassing certificate validation.</summary>
+    /// <summary>Submits a prepared notice through TLS SMTP using the administrator's certificate trust preference.</summary>
     /// <param name="delivery">The persisted, prepared recipient removal notice.</param>
     /// <param name="settings">Editable application analytics or provider configuration.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
@@ -39,6 +39,10 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         message.Body = new BodyBuilder { HtmlBody = delivery.Html }.ToMessageBody();
         using var client = new SmtpClient();
         client.Timeout = 60000;
+        if (settings.AllowSelfSignedCertificates)
+        {
+            client.ServerCertificateValidationCallback = (_, certificate, chain, errors) => SmtpCertificateValidator.Validate(certificate, chain, errors);
+        }
         await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection").ConfigureAwait(false);
         if (settings.Username.Length > 0)
         {

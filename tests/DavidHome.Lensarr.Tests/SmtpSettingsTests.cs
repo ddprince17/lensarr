@@ -15,7 +15,28 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class SmtpSettingsTests
 {
     private static SmtpInput Draft(string? password = null) =>
-        new(" smtp.draft.example.test ", 465, "ssl", "draft-user", password, "sender@example.test", "Draft sender");
+        new(" smtp.draft.example.test ", 465, "ssl", "draft-user", password, "sender@example.test", "Draft sender", false);
+
+    [TestMethod]
+    public async Task SelfSignedPreferenceDefaultsOffAndRoundTripsWithoutDraftTestsSavingIt()
+    {
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
+        var controller = Controller(fixture);
+        var initial = JsonSerializer.SerializeToElement(((OkObjectResult)await controller.SettingsAsync(default)).Value, ModelJson.Options);
+        Assert.IsFalse(initial.GetProperty("smtp").GetProperty("allowSelfSignedCertificates").GetBoolean());
+        var baseline = initial.Deserialize<SettingsInput>(ModelJson.Options)!;
+        foreach (var enabled in new[] { true, false })
+        {
+            var smtp = Draft() with { AllowSelfSignedCertificates = enabled };
+            var result = (OkObjectResult)await controller.SaveSettingsAsync(baseline with { Smtp = smtp }, default);
+            var response = JsonSerializer.SerializeToElement(result.Value, ModelJson.Options);
+            Assert.AreEqual(enabled, response.GetProperty("smtp").GetProperty("allowSelfSignedCertificates").GetBoolean());
+            await controller.TestSmtpAsync(new(smtp with { AllowSelfSignedCertificates = !enabled }, "recipient@example.test"), default);
+            Assert.AreEqual(!enabled, fixture.Sender.Settings!.AllowSelfSignedCertificates);
+            Assert.AreEqual(enabled, (await fixture.Store.ReadAsync<AppSettings>("settings"))!.Smtp.AllowSelfSignedCertificates);
+        }
+    }
 
     [DataTestMethod]
     [DataRow(null)]

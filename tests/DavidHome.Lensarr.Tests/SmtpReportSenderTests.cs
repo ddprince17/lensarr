@@ -11,6 +11,74 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class SmtpReportSenderTests
 {
+    [DataTestMethod]
+    [DataRow("starttls", false)]
+    [DataRow("starttls", true)]
+    [DataRow("ssl", false)]
+    [DataRow("ssl", true)]
+    public async Task SelfSignedTlsRequiresAnExplicitOptIn(string security, bool allow)
+    {
+        await using var fixture = new TestFixture();
+        using var certificate = SmtpTestCertificates.Create();
+        await using var server = new SmtpTlsFixture(certificate, security, NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        var smtp = new SmtpSettings
+        {
+            Host = "localhost",
+            Port = server.Port,
+            Security = security,
+            AllowSelfSignedCertificates = allow,
+            FromAddress = "sender@example.test"
+        };
+        var delivery = new ReportDelivery { Recipient = "recipient@example.test", Subject = "TLS test", Html = "<p>Test</p>" };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        if (allow)
+        {
+            await sender.SendAsync(delivery, smtp, timeout.Token);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(delivery, smtp, timeout.Token));
+            StringAssert.Contains(failure.Message, "TLS negotiation failed");
+        }
+        await server.Completion;
+        Assert.AreEqual(allow, server.Submitted);
+        if (allow)
+        {
+            Assert.IsNull(server.Failure);
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("starttls", "expired")]
+    [DataRow("ssl", "expired")]
+    [DataRow("starttls", "hostname")]
+    [DataRow("ssl", "hostname")]
+    public async Task SelfSignedOptInStillRejectsExpiredOrMismatchedCertificates(string security, string invalid)
+    {
+        await using var fixture = new TestFixture();
+        using var certificate = invalid == "expired"
+            ? SmtpTestCertificates.Create(notBefore: DateTimeOffset.UtcNow.AddDays(-7), notAfter: DateTimeOffset.UtcNow.AddDays(-1))
+            : SmtpTestCertificates.Create("other.example.test");
+        await using var server = new SmtpTlsFixture(certificate, security, NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(new()
+        {
+            Recipient = "recipient@example.test"
+        }, new()
+        {
+            Host = "localhost",
+            Port = server.Port,
+            Security = security,
+            AllowSelfSignedCertificates = true,
+            FromAddress = "sender@example.test"
+        }, timeout.Token));
+        await server.Completion;
+        StringAssert.Contains(failure.Message, "TLS negotiation failed");
+        Assert.IsFalse(server.Submitted);
+    }
+
     [TestMethod]
     public async Task SmtpFailuresRedactUnsavedTestPasswordsAndRetainDiagnosticEvidence()
     {

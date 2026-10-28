@@ -13,6 +13,7 @@ export interface Settings {
     host: string;
     port: number;
     security: string;
+    allowSelfSignedCertificates: boolean;
     username: string;
     password?: string;
     hasPassword?: boolean;
