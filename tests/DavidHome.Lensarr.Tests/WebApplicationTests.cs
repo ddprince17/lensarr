@@ -502,6 +502,7 @@ public sealed class WebApplicationTests
                 security = "starttls",
                 username = "",
                 password = "test-mail-password",
+                allowSelfSignedCertificates = true,
                 fromAddress = "",
                 fromName = "Library"
             }
@@ -514,6 +515,7 @@ public sealed class WebApplicationTests
         Assert.IsFalse(text.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase));
         var settings = await admin.GetFromJsonAsync<JsonElement>("/api/v1/settings");
         Assert.IsTrue(settings.GetProperty("hasAiKey").GetBoolean());
+        Assert.IsTrue(settings.GetProperty("smtp").GetProperty("allowSelfSignedCertificates").GetBoolean());
         var blank = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(settings.GetRawText())!;
         blank["aiKey"] = JsonSerializer.SerializeToElement("");
         var again = await SendAsync(admin, "/api/v1/settings", HttpMethod.Put, blank, adminCsrf);

@@ -116,6 +116,7 @@ function smtpSetup() {
       host: 'smtp.draft.example.test',
       port: 465,
       security: 'ssl',
+      allowSelfSignedCertificates: false,
       username: 'draft-user',
       password: 'draft-password',
       fromAddress: 'sender@example.test',
@@ -129,6 +130,7 @@ function smtpSetup() {
 
 test('SMTP tests submit drafts without saving, prevent duplicates and keep acceptance beside the form', async (context) => {
   const controller = smtpSetup();
+  controller.state.settings.smtp.allowSelfSignedCertificates = true;
   const settings = structuredClone(controller.state.settings);
   controller.state.smtpTestError = 'Previous failure';
   controller.state.smtpTestMessage = 'Previous acceptance';
@@ -153,6 +155,7 @@ test('SMTP tests submit drafts without saving, prevent duplicates and keep accep
     smtp: settings.smtp,
     recipient: 'recipient@example.test',
   });
+  assert.equal(JSON.parse(requests[0].body).smtp.allowSelfSignedCertificates, true);
   assert.deepEqual(controller.workspace.notifications, []);
   finish({
     ok: true,

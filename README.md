@@ -176,6 +176,8 @@ When Tautulli is configured, its imported playback history still contributes to 
 
 Under **Settings → Reporting & email**, enter a **Test recipient email** and select **Send test email** to check the current SMTP fields without saving them. A blank password reuses the saved password. Success means the SMTP server accepted the message; check the recipient's inbox to confirm delivery. SMTP tests are disabled in demo mode.
 
+For an SMTP server you trust that uses a self-signed certificate, enable **Allow self-signed SMTP certificates**. The option is off by default and applies to both draft tests and saved email delivery settings. Hostname, expiration and other certificate validation checks still apply.
+
 Test results appear beside the SMTP test controls and are brought into view. Failures identify the failed step, host, port and security mode, include credential-redacted server details and error codes, and suggest what to check. **Retry test email** sends another test using the current fields without reloading the page or saving settings.
 
 Select a policy, review eligible titles, and create a draft. Approve the exact file inventory. Send or export personalized notices. For external delivery, confirm **NOTICES SENT** after informing the affected users. The notice period starts after confirmation (or SMTP acceptance for every approved recipient). Execute with **DELETE MEDIA** when that period has elapsed.

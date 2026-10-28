@@ -116,6 +116,18 @@ export class ReportingSettingsPanel extends ControllerView<SettingsController> {
               s.smtp.fromName = v;
             })}
           </div>
+          ${checkbox(
+            'Allow self-signed SMTP certificates',
+            s.smtp.allowSelfSignedCertificates,
+            (v) => {
+              s.smtp.allowSelfSignedCertificates = v;
+              this.workspace.requestUpdate();
+            },
+          )}
+          <p class="field-help">
+            Trusts self-signed certificates from this SMTP server. Hostname and expiry checks still
+            apply.
+          </p>
         </section>
         <div class="form-section flex justify-end">
           <button class="button primary" ?disabled=${this.workspace.busy}>

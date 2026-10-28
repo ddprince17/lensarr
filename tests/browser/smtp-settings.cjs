@@ -56,6 +56,12 @@ module.exports = async function verifySmtpSettings(page) {
       page.getByRole("heading", { name: "Test email delivery", exact: true }),
     ).toBeVisible();
     const panel = page.locator("reporting-settings-panel");
+    const selfSigned = panel.getByRole("checkbox", {
+      name: "Allow self-signed SMTP certificates",
+      exact: true,
+    });
+    await expect(selfSigned).toBeVisible();
+    await selfSigned.check();
     await page
       .getByLabel("SMTP host", { exact: true })
       .fill("smtp.draft.example.test");
@@ -102,6 +108,7 @@ module.exports = async function verifySmtpSettings(page) {
         host: "smtp.draft.example.test",
         port: 465,
         security: "ssl",
+        allowSelfSignedCertificates: true,
         username: "draft-user",
         password: "draft-password",
         fromAddress: "sender@example.test",
@@ -147,6 +154,7 @@ module.exports = async function verifySmtpSettings(page) {
     await page
       .getByLabel("SMTP password", { exact: true })
       .fill("corrected-password");
+    await selfSigned.uncheck();
     await recipient.fill("corrected@example.test");
     fail = false;
     await retry.click();
@@ -161,6 +169,7 @@ module.exports = async function verifySmtpSettings(page) {
       smtp: {
         host: "smtp.corrected.example.test",
         password: "corrected-password",
+        allowSelfSignedCertificates: false,
       },
     });
     expect(settingsReads).toBe(readsBeforeRetry);
@@ -174,6 +183,7 @@ module.exports = async function verifySmtpSettings(page) {
       page.getByText("Workspace preferences saved.", { exact: true }),
     ).toBeVisible();
     expect(saves).toHaveLength(1);
+    expect(saves[0].smtp.allowSelfSignedCertificates).toBe(false);
     expect(saves[0]).not.toHaveProperty("recipient");
     expect(saves[0]).not.toHaveProperty("smtpTestRecipient");
     await expect(page.getByLabel("SMTP password", { exact: true })).toHaveValue(

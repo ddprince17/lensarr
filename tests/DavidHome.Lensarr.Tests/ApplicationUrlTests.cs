@@ -89,7 +89,7 @@ public sealed class ApplicationUrlTests
         Assert.IsTrue(initial.GetProperty("applicationUrlManaged").GetBoolean());
 
         var input = new SettingsInput(15, 120, 7, "https://attempted-change.example.test", true, false, "custom-model", null,
-            new SmtpInput("", 587, "starttls", "", null, "", "Lensarr"));
+            new SmtpInput("", 587, "starttls", "", null, "", "Lensarr", false));
         var updated = Response(await controller.SaveSettingsAsync(input, default));
         Assert.AreEqual("https://environment.example.test/lens", updated.GetProperty("applicationUrl").GetString());
         var stored = (await fixture.Store.ReadAsync<AppSettings>("settings"))!;
