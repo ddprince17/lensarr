@@ -24,7 +24,7 @@ internal sealed class AnalyticsIndex
 
     internal string? PersonFor(PlayEvent play) => People.GetValueOrDefault((play.ConnectionId, play.ExternalUserId));
     internal string? PersonFor(UsageCounter counter) => People.GetValueOrDefault((counter.ConnectionId, counter.ExternalUserId));
-    internal string? TitleFor(PlayEvent play) => TitleFor(play.MediaServerConnectionId, play.ExternalItemId);
+    internal string? TitleFor(PlayEvent play) => play.ContentIdentityMismatch ? null : TitleFor(play.MediaServerConnectionId, play.ExternalItemId);
     internal string? TitleFor(UsageCounter counter) => TitleFor(counter.ConnectionId, counter.ExternalItemId);
 
     private string? TitleFor(string connectionId, string externalId)

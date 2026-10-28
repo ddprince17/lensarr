@@ -70,7 +70,7 @@ public sealed class ConnectorTests
             Assert.IsTrue(uri.Contains("include_activity=0"));
             Assert.AreEqual("secret", request.Headers.GetValues("X-Api-Key").Single());
             Assert.IsFalse(uri.Contains("apikey="));
-            return """{"response":{"result":"success","data":{"recordsFiltered":1,"data":[{"row_id":9,"reference_id":7,"media_type":"movie","rating_key":1,"user_id":42,"started":1700000000,"stopped":1700001800,"play_duration":1500,"paused_counter":300,"percent_complete":90}]}}}""";
+            return """{"response":{"result":"success","data":{"recordsFiltered":1,"data":[{"row_id":9,"reference_id":7,"media_type":"movie","rating_key":1,"user_id":42,"started":1700000000,"stopped":1700001800,"play_duration":1500,"paused_counter":300,"percent_complete":90,"guid":"plex://movie/original","title":"A film","year":2020}]}}}""";
         });
         using var client = new HttpClient(handler, disposeHandler: false);
         var http = new PlatformHttp(client, new PlainSecrets());
@@ -87,6 +87,9 @@ public sealed class ConnectorTests
         Assert.AreEqual("7", snapshot.Events[0].SessionGroupId);
         Assert.AreEqual(1500d, snapshot.Events[0].ActiveSeconds);
         Assert.AreEqual("p", snapshot.Events[0].MediaServerConnectionId);
+        Assert.AreEqual("plex://movie/original", snapshot.Events[0].ContentIdentity!.Guid);
+        Assert.AreEqual("A film", snapshot.Events[0].ContentIdentity!.Title);
+        Assert.AreEqual(2020, snapshot.Events[0].ContentIdentity!.Year);
         Assert.IsTrue(handler.Paths.All(x => x.StartsWith("/base/api/v2")));
     }
 

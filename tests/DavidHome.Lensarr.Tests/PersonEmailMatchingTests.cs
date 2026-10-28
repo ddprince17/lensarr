@@ -21,6 +21,7 @@ public sealed class PersonEmailMatchingTests
             MediaServerConnectionId = "plex",
             ExternalUserId = "100",
             ExternalItemId = "1",
+            ContentIdentity = new() { Kind = MediaKind.Movie, Title = "A film", Year = 2020 },
             StartedAt = fixture.Now.AddMinutes(-5),
             Evidence = EvidenceKind.NativeHistory
         };

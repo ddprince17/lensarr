@@ -68,19 +68,22 @@ public sealed class AnalyticsService
             var authority = enabled.Values.Where(x => x.Id == server.Key || x.MediaServerConnectionId == server.Key)
                 .Where(x => x.DetailedHistoryFrom.HasValue && x.LastSuccessfulSync.HasValue)
                 .OrderBy(x => x.Kind == ProviderKind.Tautulli ? 0 : 1).ThenBy(x => x.Id).FirstOrDefault();
-            var rich = server.Where(x => x.Evidence == EvidenceKind.DetailedSession &&
+            var rejectedItems = server.Where(play => play.ContentIdentityMismatch && play.ConnectionId == authority?.Id)
+                .Select(play => play.ExternalItemId).ToHashSet();
+            var verified = server.Where(play => !play.ContentIdentityMismatch).ToArray();
+            var rich = verified.Where(x => x.Evidence == EvidenceKind.DetailedSession &&
                 (authority is null || x.ConnectionId == authority.Id)).ToArray();
             result.AddRange(rich);
-            var observed = server.Where(x => x.Evidence == EvidenceKind.ObservedSession)
-                .Where(x => jellyfin || authority is null || !x.Finalized || x.StartedAt < authority.DetailedHistoryFrom ||
+            var observed = verified.Where(x => x.Evidence == EvidenceKind.ObservedSession)
+                .Where(x => jellyfin || authority is null || rejectedItems.Contains(x.ExternalItemId) || !x.Finalized || x.StartedAt < authority.DetailedHistoryFrom ||
                     (x.EndedAt ?? x.StartedAt) > authority.LastSuccessfulSync)
                 .Where(x => !rich.Any(r => (!jellyfin || ValidDuration(r)) && r.ExternalItemId == x.ExternalItemId &&
                     SameViewer(r, x) && Overlaps(r, x))).ToArray();
             result.AddRange(observed);
-            result.AddRange(server.Where(x => x.Evidence == EvidenceKind.NativeHistory)
+            result.AddRange(verified.Where(x => x.Evidence == EvidenceKind.NativeHistory)
                 // A successful plugin query does not prove it retained every session in that time range.
-                .Where(x => jellyfin || authority is null || x.StartedAt < authority.DetailedHistoryFrom || x.StartedAt > authority.LastSuccessfulSync)
-                .Where(x => !jellyfin || !rich.Any(r => ValidDuration(r) && r.ExternalItemId == x.ExternalItemId &&
+                .Where(x => jellyfin || authority is null || rejectedItems.Contains(x.ExternalItemId) || x.StartedAt < authority.DetailedHistoryFrom || x.StartedAt > authority.LastSuccessfulSync)
+                .Where(x => !jellyfin && !rejectedItems.Contains(x.ExternalItemId) || !rich.Any(r => (!jellyfin || ValidDuration(r)) && r.ExternalItemId == x.ExternalItemId &&
                     SameViewer(r, x) && Overlaps(r, x)))
                 .Where(x => !observed.Any(o => (!jellyfin || ValidDuration(o)) && o.ExternalItemId == x.ExternalItemId && SameViewer(o, x) && Overlaps(o, x))));
         }

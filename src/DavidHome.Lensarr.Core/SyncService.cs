@@ -202,6 +202,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var received = snapshot.Items.Select(x => x.Id).ToHashSet();
             changes.AddRange(oldItems.Values.Where(x => !received.Contains(x.Id)).Select(x => ModelJson.Change(x with { Available = false })));
         }
+        snapshot = await PlaybackHistoryValidation.ApplyAsync(_store, c, snapshot, changes, ct).ConfigureAwait(false);
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var users = snapshot.Users.ToDictionary(x => x.Id);
         var newPeople = new HashSet<string>();

@@ -102,6 +102,10 @@ internal static class ReportingSchema
           SELECT id,json FROM enabled WHERE (id=$server OR json_extract(json,'$.mediaServerConnectionId')=$server)
           AND json_extract(json,'$.detailedHistoryFrom') IS NOT NULL AND json_extract(json,'$.lastSuccessfulSync') IS NOT NULL
           ORDER BY CASE json_extract(json,'$.kind') WHEN 'tautulli' THEN 0 ELSE 1 END,id LIMIT 1
+        ), rejected AS (
+          SELECT 1 FROM documents WHERE type='PlayEvent' AND json_extract(json,'$.connectionId')=(SELECT id FROM authority)
+            AND json_extract(json,'$.mediaServerConnectionId')=$server AND json_extract(json,'$.externalItemId')=$item
+            AND json_extract(json,'$.contentIdentityMismatch')=1 LIMIT 1
         ), raw AS MATERIALIZED (
           SELECT d.id,d.json,json_extract(d.json,'$.connectionId') connection,json_extract(d.json,'$.externalUserId') user,
             coalesce(a.person,json_extract(d.json,'$.connectionId')||':'||json_extract(d.json,'$.externalUserId')) viewer,
@@ -114,20 +118,22 @@ internal static class ReportingSchema
           JOIN enabled s ON s.id=$server
           LEFT JOIN reporting_accounts a ON a.connection=json_extract(d.json,'$.connectionId') AND a.external=json_extract(d.json,'$.externalUserId')
           WHERE d.type='PlayEvent' AND json_extract(d.json,'$.mediaServerConnectionId')=$server AND json_extract(d.json,'$.externalItemId')=$item
+            AND coalesce(json_extract(d.json,'$.contentIdentityMismatch'),0)=0
         ), rich AS MATERIALIZED (
           SELECT * FROM raw WHERE evidence='detailedSession' AND (NOT EXISTS(SELECT 1 FROM authority) OR connection=(SELECT id FROM authority))
         ), observed AS MATERIALIZED (
           SELECT o.* FROM raw o WHERE o.evidence='observedSession' AND
-            ($jellyfin OR NOT EXISTS(SELECT 1 FROM authority) OR json_extract(o.json,'$.finalized')=0 OR
+            ($jellyfin OR NOT EXISTS(SELECT 1 FROM authority) OR EXISTS(SELECT 1 FROM rejected) OR json_extract(o.json,'$.finalized')=0 OR
              o.started<julianday((SELECT json_extract(json,'$.detailedHistoryFrom') FROM authority)) OR
              coalesce(o.ended,o.started)>julianday((SELECT json_extract(json,'$.lastSuccessfulSync') FROM authority)))
           AND NOT EXISTS(SELECT 1 FROM rich r WHERE (NOT $jellyfin OR r.active>=0) AND
             (r.user=o.user OR (NOT $jellyfin AND r.viewer=o.viewer)) AND o.started<=r.overlap_end+90.0/86400 AND r.started<=o.overlap_end+90.0/86400)
         ), native AS (
           SELECT n.* FROM raw n WHERE n.evidence='nativeHistory' AND
-            ($jellyfin OR NOT EXISTS(SELECT 1 FROM authority) OR n.started<julianday((SELECT json_extract(json,'$.detailedHistoryFrom') FROM authority)) OR
+            ($jellyfin OR NOT EXISTS(SELECT 1 FROM authority) OR EXISTS(SELECT 1 FROM rejected) OR n.started<julianday((SELECT json_extract(json,'$.detailedHistoryFrom') FROM authority)) OR
              n.started>julianday((SELECT json_extract(json,'$.lastSuccessfulSync') FROM authority)))
-          AND (NOT $jellyfin OR NOT EXISTS(SELECT 1 FROM rich r WHERE r.active>=0 AND r.user=n.user AND
+          AND (NOT $jellyfin AND NOT EXISTS(SELECT 1 FROM rejected) OR NOT EXISTS(SELECT 1 FROM rich r WHERE (NOT $jellyfin OR r.active>=0) AND
+            (r.user=n.user OR (NOT $jellyfin AND r.viewer=n.viewer)) AND
             n.started<=r.overlap_end+90.0/86400 AND r.started<=n.overlap_end+90.0/86400))
           AND NOT EXISTS(SELECT 1 FROM observed o WHERE (NOT $jellyfin OR o.active>=0) AND
             (o.user=n.user OR (NOT $jellyfin AND o.viewer=n.viewer)) AND n.started<=o.overlap_end+90.0/86400 AND o.started<=n.overlap_end+90.0/86400)
