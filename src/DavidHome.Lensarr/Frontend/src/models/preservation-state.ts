@@ -12,5 +12,8 @@ export interface PreservationState {
   ruleExplanation: string;
   ruleUnresolved: string[];
   rulePrompt: string;
+  ruleAcceptedPrompt: string | null;
+  ruleAiLoading: boolean;
+  ruleAiError: string;
   formProtection: ProtectionForm;
 }

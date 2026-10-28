@@ -4,15 +4,15 @@ import { ControllerView } from './controller-view';
 import type { PreservationTitlesController } from '../controllers/preservation-titles-controller';
 import { icon } from '../templates/icon';
 
-/** Explicit OpenAI proposals remain separate from the reviewed title set until accepted. */
+/** AI proposals remain separate from the reviewed title set until accepted. */
 export class PreservationTitleSuggestions extends ControllerView<PreservationTitlesController> {
   render() {
     const state = this.controller.state;
     return html`<details class="title-ai-section">
       <summary>${icon('sparkle')}Suggest individual titles with AI</summary>
       <p class="field-help mt-3">
-        Sends the available movie and TV series titles, years, genres, tags, collections and content
-        ratings to your configured OpenAI model. Viewing history, people and file paths are
+        Shares the available movie and TV series titles, years, genres, tags, collections and
+        content ratings with your chosen AI. Viewing history, people, file paths and credentials are
         excluded. Review the suggestions before adding them.
       </p>
       <div class="field mt-3">
@@ -25,17 +25,21 @@ export class PreservationTitleSuggestions extends ControllerView<PreservationTit
           @input=${(event: Event) => this.controller.changePrompt((event.target as HTMLTextAreaElement).value)}
         ></textarea>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="button"
-          ?disabled=${state.aiLoading || state.prompt.trim().length < 3}
-          @click=${() => this.controller.suggestTitles()}
-        >
-          ${icon('sparkle')}Suggest titles
-        </button>
-        ${state.aiLoading ? html`<span class="field-help flex items-center gap-2" role="status"><span class="spinner sync-spinner"></span>Reviewing the available catalog…</span><button type="button" class="button small" @click=${() => this.controller.cancelSuggestions()}>Cancel suggestions</button>` : nothing}
-      </div>
+      <ai-assistance
+        .controller=${this.controller.manual}
+        .revision=${this.revision}
+        .connected=${html`<div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="button"
+            ?disabled=${state.aiLoading || state.prompt.trim().length < 3}
+            @click=${() => this.controller.suggestTitles()}
+          >
+            ${icon('sparkle')}Suggest titles
+          </button>
+          ${state.aiLoading ? html`<span class="field-help flex items-center gap-2" role="status"><span class="spinner sync-spinner"></span>Reviewing the available catalog…</span><button type="button" class="button small" @click=${() => this.controller.cancelSuggestions()}>Cancel suggestions</button>` : nothing}
+        </div> `}
+      ></ai-assistance>
       ${state.aiError ? html`<p class="error mt-3" role="alert">${state.aiError}</p>` : nothing}
       ${
         state.proposal

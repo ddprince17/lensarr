@@ -5,6 +5,7 @@ import type { PreservationTitle } from '../models/preservation-title';
 import type { PreservationTitlePage } from '../models/preservation-title-page';
 import type { TitleSelectionDraft } from '../models/title-selection-draft';
 import { api } from '../services/api-client';
+import { ManualAiController } from './manual-ai-controller';
 
 /** Owns cancellable catalog searches and reviewed explicit-title selections. */
 export class PreservationTitlesController extends FeatureController<PreservationTitlesState> {
@@ -17,6 +18,7 @@ export class PreservationTitlesController extends FeatureController<Preservation
   private aiRevision = 0;
   private unresolvedKeys: string[] = [];
   readonly maximumTitles = 5000;
+  readonly manual: ManualAiController<TitleSelectionDraft>;
 
   constructor(workspace: WorkspaceHost) {
     super(workspace, {
@@ -39,6 +41,38 @@ export class PreservationTitlesController extends FeatureController<Preservation
       aiLoading: false,
       aiError: '',
     });
+    this.manual = new ManualAiController(
+      workspace,
+      '/exceptions/titles',
+      (drafts, prompt) => {
+        this.applyProposal(
+          {
+            items: [
+              ...new Map(
+                drafts.flatMap((draft) => draft.items).map((item) => [item.title.key, item]),
+              ).values(),
+            ],
+            explanation: [...new Set(drafts.map((draft) => draft.explanation))].join('\n'),
+            unresolvedTerms: [
+              ...new Map(
+                drafts
+                  .flatMap((draft) => draft.unresolvedTerms)
+                  .map((term) => [term.toLocaleLowerCase(), term]),
+              ).values(),
+            ],
+            catalogCount: this.manual.state.exported?.catalogCount ?? 0,
+          },
+          prompt,
+        );
+      },
+      () => {
+        this.cancelSuggestions();
+        this.state.proposal = null;
+        this.state.proposalSelection = [];
+        this.state.aiError = '';
+      },
+      () => this.cancelSuggestions(),
+    );
   }
 
   override hostDisconnected(): void {
@@ -48,6 +82,7 @@ export class PreservationTitlesController extends FeatureController<Preservation
   reset(selected: PreservationTitle[] = [], prompt: string | null = null): void {
     this.cancelPending();
     this.unresolvedKeys = [];
+    this.manual.reset(prompt ?? '');
     Object.assign(this.state, {
       selected,
       selectionError: '',
@@ -190,9 +225,11 @@ export class PreservationTitlesController extends FeatureController<Preservation
     this.state.proposal = null;
     this.state.proposalSelection = [];
     this.state.aiError = '';
+    this.manual.reset(prompt);
   }
 
   async suggestTitles(): Promise<void> {
+    this.manual.cancel();
     this.cancelSuggestions();
     const revision = this.aiRevision;
     const request = (this.aiRequest = new AbortController());
@@ -209,11 +246,7 @@ export class PreservationTitlesController extends FeatureController<Preservation
         request.signal,
       );
       if (revision !== this.aiRevision) return;
-      this.state.proposal = proposal;
-      this.state.proposalPrompt = prompt;
-      this.state.proposalSelection = proposal.items
-        .map((suggestion) => suggestion.title.key)
-        .filter((key) => !this.state.selected.some((title) => title.key === key));
+      this.applyProposal(proposal, prompt);
     } catch (error) {
       if (revision === this.aiRevision && !request.signal.aborted)
         this.state.aiError =
@@ -223,6 +256,14 @@ export class PreservationTitlesController extends FeatureController<Preservation
     } finally {
       if (revision === this.aiRevision) this.state.aiLoading = false;
     }
+  }
+
+  private applyProposal(proposal: TitleSelectionDraft, prompt: string): void {
+    this.state.proposal = proposal;
+    this.state.proposalPrompt = prompt;
+    this.state.proposalSelection = proposal.items
+      .map((suggestion) => suggestion.title.key)
+      .filter((key) => !this.state.selected.some((title) => title.key === key));
   }
 
   selectSuggestion(key: string, selected: boolean): void {
@@ -260,6 +301,7 @@ export class PreservationTitlesController extends FeatureController<Preservation
   }
 
   cancelPending(): void {
+    this.manual.cancel();
     this.cancelSearch();
     this.selectionRequest?.abort();
     ++this.selectionRevision;

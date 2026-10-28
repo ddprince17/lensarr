@@ -223,7 +223,21 @@ public sealed class HttpClientTests
     public async Task RegisteredOpenAiClientReadsTypedOutputAndUsesEachRequestsCurrentKey()
     {
         var requests = 0;
-        var draft = new RuleDraft(new MetadataRule { Genres = ["Animation"] }, "Preserve animation.", []);
+        var draft = new
+        {
+            rule = new
+            {
+                match = "any",
+                genres = new[] { "Animation" },
+                tags = Array.Empty<string>(),
+                collections = Array.Empty<string>(),
+                ratings = Array.Empty<string>(),
+                libraryIds = Array.Empty<string>(),
+                kinds = Array.Empty<string>()
+            },
+            explanation = "Preserve animation.",
+            unresolvedTerms = Array.Empty<string>()
+        };
         using var handler = new TestHttpHandler(async (request, ct) =>
         {
             requests++;

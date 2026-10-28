@@ -524,6 +524,63 @@ button:disabled {
 .title-ai-section > summary .icon {
   margin-right: 8px;
 }
+.ai-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.ai-methods [aria-pressed='true'] {
+  color: var(--green);
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+.manual-ai-exchange {
+  margin: 16px 0;
+  min-width: 0;
+}
+.manual-ai-parts {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.manual-ai-parts label {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+}
+.manual-ai-parts select {
+  margin-top: 6px;
+}
+.manual-ai-steps {
+  padding-left: 24px;
+}
+.manual-ai-steps > li {
+  padding: 12px 0 16px 6px;
+  border-top: 1px solid var(--border);
+}
+.manual-ai-steps h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.manual-ai-preview {
+  margin-top: 12px;
+}
+.manual-ai-preview summary {
+  cursor: pointer;
+  color: var(--green);
+  font-size: 12px;
+}
+.manual-ai-preview textarea,
+.manual-ai-response {
+  font-family: monospace;
+  font-size: 12px;
+  margin: 8px 0 12px;
+  min-height: 140px;
+  width: 100%;
+}
 .title-suggestion-choice {
   display: flex;
   align-items: start;

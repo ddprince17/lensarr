@@ -151,4 +151,38 @@ public sealed class PreservationController(
             matches = snapshot.Titles.Where(x => ProtectionService.Matches(draft.Rule, x)).Select(x => new { x.Key, x.Title, x.Kind })
         });
     }
+
+    /// <summary>Prepares a complete AI prompt for copy and paste without calling a provider.</summary>
+    /// <param name="input">The administrator's preservation request.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>A portable prompt and a fingerprint of its exact request and metadata.</returns>
+    [HttpPost("ai-prompts")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ExportAiPromptsAsync([FromBody] AiInput input, CancellationToken ct)
+    {
+        PreservationAiPrompts.ValidatePrompt(input.Prompt);
+        var snapshot = await _catalog.ReadCatalogAsync(ct);
+        return Ok(ManualPreservationAi.ExportRule(input.Prompt, ProtectionService.Vocabulary(snapshot.Titles, snapshot.Connections)));
+    }
+
+    /// <summary>Validates a pasted AI rule and returns the existing review and matching-title preview.</summary>
+    /// <param name="input">The original request, exported fingerprint and untrusted AI reply.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>A validated editable proposal; no preservation exception is saved.</returns>
+    [HttpPost("ai-import")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ImportAiRuleAsync([FromBody] AiImportInput input, CancellationToken ct)
+    {
+        PreservationAiPrompts.ValidatePrompt(input.Prompt);
+        var snapshot = await _catalog.ReadCatalogAsync(ct);
+        var vocabulary = ProtectionService.Vocabulary(snapshot.Titles, snapshot.Connections);
+        var draft = ManualPreservationAi.ImportRule(input.Prompt, input.RequestId, input.Part, input.Response, vocabulary);
+        return Ok(new
+        {
+            draft.Rule,
+            draft.Explanation,
+            draft.UnresolvedTerms,
+            matches = snapshot.Titles.Where(title => ProtectionService.Matches(draft.Rule, title)).Select(title => new { title.Key, title.Title, title.Kind })
+        });
+    }
 }

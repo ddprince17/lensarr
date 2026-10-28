@@ -21,7 +21,8 @@ export class AiSettingsPanel extends ControllerView<SettingsController> {
           <span class="tag purple">Optional</span>
         </div>
         <p class="subtitle">
-          Turn a preservation prompt into metadata conditions you can preview and approve.
+          Connect OpenAI for rule and title suggestions you can review and approve. Copy-and-paste
+          AI assistance is also available in preservation rules without this setup.
         </p>
         ${checkbox('Enable OpenAI assistance', s.aiEnabled, (v) => {
           s.aiEnabled = v;

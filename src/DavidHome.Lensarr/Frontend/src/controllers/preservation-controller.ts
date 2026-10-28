@@ -1,11 +1,12 @@
 import type { PreservationState } from '../models/preservation-state';
 import type { ProtectionForm } from '../models/protection-form';
-import type { Rule } from '../models/rule';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { CursorPage } from '../models/cursor-page';
 import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
 import { PreservationTitlesController } from './preservation-titles-controller';
+import { ManualAiController } from './manual-ai-controller';
+import type { RuleDraft } from '../models/rule-draft';
 
 import type { Media } from '../models/media';
 import type { Protection } from '../models/protection';
@@ -27,6 +28,9 @@ import { uid } from '../utils/uid';
 export class PreservationController extends FeatureController<PreservationState> {
   readonly listing: PagedListing<Protection>;
   readonly titles: PreservationTitlesController;
+  readonly manual: ManualAiController<RuleDraft>;
+  private ruleRequest?: AbortController;
+  private ruleRevision = 0;
   constructor(workspace: WorkspaceHost) {
     super(workspace, {
       exceptions: [],
@@ -37,6 +41,9 @@ export class PreservationController extends FeatureController<PreservationState>
       ruleExplanation: '',
       ruleUnresolved: [],
       rulePrompt: '',
+      ruleAcceptedPrompt: null,
+      ruleAiLoading: false,
+      ruleAiError: '',
       formProtection: { id: '', name: '', expiresAt: '', mode: 'item' },
     });
     this.listing = new PagedListing(
@@ -48,9 +55,15 @@ export class PreservationController extends FeatureController<PreservationState>
       },
     );
     this.titles = new PreservationTitlesController(workspace);
+    this.manual = new ManualAiController(
+      workspace,
+      '/exceptions',
+      (drafts, prompt) => this.applyRuleDraft(drafts[0], prompt),
+      () => this.cancelRuleSuggestions(),
+    );
   }
   override hostDisconnected() {
-    this.titles.cancelPending();
+    this.cancelPending();
     this.listing.cancel();
   }
   async load() {
@@ -61,6 +74,9 @@ export class PreservationController extends FeatureController<PreservationState>
     this.state.vocabulary = vocabulary;
   }
   public async preserveItem(m: Media) {
+    this.cancelPending();
+    this.manual.reset();
+    this.state.ruleAcceptedPrompt = null;
     this.state.formProtection = {
       id: uid(),
       name: `Preserve ${m.title}`,
@@ -80,6 +96,9 @@ export class PreservationController extends FeatureController<PreservationState>
     await this.workspace.openModal('protection');
   }
   public async newProtection() {
+    this.cancelPending();
+    this.manual.reset();
+    this.state.ruleAcceptedPrompt = null;
     this.state.formProtection = { id: uid(), name: '', expiresAt: '', mode: 'rule' };
     this.titles.reset();
     this.state.rule = emptyRule();
@@ -92,6 +111,9 @@ export class PreservationController extends FeatureController<PreservationState>
     await this.workspace.openModal('protection');
   }
   public async editProtection(p: Protection) {
+    this.cancelPending();
+    this.manual.reset(p.prompt || '');
+    this.state.ruleAcceptedPrompt = p.prompt;
     const keys = protectionItemKeys(p);
     this.titles.reset(
       keys.map((key) => ({
@@ -127,19 +149,57 @@ export class PreservationController extends FeatureController<PreservationState>
   }
 
   async suggestRule(): Promise<void> {
-    const draft = await api<{
-      rule: Rule;
-      explanation: string;
-      unresolvedTerms: string[];
-      matches: { key: string; title: string; kind: string }[];
-    }>('/exceptions/ai-draft', 'POST', {
-      prompt: this.state.rulePrompt,
-    });
+    this.manual.cancel();
+    this.cancelRuleSuggestions();
+    const revision = this.ruleRevision;
+    const request = (this.ruleRequest = new AbortController());
+    const prompt = this.state.rulePrompt;
+    this.state.ruleAiLoading = true;
+    this.state.ruleAiError = '';
+    try {
+      const draft = await api<RuleDraft>(
+        '/exceptions/ai-draft',
+        'POST',
+        { prompt },
+        request.signal,
+      );
+      if (revision === this.ruleRevision) this.applyRuleDraft(draft, prompt);
+    } catch (error) {
+      if (revision === this.ruleRevision && !request.signal.aborted)
+        this.state.ruleAiError =
+          error instanceof Error
+            ? error.message
+            : 'AI rule suggestions could not be loaded. Try again.';
+    } finally {
+      if (revision === this.ruleRevision) this.state.ruleAiLoading = false;
+    }
+  }
+
+  changeRulePrompt(prompt: string): void {
+    this.state.rulePrompt = prompt;
+    this.state.ruleAiError = '';
+    this.manual.reset(prompt);
+  }
+
+  cancelRuleSuggestions(): void {
+    this.ruleRequest?.abort();
+    ++this.ruleRevision;
+    this.state.ruleAiLoading = false;
+  }
+
+  cancelPending(): void {
+    this.cancelRuleSuggestions();
+    this.manual.cancel();
+    this.titles.cancelPending();
+  }
+
+  private applyRuleDraft(draft: RuleDraft, prompt: string): void {
     this.state.rule = editableRule(draft.rule);
     this.state.ruleMatches = draft.matches;
     this.state.rulePreviewed = true;
     this.state.ruleExplanation = draft.explanation;
     this.state.ruleUnresolved = draft.unresolvedTerms;
+    this.state.ruleAcceptedPrompt = prompt;
   }
   async previewRule(): Promise<void> {
     const rule = this.state.rule;
@@ -152,6 +212,8 @@ export class PreservationController extends FeatureController<PreservationState>
   }
 
   changeCondition(path: number[], change: (node: RuleCondition) => RuleCondition): void {
+    this.cancelRuleSuggestions();
+    this.manual.cancel();
     const rule = editableRule(this.state.rule);
     const expression = updateCondition(rule.expression!, path, change);
     if (ruleDepth(expression) > 6 || ruleNodeCount(expression) > 100)
@@ -213,7 +275,7 @@ export class PreservationController extends FeatureController<PreservationState>
     }));
   }
   async saveProtection(p: ProtectionForm): Promise<void> {
-    this.titles.cancelPending();
+    this.cancelPending();
     await api(`/exceptions/${p.id}`, 'PUT', {
       name: p.name,
       itemKey: null,
@@ -224,7 +286,7 @@ export class PreservationController extends FeatureController<PreservationState>
         p.mode === 'item'
           ? this.titles.state.acceptedPrompt
           : p.mode === 'ai'
-            ? this.state.rulePrompt
+            ? this.state.ruleAcceptedPrompt
             : null,
     });
     this.workspace.modal = null;
