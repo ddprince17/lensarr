@@ -315,6 +315,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             SELECT $server,$item,coalesce((SELECT title FROM reporting_items WHERE connection=$server AND external=$item LIMIT 1),(SELECT title FROM reporting_membership WHERE source=$source)),
               max(coalesce(julianday(json_extract(json,'$.endedAt')),julianday(json_extract(json,'$.startedAt'))))
             FROM documents WHERE type='PlayEvent' AND json_extract(json,'$.mediaServerConnectionId')=$server AND json_extract(json,'$.externalItemId')=$item
+              AND coalesce(json_extract(json,'$.contentIdentityMismatch'),0)=0
             """, ct, ("$server", serverId), ("$item", itemId), ("$source", Identity.For(serverId, itemId))).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_history_people WHERE server=$server AND item=$item;
@@ -323,7 +324,8 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
               (SELECT title FROM reporting_membership WHERE source=$source)),
               max(coalesce(julianday(json_extract(d.json,'$.endedAt')),julianday(json_extract(d.json,'$.startedAt'))))
             FROM documents d JOIN reporting_accounts a ON a.connection=json_extract(d.json,'$.connectionId') AND a.external=json_extract(d.json,'$.externalUserId')
-            WHERE d.type='PlayEvent' AND json_extract(d.json,'$.mediaServerConnectionId')=$server AND json_extract(d.json,'$.externalItemId')=$item GROUP BY a.person;
+            WHERE d.type='PlayEvent' AND json_extract(d.json,'$.mediaServerConnectionId')=$server AND json_extract(d.json,'$.externalItemId')=$item
+              AND coalesce(json_extract(d.json,'$.contentIdentityMismatch'),0)=0 GROUP BY a.person;
             """, ct, ("$server", serverId), ("$item", itemId), ("$source", Identity.For(serverId, itemId))).ConfigureAwait(false);
         var connections = await ConnectionsAsync(ct).ConfigureAwait(false);
         var server = connections.SingleOrDefault(c => c.Id == serverId && c.Enabled);

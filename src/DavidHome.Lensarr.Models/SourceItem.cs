@@ -35,6 +35,8 @@ public record SourceItem : Entity
     public string? ContentRating { get; set; }
     /// <summary>External catalog identities such as TMDB, TVDB and IMDb, scoped by media kind.</summary>
     public Dictionary<string, string> ProviderIds { get; set; } = [];
+    /// <summary>The provider's content GUID, retained separately from reusable numeric catalog identifiers.</summary>
+    public string? ContentGuid { get; set; }
     /// <summary>Source-reported catalog arrival; it can change after migration and is not viewing evidence.</summary>
     public DateTimeOffset? SourceAddedAt { get; set; }
     /// <summary>The application&apos;s preserved first observation of the source item or logical title.</summary>

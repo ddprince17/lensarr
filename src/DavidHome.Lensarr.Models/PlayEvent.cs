@@ -9,6 +9,10 @@ public record PlayEvent : Entity
     public string MediaServerConnectionId { get; set; } = "";
     /// <summary>The media-server item identifier, scoped by the associated server connection.</summary>
     public string ExternalItemId { get; set; } = "";
+    /// <summary>Content identity recorded by the history provider rather than inferred from the current item ID.</summary>
+    public PlaybackContentIdentity? ContentIdentity { get; set; }
+    /// <summary>Whether history could not be verified against the associated catalog and must be excluded from reporting.</summary>
+    public bool ContentIdentityMismatch { get; set; }
     /// <summary>The provider account identifier, scoped by its source connection.</summary>
     public string ExternalUserId { get; set; } = "";
     /// <summary>The stable upstream history-row identifier used for repeat-import upserts.</summary>

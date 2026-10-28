@@ -6,6 +6,8 @@ namespace DavidHome.Lensarr.Integrations.Tautulli;
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
 public sealed class TautulliConnector(PlatformHttp http) : PlatformConnector(http)
 {
+    private const int HistoryVersion = 1;
+
     /// <inheritdoc />
     public override ProviderKind Kind => ProviderKind.Tautulli;
 
@@ -54,7 +56,9 @@ public sealed class TautulliConnector(PlatformHttp http) : PlatformConnector(htt
         }).ToList();
         var events = new List<PlayEvent>();
         var seen = new HashSet<string>();
-        var after = since is null ? "" : "&after=" + since.Value.AddDays(-1).ToString("yyyy-MM-dd");
+        // Re-read retained history once to capture its identity before using incremental checkpoints.
+        var checkpoint = c.PlaybackHistoryVersion >= HistoryVersion ? since : null;
+        var after = checkpoint is null ? "" : "&after=" + checkpoint.Value.AddDays(-1).ToString("yyyy-MM-dd");
         for (var start = 0; start < 2_000_000; start += 500)
         {
             using var doc = await Http.GetAsync(c, $"api/v2?cmd=get_history&grouping=1&include_activity=0&start={start}&length=500&order_column=date&order_dir=asc{after}", ct).ConfigureAwait(false);
@@ -81,6 +85,16 @@ public sealed class TautulliConnector(PlatformHttp http) : PlatformConnector(htt
                     ExternalEventId = eventId,
                     SessionGroupId = eventId,
                     ExternalItemId = row.RequiredId("rating_key"),
+                    ContentIdentity = new PlaybackContentIdentity
+                    {
+                        Kind = row.Text("media_type") == "episode" ? MediaKind.Episode : MediaKind.Movie,
+                        Guid = row.Text("guid") is { Length: > 0 } guid ? guid : null,
+                        Title = row.Text("title", row.Text("full_title")),
+                        Year = row.Number("year") is double year ? (int)year : null,
+                        SeriesTitle = row.Text("grandparent_title"),
+                        SeasonNumber = row.Number("parent_media_index") is double season ? (int)season : null,
+                        EpisodeNumber = row.Number("media_index") is double episode ? (int)episode : null
+                    },
                     ExternalUserId = row.RequiredId("user_id"),
                     StartedAt = started,
                     EndedAt = ended,
@@ -104,7 +118,8 @@ public sealed class TautulliConnector(PlatformHttp http) : PlatformConnector(htt
             Probe = probe,
             Users = users,
             Events = events,
-            DetailedHistoryFrom = since?.AddDays(-1) ?? DateTimeOffset.MinValue
+            DetailedHistoryFrom = checkpoint?.AddDays(-1) ?? DateTimeOffset.MinValue,
+            PlaybackHistoryVersion = HistoryVersion
         };
     }
 }

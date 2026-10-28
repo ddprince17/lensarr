@@ -242,6 +242,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             Collections = row.Strings("Collection"),
             ContentRating = row.Text("contentRating"),
             ProviderIds = ids,
+            ContentGuid = row.Text("guid") is { Length: > 0 } contentGuid ? contentGuid : null,
             SourceAddedAt = row.Date("addedAt"),
             RuntimeSeconds = row.Number("duration") / 1000,
             Poster = PosterReference(row.Text("thumb")),

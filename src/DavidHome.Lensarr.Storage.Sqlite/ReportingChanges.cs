@@ -95,7 +95,7 @@ internal sealed class ReportingChanges
                 }
 
                 if (Changed("connectionId", "externalId", "seriesExternalId", "kind", "title", "year", "libraryId", "libraryName", "genres", "tags",
-                    "collections", "contentRating", "providerIds", "sourceAddedAt", "firstObservedAt", "available", "files", "posterImage", "seasonNumber", "episodeNumber"))
+                    "collections", "contentRating", "providerIds", "contentGuid", "sourceAddedAt", "firstObservedAt", "available", "files", "posterImage", "seasonNumber", "episodeNumber"))
                 {
                     SourceIds.Add(change.Id);
                     var parent = Get(root, "seriesExternalId");
