@@ -66,6 +66,9 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_events_day ON reporting_events(day,started,person,title);
         CREATE INDEX IF NOT EXISTS reporting_events_person ON reporting_events(person,started DESC,id);
         CREATE INDEX IF NOT EXISTS reporting_events_title ON reporting_events(title,started DESC,id);
+        CREATE INDEX IF NOT EXISTS reporting_events_provider ON reporting_events(connection,server,started);
+        CREATE INDEX IF NOT EXISTS reporting_events_measured ON reporting_events(title,started)
+            WHERE json_extract(json,'$.activeSeconds') IS NOT NULL;
         CREATE TABLE IF NOT EXISTS reporting_history(server TEXT NOT NULL,item TEXT NOT NULL,title TEXT,last REAL,PRIMARY KEY(server,item));
         CREATE INDEX IF NOT EXISTS reporting_history_title ON reporting_history(title,last);
         CREATE TABLE IF NOT EXISTS reporting_history_people(server TEXT NOT NULL,item TEXT NOT NULL,person TEXT NOT NULL,title TEXT,last REAL,PRIMARY KEY(server,item,person));

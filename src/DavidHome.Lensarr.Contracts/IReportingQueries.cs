@@ -5,6 +5,14 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
 public interface IReportingQueries
 {
+    /// <summary>Returns overview aggregates and bounded details without materializing playback history.</summary>
+    /// <param name="days">The rolling reporting window, or null for all retained history.</param>
+    /// <param name="personId">The caller's linked person identifier, or null when unlinked.</param>
+    /// <param name="administrator">Whether administrator viewer and cleanup summaries are entitled.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>Overview totals, a bounded timeline and entitled details.</returns>
+    Task<DashboardMetrics> DashboardAsync(int? days, string? personId, bool administrator, CancellationToken cancellationToken = default);
+
     /// <summary>Returns one filtered title page with source-aware metrics.</summary>
     /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
