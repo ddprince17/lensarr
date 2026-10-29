@@ -154,8 +154,8 @@ public sealed class CleanupHistoryTests
         await InitializeAsync(fixture, estimates: true);
         var candidate = (await fixture.Cleanup.PreviewAsync(new())).Single();
         var batch = await fixture.Cleanup.CreateAsync("Plex-only cleanup", new(), [candidate.Metrics.Item.Key], "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
         if (freshPlayback)
         {
             fixture.Plex.Usage = new ConnectorSnapshot
@@ -165,7 +165,7 @@ public sealed class CleanupHistoryTests
             };
         }
 
-        await fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await fixture.ExecuteReviewedAsync(batch.Id, "admin", default);
 
         Assert.AreEqual(freshPlayback ? 0 : 1, fixture.Plex.Deletes);
         var finished = (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!;

@@ -9,149 +9,122 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DavidHome.Lensarr.Controllers;
 
-/// <summary>Cleanup API actions with explicit authorization and injected services.</summary>
-/// <param name="gate">The shared gate serializing operations that affect deletion decisions.</param>
-/// <param name="store">Transactional application document persistence.</param>
-/// <param name="operations">The bounded background operation queue.</param>
-/// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
-/// <param name="queries">Indexed bounded reporting queries.</param>
-/// <param name="listings">Bounded indexed document history queries.</param>
+/// <summary>Administrator cleanup workflow with separate notice consent and final execution authorization.</summary>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/cleanup")]
-public sealed class CleanupController(OperationGate gate, IReportingStore store, BackgroundOperations operations, CleanupService cleanup, IReportingQueries queries, IDocumentListing listings) : ReportingControllerBase
+[Authorize(Policy = "admin")]
+public sealed class CleanupController(IReportingStore store, BackgroundOperations operations, CleanupService cleanup,
+    IReportingQueries queries, IDocumentListing listings, CleanupWorkflowService workflow, CleanupLifecycleService lifecycle) : ReportingControllerBase
 {
-    private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
-    private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly BackgroundOperations _operations = operations ?? throw new ArgumentNullException(nameof(operations));
-    private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
-
-    /// <summary>Evaluates a cleanup policy without approving or deleting media.</summary>
-    /// <param name="policy">The requested inactivity, age, play-count and size conditions.</param>
-    /// <param name="request">Search, eligibility filter and page cursor.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Evaluates criteria without creating a plan or changing media.</summary>
     [HttpPost("preview")]
-    [Authorize(Policy = "admin")]
     public async Task<IActionResult> PreviewAsync([FromBody] CleanupPolicy policy, [FromQuery] ListingRequest request, CancellationToken ct)
     {
         var page = await queries.CleanupAsync(policy, request, ct);
         return Ok(new
         {
-            items = page.Items.Select(candidate => new
-            {
-                item = ApiResponseMapping.TitleDto(candidate.Metrics, true),
-                candidate.Eligible,
-                candidate.Reasons,
-                candidate.Warnings
-            }),
+            items = page.Items.Select(candidate => new { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings }),
             page.HasMore,
             page.NextCursor,
             page.PageSize
         });
     }
 
-    /// <summary>Lists or creates reviewed cleanup drafts.</summary>
-    /// <param name="request">The bounded page size, optional search and cursor.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Returns a bounded active or historical plan page.</summary>
     [HttpGet("batches")]
-    [Authorize(Policy = "admin")]
     public async Task<IActionResult> BatchesAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
         return Ok(await listings.ReadAsync<CleanupBatch>(request, cancellationToken: ct));
     }
 
-    /// <summary>Lists or creates reviewed cleanup drafts.</summary>
-    /// <param name="input">The validated request body supplied by the caller.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Creates an unapproved exact title selection.</summary>
     [HttpPost("batches")]
-    [Authorize(Policy = "admin")]
     public async Task<IActionResult> CreateAsync([FromBody] BatchInput input, CancellationToken ct)
     {
-        return Ok(await _cleanup.CreateAsync(input.Name, input.Policy, input.ItemKeys, Actor, ct));
+        return Ok(await cleanup.CreateAsync(input.Name, input.Policy, input.ItemKeys, Actor, ct));
     }
 
-    /// <summary>Approves the exact reviewed inventory after explicit confirmation.</summary>
-    /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
-    /// <param name="input">The validated request body supplied by the caller.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
-    [HttpPost("batches/{id}/approve")]
-    [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ApproveAsync([FromRoute] string id, [FromBody] ConfirmationInput input, CancellationToken ct)
+    /// <summary>Returns server totals and editable notice defaults across all pages.</summary>
+    [HttpGet("summary")]
+    public async Task<IActionResult> SummaryAsync(CancellationToken ct)
     {
-        ApiValidation.Confirm(input, "APPROVE DELETION");
-        return Ok(await _cleanup.ApproveAsync(id, Actor, ct));
+        var settings = await store.ReadAsync<AppSettings>("settings", ct) ?? new();
+        return Ok(new { counts = await listings.CleanupCountsAsync(ct), settings.NoticeDays, settings.RequireNotices, smtpConfigured = !string.IsNullOrWhiteSpace(settings.Smtp.Host) });
     }
 
-    /// <summary>Confirms external notices and starts the captured waiting period.</summary>
-    /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
-    /// <param name="input">The validated request body supplied by the caller.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Prepares notices and captures this plan's wait without authorizing any media changes.</summary>
+    [HttpPost("batches/{id}/prepare-notices")]
+    public async Task<IActionResult> PrepareNoticesAsync(string id, [FromBody] NoticePlanInput input, CancellationToken ct)
+    {
+        return Ok(await workflow.StartNoticesAsync(id, Actor, ct, input.NoticeDays, input.ReadyEmail, input.RequireNotices, input.NotifyByEmail));
+    }
+
+    /// <summary>Confirms externally delivered notices and starts the captured waiting period.</summary>
     [HttpPost("batches/{id}/notices")]
-    [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ConfirmNoticesAsync([FromRoute] string id, [FromBody] ConfirmationInput input, CancellationToken ct)
+    public async Task<IActionResult> ConfirmNoticesAsync(string id, [FromBody] ConfirmationInput input, CancellationToken ct)
     {
         ApiValidation.Confirm(input, "NOTICES SENT");
-        return Ok(await _cleanup.ConfirmNoticesAsync(id, Actor, ct));
+        return Ok(await workflow.ConfirmNoticesAsync(id, Actor, ct));
     }
 
-    /// <summary>Queues an approved deletion after checking notices and the waiting period.</summary>
-    /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
-    /// <param name="input">The validated request body supplied by the caller.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
-    [HttpPost("batches/{id}/execute")]
-    [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ExecuteAsync([FromRoute] string id, [FromBody] ConfirmationInput input, CancellationToken ct)
+    /// <summary>Refreshes evidence and returns exact configured deletion and monitoring operations.</summary>
+    [HttpPost("batches/{id}/review")]
+    public async Task<IActionResult> ReviewAsync(string id, CancellationToken ct)
     {
-        ApiValidation.Confirm(input, "DELETE MEDIA");
-        var cleanup = _cleanup;
-        var batch = await cleanup.RequiredAsync(id, ct);
-        if (batch.Status != BatchStatus.Approved || batch.NoticesCompletedAt is null || batch.DeleteAfter > DateTimeOffset.UtcNow)
-        {
-            throw new ReportingException("Complete approval and the notice period before execution.", 409);
-        }
+        return Ok(await workflow.ReviewAsync(id, ct));
+    }
+
+    /// <summary>Consumes one fresh final review and queues its explicitly confirmed operations.</summary>
+    [HttpPost("batches/{id}/execute")]
+    public async Task<IActionResult> ExecuteAsync(string id, [FromBody] CleanupExecutionInput input, CancellationToken ct)
+    {
+        ApiValidation.Confirm(new ConfirmationInput(input.Confirmation), "DELETE MEDIA");
+        await workflow.QueueExecutionAsync(id, input.ReviewId, Actor, ct);
         var actor = Actor;
-        _operations.Enqueue((services, token) =>
-            services.GetRequiredService<CleanupService>().ExecuteAsync(id, actor, token));
+        try
+        {
+            operations.Enqueue((services, token) => services.GetRequiredService<CleanupService>().ExecuteAsync(id, actor, token));
+        }
+        catch (ReportingException)
+        {
+            await workflow.ReleaseQueuedAsync(id, CancellationToken.None);
+            throw;
+        }
         return Accepted();
     }
 
-    /// <summary>Cancels an unexecuted cleanup draft or approved plan.</summary>
-    /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Durably stops future side-effect claims; an already claimed operation may complete.</summary>
     [HttpPost("batches/{id}/cancel")]
-    [Authorize(Policy = "admin")]
-    public async Task<IActionResult> CancelAsync([FromRoute] string id, CancellationToken ct)
+    public async Task<IActionResult> CancelAsync(string id, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct);
-        var batch = await _cleanup.RequiredAsync(id, ct);
-        if (batch.Status is not (BatchStatus.Draft or BatchStatus.Approved))
-        {
-            throw new ReportingException("Only an unexecuted batch can be cancelled.", 409);
-        }
-        batch.Status = BatchStatus.Cancelled;
-        await _store.WriteAsync(batch, ct);
-        await _cleanup.AuditAsync(Actor, "batch.cancelled", id, ct);
-        return Ok(batch);
+        var batch = await workflow.CancelAsync(id, Actor, ct);
+        return batch.Status == BatchStatus.Executing ? Accepted(batch) : Ok(batch);
     }
 
-    /// <summary>Records a verified outcome for an uncertain deletion.</summary>
-    /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
-    /// <param name="key">The canonical catalog title key.</param>
-    /// <param name="input">The validated request body supplied by the caller.</param>
-    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
-    /// <returns>The HTTP result for the requested reporting operation.</returns>
+    /// <summary>Explicitly retries a failed or verified uncertain optional readiness email.</summary>
+    [HttpPost("batches/{id}/ready-email/retry")]
+    public async Task<IActionResult> RetryReadyEmailAsync(string id, [FromBody] ConfirmationInput input, CancellationToken ct)
+    {
+        ApiValidation.Confirm(input, "RESEND EMAIL");
+        await lifecycle.RetryAsync(id, ct);
+        return Accepted();
+    }
+
+    /// <summary>Records an independently verified file outcome without retrying provider operations.</summary>
     [HttpPost("batches/{id}/targets/{key}/resolve")]
-    [Authorize(Policy = "admin")]
-    public async Task<IActionResult> ResolveAsync([FromRoute] string id, [FromRoute] string key, [FromBody] OutcomeInput input, CancellationToken ct)
+    public async Task<IActionResult> ResolveAsync(string id, string key, [FromBody] OutcomeInput input, CancellationToken ct)
     {
         ApiValidation.Confirm(new ConfirmationInput(input.Confirmation), "VERIFIED OUTCOME");
-        await _cleanup.ResolveAsync(id, key, input.FilesDeleted, Actor, ct);
+        await cleanup.ResolveAsync(id, key, input.FilesDeleted, Actor, ct);
+        return Ok();
+    }
+
+    /// <summary>Records independent verification of a single uncertain monitoring or deletion operation.</summary>
+    [HttpPost("batches/{id}/targets/{key}/actions/{index:int}/resolve")]
+    public async Task<IActionResult> ResolveActionAsync(string id, string key, int index, [FromBody] OutcomeInput input, CancellationToken ct)
+    {
+        ApiValidation.Confirm(new ConfirmationInput(input.Confirmation), "VERIFIED OUTCOME");
+        await cleanup.ResolveActionAsync(id, key, index, input.FilesDeleted, Actor, ct);
         return Ok();
     }
 }

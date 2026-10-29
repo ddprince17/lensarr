@@ -35,14 +35,17 @@ export class ReportsPage extends ControllerView<ReportsController> {
               ${this.controller.state.selectedBatch && !this.controller.state.batches.some((batch) => batch.id === this.controller.state.selectedBatch) ? html`<option value=${this.controller.state.selectedBatch}>${this.controller.state.selectedBatchName} (selected)</option>` : nothing}
               ${this.controller.state.batches.map((b) => html`<option value=${b.id}>${b.name} · ${titleCase(b.status)}</option>`)}</select
             >${
-              this.controller.state.selectedBatch
+              this.controller.state.selectedBatch &&
+              this.controller.state.selectedBatchStatus === 'notices' &&
+              this.controller.state.smtpConfigured &&
+              !this.workspace.session!.demo
                 ? html`<button
                     class="button primary"
                     ?disabled=${this.workspace.busy || this.workspace.session!.demo}
                     @click=${() =>
                       this.workspace.confirm(
-                        'Send the approved notices?',
-                        'This queues a personalized email for every recipient captured when the batch was approved. SMTP acceptance starts the notice period when all recipients are confirmed.',
+                        'Send these notices?',
+                        'This queues a personalized email for every recipient captured when notices were prepared. SMTP acceptance starts the notice period when all recipients are confirmed.',
                         'SEND NOTICES',
                         () => this.controller.sendNotices(),
                       )}
@@ -67,8 +70,11 @@ export class ReportsPage extends ControllerView<ReportsController> {
             ></listing-pagination>
             <div class="notice">
               Configure recipients’ email, report preference and confirmed library access in People.
-              Review Seerr account links before sending notices.
-            </div>`
+              Review Seerr account links before sending notices. Sending notices does not authorize
+              deletion.
+              <a href="#cleanup" class="button small ml-3">Back to plans</a>
+            </div>
+            ${!this.controller.state.smtpConfigured ? html`<div class="notice mt-4">Email is not configured. <a href="#settings">Configure email in Settings</a>, or export these notices and send them yourself. Confirm external notices from the cleanup plan when every required recipient has been notified.</div>` : nothing}`
         : nothing
     }
     ${
@@ -126,7 +132,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                       <p class="subtitle">
                         We're making space for what's next. These titles are planned for removal
                         from your libraries.
-                        ${report.deleteAfter ? `Earliest deletion: ${date(report.deleteAfter)}.` : 'The plan is awaiting approval and its notice period.'}
+                        ${report.deleteAfter ? `Ready for final administrator review: ${date(report.deleteAfter)}. Deletion requires a separate confirmation.` : `The ${report.noticeDays}-day waiting period starts after every required notice is complete.`}
                       </p>
                       ${report.warnings.map((w) => html`<div class="notice mt-4">${w}</div>`)}${this.reportSection('Items you requested', 'These titles match your explicit requests in Seerr.', report.requested, report)}${this.reportSection('Other planned items', 'Other titles in your libraries included in this plan.', report.other, report)}
                       <p class="help-note">
@@ -138,7 +144,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
             </section>
           </div>`
         : html`<section class="card">
-            ${listingEmpty(this.controller.reportListing, 'No notices to show', this.workspace.admin ? 'Create a cleanup batch and enable reports for its recipients in People.' : 'Approved removal notices for your linked profile will appear here.', 'reports')}
+            ${listingEmpty(this.controller.reportListing, 'No notices to show', this.workspace.admin ? 'Create a cleanup batch and enable reports for its recipients in People.' : 'Planned removal notices for your linked profile will appear here.', 'reports')}
             <listing-pagination
               label=${this.workspace.admin ? 'Recipients' : 'Notices'}
               .listing=${this.controller.reportListing}
@@ -175,7 +181,9 @@ export class ReportsPage extends ControllerView<ReportsController> {
                         <td>${d.recipient}</td>
                         <td>${badge(d.status)}</td>
                         <td>${date(d.sentAt)}</td>
-                        <td class="whitespace-normal">${d.error || '—'}</td>
+                        <td class="whitespace-normal">
+                          ${d.error || '—'}${['failed', 'uncertain'].includes(d.status) ? html`<button class="button small mt-2" ?disabled=${this.workspace.busy || this.workspace.session!.demo} @click=${() => this.controller.retryDelivery(d.id)}>Retry notice</button>` : nothing}
+                        </td>
                       </tr>`,
                   )}
                 </tbody>

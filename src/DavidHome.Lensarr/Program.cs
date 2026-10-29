@@ -91,6 +91,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await scope.ServiceProvider.GetRequiredService<SyncHistoryService>().RecoverAsync(CancellationToken.None);
     await scope.ServiceProvider.GetRequiredService<CleanupService>().RecoverAsync(CancellationToken.None);
     await scope.ServiceProvider.GetRequiredService<ReportService>().RecoverAsync(CancellationToken.None);
+    await scope.ServiceProvider.GetRequiredService<CleanupLifecycleService>().RecoverAsync(CancellationToken.None);
 }
 app.Use(async (context, next) =>
 {

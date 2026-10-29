@@ -129,7 +129,7 @@ public sealed class ApplicationUrlTests
         await fixture.Store.WriteAsync(new CleanupBatch
         {
             Id = "batch",
-            Status = BatchStatus.Approved,
+            Status = BatchStatus.Notices,
             Revision = 1,
             NoticeRecipientIds = ["recipient"],
             Targets = [new() { ItemKey = title.Key, Title = title.Title }]

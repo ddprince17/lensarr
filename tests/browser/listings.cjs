@@ -61,7 +61,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await page.getByRole('button', { name: 'Activity log', exact: true }).click(); await check('Events');
     await page.getByRole('button', { name: 'Access & accounts', exact: true }).click(); await check('Accounts');
     await page.goto(new URL('/#cleanup', process.env.LENSARR_TEST_URL).href); await check('Titles');
-    await page.getByRole('button', { name: /Planned batches/ }).click(); await check('Plans');
+    await page.getByRole('button', { name: /Active plans/ }).click(); await check('Plans');
     await page.getByRole('button', { name: /Keep requests/ }).click(); await check('Requests');
     await page.goto(new URL('/#reports', process.env.LENSARR_TEST_URL).href); await check('Plans'); await check('Deliveries'); await check('Recipients'); await check('Requests');
     await require('./responsive-tables.cjs')(page, artifactPath);

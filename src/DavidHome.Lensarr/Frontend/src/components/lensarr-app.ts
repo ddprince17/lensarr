@@ -62,6 +62,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   private toastTimer?: number;
   private epoch = 0;
   private revision = 0;
+  private modalEpoch = 0;
   private lastFocus: HTMLElement | null = null;
 
   get admin(): boolean {
@@ -77,6 +78,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   }
 
   readonly route = (): void => {
+    ++this.modalEpoch;
     const requested = location.hash.slice(1).split('?')[0] || 'dashboard';
     this.page = navigation.some((item) => item.id === requested && (!item.admin || this.admin))
       ? requested
@@ -133,6 +135,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   }
 
   override disconnectedCallback(): void {
+    ++this.modalEpoch;
     super.disconnectedCallback();
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
@@ -200,7 +203,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       }
       if (
         this.page === 'cleanup' &&
-        (this.status?.running || this.cleanup.state.tab === 'batches')
+        (this.status?.running || ['batches', 'history'].includes(this.cleanup.state.tab))
       ) {
         await this.cleanup.refreshBatches();
       }
@@ -225,6 +228,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           await this.people.load();
           break;
         case 'cleanup':
+          await import('../pages/cleanup-workspace');
           await this.cleanup.load();
           break;
         case 'exceptions':
@@ -286,7 +290,13 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   }
 
   async openModal(name: ModalName): Promise<void> {
-    this.lastFocus = document.activeElement as HTMLElement | null;
+    const epoch = ++this.modalEpoch;
+    const trigger = document.activeElement as HTMLElement | null;
+    if (name === 'cleanupNotices') await import('../dialogs/cleanup-notice-plan');
+    if (name === 'cleanupReview') await import('../dialogs/cleanup-execution-review');
+    if (name === 'cleanupCancel') await import('../dialogs/cleanup-cancel');
+    if (epoch !== this.modalEpoch || !this.session?.authenticated) return;
+    this.lastFocus = trigger;
     this.modal = name;
     this.error = '';
     await this.updateComplete;
@@ -297,6 +307,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
 
   closeModal(): void {
     if (this.busy && this.modal !== 'media' && this.modal !== 'personActivity') return;
+    ++this.modalEpoch;
     this.modal = null;
     this.error = '';
     this.lastFocus?.focus();
@@ -329,6 +340,48 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           <div class="workspace">
             ${this.error && !this.modal ? html`<div class="error" role="alert">${this.error}<button class="button small ml-3" @click=${() => this.loadPage()}>Reload page</button></div>` : nothing}
             ${this.status?.error && !this.error ? html`<div class="notice">${this.status.error}</div>` : nothing}
+            ${
+              this.admin && this.status?.cleanupCounts?.ready
+                ? html`<div class="cleanup-ready-banner" role="status">
+                    <div>
+                      <strong
+                        >${this.status.cleanupCounts.ready} cleanup
+                        ${this.status.cleanupCounts.ready === 1 ? 'plan is' : 'plans are'} ready for
+                        review</strong
+                      ><span
+                        >The notice period is complete. Your review and confirmation are required
+                        before deletion.</span
+                      >
+                    </div>
+                    <a
+                      href="#cleanup"
+                      class="button"
+                      @click=${() => {
+                        this.cleanup.state.tab = 'batches';
+                        this.cleanup.filterPlans(false, 'ready');
+                      }}
+                      >Review ready plans</a
+                    >
+                  </div>`
+                : nothing
+            }
+            ${
+              this.admin && this.status?.cleanupCounts?.uncertain
+                ? html`<div class="notice">
+                    ${this.status.cleanupCounts.uncertain} cleanup
+                    ${this.status.cleanupCounts.uncertain === 1 ? 'plan has' : 'plans have'}
+                    operations needing verification.
+                    <a
+                      href="#cleanup"
+                      @click=${() => {
+                        this.cleanup.state.tab = 'history';
+                        this.cleanup.filterPlans(true, 'issues');
+                      }}
+                      >Review History</a
+                    >
+                  </div>`
+                : nothing
+            }
             ${this.loading ? html`<div class="loading"><span class="spinner"></span>Loading your insights…</div>` : this.renderPage(revision)}
           </div>
         </main>
@@ -426,6 +479,30 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           .controller=${this.preservation}
           .revision=${revision}
         ></protection-form>`;
+        break;
+      case 'cleanupNotices':
+        heading = 'Prepare notices';
+        content = html`<cleanup-notice-plan
+          .controller=${this.cleanup}
+          .revision=${revision}
+        ></cleanup-notice-plan>`;
+        break;
+      case 'cleanupReview':
+        heading = 'Final cleanup review';
+        content = html`<cleanup-execution-review
+          .controller=${this.cleanup}
+          .revision=${revision}
+        ></cleanup-execution-review>`;
+        break;
+      case 'cleanupCancel':
+        heading =
+          this.cleanup.state.actionBatch?.status === 'executing'
+            ? 'Stop remaining work?'
+            : 'Cancel this cleanup plan?';
+        content = html`<cleanup-cancel
+          .controller=${this.cleanup}
+          .revision=${revision}
+        ></cleanup-cancel>`;
         break;
       case 'media':
         heading = this.media.state.detailMedia?.title || '';

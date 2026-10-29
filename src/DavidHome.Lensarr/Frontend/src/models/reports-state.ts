@@ -5,8 +5,10 @@ import type { KeepRequest } from './keep-request';
 import type { Report } from './report';
 export interface ReportsState {
   reports: Report[];
+  smtpConfigured: boolean;
   batches: Batch[];
   selectedBatch: string;
+  selectedBatchStatus: string;
   selectedBatchName: string;
   selectedReport: string;
   deliveries: Delivery[];

@@ -163,6 +163,61 @@ public sealed class WebApplicationTests
     };
 
     [TestMethod]
+    public async Task CleanupHttpLifecycleValidatesWaitRecipientsAndRequiresFinalReview()
+    {
+        using var preview = await SendAsync(admin, "/api/v1/cleanup/preview?pageSize=12", HttpMethod.Post,
+            new CleanupPolicy { IncludeNeverPlayed = true }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, preview.StatusCode);
+        var candidates = JsonSerializer.Deserialize<JsonElement>(await preview.Content.ReadAsStringAsync());
+        var key = candidates.GetProperty("items").EnumerateArray().First(item => item.GetProperty("eligible").GetBoolean()).GetProperty("item").GetProperty("key").GetString();
+        using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post,
+            new { name = "HTTP lifecycle validation", policy = new CleanupPolicy { IncludeNeverPlayed = true }, itemKeys = new[] { key } }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode);
+        var id = JsonSerializer.Deserialize<JsonElement>(await created.Content.ReadAsStringAsync()).GetProperty("id").GetString();
+        var route = "/api/v1/cleanup/batches/" + id;
+        var settings = await admin.GetFromJsonAsync<JsonElement>("/api/v1/settings");
+        var requireNotices = settings.GetProperty("requireNotices").GetBoolean();
+        foreach (var days in new[] { -1, 366 })
+        {
+            using var invalid = await SendAsync(admin, route + "/prepare-notices", HttpMethod.Post,
+                new { noticeDays = days, readyEmail = "", requireNotices, notifyByEmail = false }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode, await invalid.Content.ReadAsStringAsync());
+        }
+        foreach (var recipient in new[] { "", "invalid-address" })
+        {
+            using var invalid = await SendAsync(admin, route + "/prepare-notices", HttpMethod.Post,
+                new { noticeDays = 0, readyEmail = recipient, requireNotices, notifyByEmail = true }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+            StringAssert.Contains(await invalid.Content.ReadAsStringAsync(), "recipient");
+        }
+        using var missingCsrf = await SendAsync(admin, route + "/prepare-notices", HttpMethod.Post,
+            new { noticeDays = 0, readyEmail = "", requireNotices, notifyByEmail = false }, null);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
+        using var prepared = await SendAsync(admin, route + "/prepare-notices", HttpMethod.Post,
+            new { noticeDays = 0, readyEmail = "", requireNotices, notifyByEmail = false }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, prepared.StatusCode, await prepared.Content.ReadAsStringAsync());
+        var plan = JsonSerializer.Deserialize<JsonElement>(await prepared.Content.ReadAsStringAsync());
+        Assert.AreEqual(0, plan.GetProperty("noticeDays").GetInt32());
+        if (requireNotices)
+        {
+            Assert.AreEqual("notices", plan.GetProperty("status").GetString());
+            Assert.AreEqual(JsonValueKind.Null, plan.GetProperty("deleteAfter").ValueKind);
+            using var confirmed = await SendAsync(admin, route + "/notices", HttpMethod.Post, new { confirmation = "NOTICES SENT" }, adminCsrf);
+            Assert.AreEqual(HttpStatusCode.OK, confirmed.StatusCode);
+        }
+        using var missingReview = await SendAsync(admin, route + "/execute", HttpMethod.Post, new { confirmation = "DELETE MEDIA", reviewId = "not-a-review" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, missingReview.StatusCode, await missingReview.Content.ReadAsStringAsync());
+        using var invalidConfirmation = await SendAsync(admin, route + "/execute", HttpMethod.Post, new { confirmation = "SEND NOTICES", reviewId = "not-a-review" }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalidConfirmation.StatusCode);
+        using var cancelled = await SendAsync(admin, route + "/cancel", HttpMethod.Post, new { }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode);
+        var state = JsonSerializer.Deserialize<JsonElement>(await cancelled.Content.ReadAsStringAsync());
+        Assert.AreEqual("cancelled", state.GetProperty("status").GetString());
+        using var active = await admin.GetAsync("/api/v1/cleanup/batches?activity=active&search=HTTP%20lifecycle%20validation");
+        Assert.AreEqual(0, JsonSerializer.Deserialize<JsonElement>(await active.Content.ReadAsStringAsync()).GetProperty("items").GetArrayLength());
+    }
+
+    [TestMethod]
     public async Task FrontendBundlesUseContentHashesCompressionAndImmutableCaching()
     {
         using var client = Client();

@@ -18,10 +18,10 @@ public sealed class SharedMediaAssetTests
         var indexed = await fixture.Queries.TitlesAsync(new());
         Assert.AreEqual(1000L, indexed.Items.Single().Item.EstimatedBytes);
         var batch = await fixture.Cleanup.CreateAsync("Shared files", new() { IncludeNeverPlayed = true }, [title.Key], "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
 
-        await fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await fixture.ExecuteReviewedAsync(batch.Id, "admin", default);
 
         Assert.AreEqual(1, fixture.Plex.Deletes + fixture.Jellyfin.Deletes);
     }
@@ -29,14 +29,15 @@ public sealed class SharedMediaAssetTests
     [DataTestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task RemovingLinksOrMovingFilesInvalidatesAnApprovedDeletion(bool moveFile)
+    public async Task RemovingLinksOrMovingFilesInvalidatesFinalReviewedDeletion(bool moveFile)
     {
         await using var fixture = new TestFixture();
         await SeedAsync(fixture);
         var title = (await fixture.Catalog.ReadAsync()).Titles.Single();
         var batch = await fixture.Cleanup.CreateAsync("Reviewed", new() { IncludeNeverPlayed = true }, [title.Key], "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.PrepareExecutionAsync(batch.Id);
         if (moveFile)
         {
             fixture.Plex.Verified = [fixture.Plex.Verified[0] with { Files = [new("/replacement/folder/arrival.mkv", 1000)] }];

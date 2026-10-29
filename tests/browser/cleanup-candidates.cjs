@@ -76,7 +76,7 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     await next.click(); await expect(rows.first()).toContainText('Quiet title 025');
     await expect(selection).toContainText('1 selected outside this page'); await selectPage.check();
     await expect(selection).toContainText('25 of 200 selected'); await previous.click();
-    expect(await selectPage.evaluate(e => e.indeterminate)).toBe(true);
+    await expect.poll(() => selectPage.evaluate(e => e.indeterminate)).toBe(true);
     await search.fill('Quiet title 048'); await expect(rows).toHaveCount(1);
     await expect(review.getByRole('checkbox', { name: 'Select Quiet title 048', exact: true })).toBeChecked();
     await search.fill('no match for paging'); await expect(review.getByText('No matching titles', { exact: true })).toBeVisible();

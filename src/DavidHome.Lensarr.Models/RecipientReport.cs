@@ -17,4 +17,8 @@ public record RecipientReport(
     DateTimeOffset? DeleteAfter,
     ReportItem[] Requested,
     ReportItem[] Other,
-    string[] Warnings);
+    string[] Warnings)
+{
+    /// <summary>The promised wait after every required notice is complete; it does not schedule deletion.</summary>
+    public int NoticeDays { get; init; }
+}
