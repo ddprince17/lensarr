@@ -97,6 +97,64 @@ public sealed class PersonEpisodeHistoryTests
         Assert.AreEqual("other-viewer", other.Items.Single().Id);
     }
 
+    [TestMethod]
+    public async Task ExactEpisodeHistoryIsFilteredBeforePagingPastNewerUnrelatedEpisodes()
+    {
+        await using var fixture = new TestFixture();
+        var seriesKey = await SeedAsync(fixture);
+        await fixture.Store.WriteManyAsync(Enumerable.Range(0, 30).Select(index => new PlayEvent
+        {
+            Id = "newer-" + index,
+            ExternalEventId = "newer-" + index,
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalUserId = "1",
+            ExternalItemId = "s2e1",
+            Evidence = EvidenceKind.NativeHistory,
+            StartedAt = fixture.Now.AddMinutes(-index)
+        }));
+        var root = await fixture.Queries.ActivityAsync("viewer", new() { TitleKey = seriesKey });
+        Assert.AreEqual(24, root.Items.Length);
+        Assert.IsTrue(root.Items.All(play => play.Id.StartsWith("newer-", StringComparison.Ordinal)));
+        var request = new ListingRequest { TitleKey = seriesKey, SourceItemId = Identity.For("plex", "s1e1"), PageSize = 1 };
+        var first = await fixture.Queries.ActivityAsync("viewer", request);
+        Assert.AreEqual("repeat", first.Items.Single().Id);
+        Assert.IsTrue(first.HasMore);
+        var next = request with { Cursor = first.NextCursor };
+        var last = await fixture.Queries.ActivityAsync("viewer", next);
+        Assert.AreEqual("first", last.Items.Single().Id);
+        Assert.IsFalse(last.HasMore);
+        Assert.IsNull(last.NextCursor);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityAsync("viewer", next with { SourceItemId = null }));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityAsync("viewer", next with { SourceItemId = Identity.For("plex", "s2e1") }));
+        var differentServer = await fixture.Queries.ActivityAsync("viewer", request with { MediaServerId = "jf" });
+        Assert.AreEqual(0, differentServer.Items.Length);
+        var missingSource = await fixture.Queries.ActivityAsync("viewer", request with { SourceItemId = "missing" });
+        Assert.AreEqual(0, missingSource.Items.Length);
+        var differentTitle = await fixture.Queries.ActivityAsync("viewer", request with { TitleKey = "another-series" });
+        Assert.AreEqual(0, differentTitle.Items.Length);
+        var otherPerson = await fixture.Queries.ActivityAsync("other", request);
+        Assert.AreEqual("other-viewer", otherPerson.Items.Single().Id);
+
+        var membership = new[] { Identity.For("plex", "s1e1"), Identity.For("plex", "s0e1") };
+        var groupRequest = request with { SourceItemId = null };
+        var group = await fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest, membership);
+        Assert.AreEqual("repeat", group.Items.Single().Id);
+        var groupNext = groupRequest with { Cursor = group.NextCursor };
+        var reordered = await fixture.Queries.ActivityForSourcesAsync("viewer", groupNext, membership.Reverse().ToArray());
+        Assert.AreEqual("first", reordered.Items.Single().Id);
+        var final = await fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest with { Cursor = reordered.NextCursor }, membership);
+        Assert.AreEqual("special", final.Items.Single().Id);
+        Assert.IsFalse(final.HasMore);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupNext, [membership[0]]));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest, [membership[0], "missing"]));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest, [Identity.For("plex", "movie")]));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest with { MediaServerId = "jf" }, membership));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest with { TitleKey = null }, membership));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest, []));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Queries.ActivityForSourcesAsync("viewer", groupRequest, Enumerable.Repeat(membership[0], 201).ToArray()));
+    }
+
     private static async Task<string> SeedAsync(TestFixture fixture)
     {
         await fixture.InitializeAsync();
