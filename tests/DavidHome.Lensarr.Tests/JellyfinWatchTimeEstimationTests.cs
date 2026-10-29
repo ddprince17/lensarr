@@ -265,7 +265,7 @@ public sealed class JellyfinWatchTimeEstimationTests
             HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) }
         };
         var accounts = fixture.CurrentPerson;
-        var dashboard = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup) { ControllerContext = context };
+        var dashboard = new DashboardController(fixture.Queries, accounts) { ControllerContext = context };
         var library = new LibraryController(fixture.Queries) { ControllerContext = context };
         foreach (var days in new int?[] { null, 30, 365 })
         {

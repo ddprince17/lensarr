@@ -242,7 +242,7 @@ public sealed class WatchTimeEstimationTests
             Users = [new() { ExternalUserId = "1", MovieSeconds = 25200 }]
         });
         var accounts = fixture.CurrentPerson;
-        var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup)
+        var controller = new DashboardController(fixture.Queries, accounts)
         {
             ControllerContext = new ControllerContext
             {

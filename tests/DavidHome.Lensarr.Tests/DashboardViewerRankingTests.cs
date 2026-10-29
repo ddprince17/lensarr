@@ -64,7 +64,7 @@ public sealed class DashboardViewerRankingTests
             }));
         }
         var accounts = fixture.CurrentPerson;
-        var controller = new DashboardController(fixture.Store, accounts, fixture.Catalog, fixture.Analytics, fixture.Cleanup)
+        var controller = new DashboardController(fixture.Queries, accounts)
         {
             ControllerContext = new ControllerContext
             {

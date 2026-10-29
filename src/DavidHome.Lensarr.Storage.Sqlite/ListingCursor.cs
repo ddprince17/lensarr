@@ -13,7 +13,7 @@ internal sealed class ListingCursor
     private readonly JsonElement[]? values;
     private readonly ListingOrder[] order;
 
-    internal ListingCursor(ListingRequest request, string scope, ListingOrder[] order)
+    internal ListingCursor(ListingRequest request, string scope, ListingOrder[] order, DateTimeOffset? asOf = null)
     {
         if (request.PageSize is < 1 or > 100 || request.Search?.Length > 300 || request.Days is <= 0 or > 36500)
         {
@@ -25,7 +25,7 @@ internal sealed class ListingCursor
         {
             Cursor = null
         }, ModelJson.Options))));
-        AsOf = DateTimeOffset.UtcNow;
+        AsOf = asOf ?? DateTimeOffset.UtcNow;
         if (request.Cursor is null)
         {
             return;

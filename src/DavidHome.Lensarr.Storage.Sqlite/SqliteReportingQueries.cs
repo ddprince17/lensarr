@@ -38,6 +38,14 @@ public sealed class SqliteReportingQueries : IReportingQueries
     /// <inheritdoc />
     public async Task<CursorPage<PersonMetrics>> PeopleAsync(ListingRequest request, string? authorizedPersonId = null, CancellationToken cancellationToken = default)
     {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await PeoplePageAsync(connection, transaction, request, authorizedPersonId, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<CursorPage<PersonMetrics>> PeoplePageAsync(SqliteConnection connection, SqliteTransaction transaction,
+        ListingRequest request, string? authorizedPersonId, CancellationToken cancellationToken, DateTimeOffset? asOf = null)
+    {
         var order = request.Sort switch
         {
             null or "hours" => new[] { new ListingOrder("coalesce(hours,-1)", true), new ListingOrder("recorded", true), new ListingOrder("coalesce(provider,-1)", true), new ListingOrder("id") },
@@ -51,9 +59,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
             throw new ReportingException("Choose a valid activity and platform filter.");
         }
 
-        var cursor = new ListingCursor(request, "people:" + authorizedPersonId, order);
-        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = connection.BeginTransaction(deferred: true);
+        var cursor = new ListingCursor(request, "people:" + authorizedPersonId, order, asOf);
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = "WITH " + (authorizedPersonId is null ? ReportingSql.Period : ReportingSql.ScopedPeriod(" AND person=$person")) + ReportingSql.People + $"""
             SELECT *,{cursor.Columns} FROM metrics WHERE {cursor.Predicate(command)}
@@ -202,6 +208,10 @@ public sealed class SqliteReportingQueries : IReportingQueries
     public Task<CursorPage<CleanupCandidate>> CleanupAsync(CleanupPolicy policy, ListingRequest request, CancellationToken cancellationToken = default) =>
         ReportingCleanup.ReadAsync(connectionString, policy, request, cancellationToken);
 
+    /// <inheritdoc />
+    public Task<DashboardMetrics> DashboardAsync(int? days, string? personId, bool administrator, CancellationToken cancellationToken = default) =>
+        ReportingDashboard.ReadAsync(connectionString, days, personId, administrator, cancellationToken);
+
     private static ListingOrder[] TitleOrder(string? sort) => sort switch
     {
         "least" => [new("recorded"), new("coalesce(provider,-1)"), new("id")],
@@ -247,7 +257,7 @@ public sealed class SqliteReportingQueries : IReportingQueries
         };
     }
 
-    private static TitleMetrics ReadTitle(SqliteDataReader reader) => new()
+    internal static TitleMetrics ReadTitle(SqliteDataReader reader) => new()
     {
         Item = JsonSerializer.Deserialize<CatalogTitle>((string)reader["json"], ModelJson.Options)!,
         Plays = ReportingMetrics.Number(reader, "plays"),

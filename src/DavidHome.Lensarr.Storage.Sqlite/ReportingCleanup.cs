@@ -7,6 +7,46 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 internal static class ReportingCleanup
 {
+    internal static async Task<CleanupSummary> SummarizeAsync(SqliteConnection connection, SqliteTransaction transaction,
+        Connection[] connections, AppSettings settings, DateTimeOffset now, CancellationToken ct)
+    {
+        var policy = new CleanupPolicy();
+        var request = new ListingRequest();
+        var cursor = new ListingCursor(request, "dashboard-cleanup", [new("id")], now);
+        await using var command = ReportingDb.Command(connection, transaction, "WITH " + ReportingSql.Period + ReportingSql.Titles + """
+            SELECT * FROM metrics m WHERE m.last<=$inactive AND ($never OR m.last>=0) AND m.resume=0 AND m.partial_overlap=0
+              AND json_extract(m.json,'$.sharedAssetsVerified')=1
+              AND NOT EXISTS(SELECT 1 FROM reporting_protections p JOIN documents d ON d.type='Protection' AND d.id=p.rule
+                WHERE p.title=m.id AND (json_extract(d.json,'$.expiresAt') IS NULL OR julianday(json_extract(d.json,'$.expiresAt'))>$now))
+              AND NOT EXISTS(SELECT 1 FROM documents k WHERE k.type='KeepRequest' AND json_extract(k.json,'$.status')='pending'
+                AND json_extract(k.json,'$.itemKey') IN (SELECT value FROM json_each(m.json,'$.aliases') UNION ALL SELECT m.id))
+              AND NOT EXISTS(SELECT 1 FROM reporting_uncertain u
+                WHERE u.item IN (SELECT value FROM json_each(m.json,'$.aliases') UNION ALL SELECT m.id))
+              AND NOT EXISTS(SELECT 1 FROM reporting_assets a JOIN reporting_assets b ON b.asset=a.asset AND b.title<>a.title WHERE a.title=m.id)
+            """, ("$inactive", ReportingDb.Date(now.AddDays(-policy.InactiveDays))), ("$now", ReportingDb.Date(now)), ("$never", policy.IncludeNeverPlayed));
+        cursor.AddPeriod(command, request);
+        var count = 0;
+        long bytes = 0;
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            var metric = SqliteReportingQueries.ReadTitle(reader);
+            if (!policy.Kinds.Contains(metric.Item.Kind))
+            {
+                continue;
+            }
+            // Indexed vetoes above are identical to the preview checks. Keep the shared age,
+            // history-health, source-deletion and file-identity assessment for remaining candidates.
+            if (CleanupService.Assess(metric, connections, [], settings, policy, [], now, []).Eligible)
+            {
+                count++;
+                bytes += metric.Item.EstimatedBytes ?? 0;
+            }
+        }
+        return new() { EligibleTitles = count, EstimatedBytes = bytes };
+    }
+
     internal static async Task<CursorPage<CleanupCandidate>> ReadAsync(string connectionString, CleanupPolicy policy, ListingRequest request, CancellationToken ct)
     {
         CleanupService.Validate(policy);
