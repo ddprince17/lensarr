@@ -37,7 +37,7 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
         separate server dashboard total.
       </p>`;
     return html`<div class="table-wrap">
-      <table class="watch-history-table" aria-label="Recent watches">
+      <table class="watch-history-table" aria-label="Watch history">
         <thead>
           <tr>
             <th>Title</th>
@@ -57,12 +57,12 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
     const history = s.activityReport?.activity;
     if (!history) return nothing;
     return html`<section
-      aria-label="Recent watches"
+      aria-label="Watch history"
       aria-busy=${this.controller.activityListing.state.loading}
     >
       <p class="field-help">
-        Selected playback records are shown below. Server-wide totals and provider counters cannot
-        identify individual watches.
+        Recorded watches are shown newest first. Use Next to browse older watches. Server-wide
+        totals and provider counters cannot identify individual watches.
       </p>
       ${this.rows()}
       <listing-pagination

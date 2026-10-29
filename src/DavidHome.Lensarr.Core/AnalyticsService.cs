@@ -49,7 +49,7 @@ public sealed class AnalyticsService
 
     // A richer adapter replaces overlapping evidence from the same media server;
     // source aggregates and repeated mirrors never get added to playback sessions.
-    /// <summary>Applies detailed-history authority, native-window precedence and sampled-session deduplication.</summary>
+    /// <summary>Applies detailed-history authority and deduplicates native and sampled playback evidence.</summary>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <returns>Playback evidence selected without adding counters or administrative activity.</returns>
     public static PlayEvent[] SelectEvents(LibrarySnapshot snapshot)
@@ -81,9 +81,8 @@ public sealed class AnalyticsService
                     SameViewer(r, x) && Overlaps(r, x))).ToArray();
             result.AddRange(observed);
             result.AddRange(verified.Where(x => x.Evidence == EvidenceKind.NativeHistory)
-                // A successful plugin query does not prove it retained every session in that time range.
-                .Where(x => jellyfin || authority is null || rejectedItems.Contains(x.ExternalItemId) || x.StartedAt < authority.DetailedHistoryFrom || x.StartedAt > authority.LastSuccessfulSync)
-                .Where(x => !jellyfin && !rejectedItems.Contains(x.ExternalItemId) || !rich.Any(r => (!jellyfin || ValidDuration(r)) && r.ExternalItemId == x.ExternalItemId &&
+                // A queried history window does not prove that every native watch has a richer replacement.
+                .Where(x => !rich.Any(r => (!jellyfin || ValidDuration(r)) && r.ExternalItemId == x.ExternalItemId &&
                     SameViewer(r, x) && Overlaps(r, x)))
                 .Where(x => !observed.Any(o => (!jellyfin || ValidDuration(o)) && o.ExternalItemId == x.ExternalItemId && SameViewer(o, x) && Overlaps(o, x))));
         }
