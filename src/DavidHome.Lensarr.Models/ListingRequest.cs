@@ -21,6 +21,9 @@ public sealed record ListingRequest
     /// <summary>An optional canonical movie or series key restricting person history rows, independently of person summary metrics.</summary>
     [MaxLength(300)]
     public string? TitleKey { get; init; }
+    /// <summary>An optional exact catalog source identity restricting person history to its media-server item.</summary>
+    [MaxLength(300)]
+    public string? SourceItemId { get; init; }
     /// <summary>A rolling reporting window, or null for all retained history.</summary>
     public int? Days { get; init; }
     /// <summary>The opaque boundary returned by the preceding page.</summary>

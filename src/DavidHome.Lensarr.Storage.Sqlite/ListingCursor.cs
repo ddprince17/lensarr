@@ -15,7 +15,7 @@ internal sealed class ListingCursor
 
     internal ListingCursor(ListingRequest request, string scope, ListingOrder[] order, DateTimeOffset? asOf = null)
     {
-        if (request.PageSize is < 1 or > 100 || request.Search?.Length > 300 || request.TitleKey?.Length > 300 || request.Days is <= 0 or > 36500)
+        if (request.PageSize is < 1 or > 100 || request.Search?.Length > 300 || request.TitleKey?.Length > 300 || request.SourceItemId?.Length > 300 || request.Days is <= 0 or > 36500)
         {
             throw new ReportingException("Choose a valid listing window, search and page size.");
         }
