@@ -70,6 +70,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
       }
       <listing-pagination
         label="Plans"
+        singularLabel="Plan"
         .listing=${listing}
         .revision=${this.revision}
       ></listing-pagination>

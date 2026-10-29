@@ -181,6 +181,7 @@ module.exports = async function verifyCleanupWorkflow(page, artifactPath) {
     await expect(page.getByRole('button', { name: /^History/ })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('combobox', { name: 'Filter cleanup history', exact: true }).selectOption('issues');
     await expect(page.locator('.cleanup-plan')).toHaveCount(1);
+    await expect(page.getByText('1 plan on this page', { exact: true })).toBeVisible();
     await ready.locator('summary').click();
     await expect(ready).toContainText('Provider confirmed monitoring is off');
     await expect(ready).toContainText('Deletion acceptance was not confirmed');
