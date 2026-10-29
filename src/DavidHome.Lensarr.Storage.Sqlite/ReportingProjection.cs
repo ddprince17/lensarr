@@ -37,7 +37,20 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
         if (changes.Accounts)
         {
+            if (!changes.AllEvents)
+            {
+                await ReportingDb.ExecuteAsync(connection, transaction, """
+                    CREATE TEMP TABLE IF NOT EXISTS reporting_previous_accounts(
+                      connection TEXT NOT NULL,external TEXT NOT NULL,person TEXT NOT NULL,PRIMARY KEY(connection,external));
+                    DELETE FROM reporting_previous_accounts;
+                    INSERT INTO reporting_previous_accounts SELECT connection,external,person FROM reporting_accounts;
+                    """, ct).ConfigureAwait(false);
+            }
             await RebuildAccountsAsync(ct).ConfigureAwait(false);
+            if (!changes.AllEvents)
+            {
+                await AddAccountPartitionsAsync(changes.Partitions, ct).ConfigureAwait(false);
+            }
         }
 
         foreach (var source in changes.SourceIds)
@@ -123,6 +136,30 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 await RefreshPartitionAsync(partition.Server, partition.Item, ct, changes.ForcePartitions.Contains(partition)).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task AddAccountPartitionsAsync(HashSet<(string Server, string Item)> partitions, CancellationToken ct)
+    {
+        await using var command = ReportingDb.Command(connection, transaction, """
+            WITH changed AS (
+              SELECT p.connection,p.external FROM reporting_previous_accounts p
+              LEFT JOIN reporting_accounts a ON a.connection=p.connection AND a.external=p.external WHERE a.person IS NOT p.person
+              UNION
+              SELECT a.connection,a.external FROM reporting_accounts a
+              LEFT JOIN reporting_previous_accounts p ON p.connection=a.connection AND p.external=a.external WHERE p.person IS NOT a.person
+            )
+            SELECT DISTINCT json_extract(e.json,'$.mediaServerConnectionId'),json_extract(e.json,'$.externalItemId')
+            FROM changed a JOIN documents e ON e.type='PlayEvent' AND json_extract(e.json,'$.connectionId')=a.connection
+              AND json_extract(e.json,'$.externalUserId')=a.external
+            """);
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                partitions.Add((reader.GetString(0), reader.GetString(1)));
+            }
+        }
+        await ReportingDb.ExecuteAsync(connection, transaction, "DROP TABLE reporting_previous_accounts", ct).ConfigureAwait(false);
     }
 
     private Task RebuildItemsAsync(CancellationToken ct) => ReportingDb.ExecuteAsync(connection, transaction, """
@@ -390,6 +427,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             }
         }
         await ReportingDb.ExecuteAsync(connection, transaction, """
+            UPDATE reporting_events AS e SET person=(SELECT a.person FROM reporting_accounts a
+              WHERE a.connection=e.connection AND a.external=json_extract(e.json,'$.externalUserId'))
+            WHERE e.server=$server AND e.item=$item AND e.person IS NOT (SELECT a.person FROM reporting_accounts a
+              WHERE a.connection=e.connection AND a.external=json_extract(e.json,'$.externalUserId'));
             INSERT INTO reporting_daily
             SELECT server,item,coalesce(person,''),coalesce(title,''),day,count(*),sum(qualified),sum(title_qualified),
               sum(evidence='nativehistory'),sum(completions),sum(known),count(known),sum(runtime),count(runtime),sum(activity),count(activity),sum(missing),max(started)

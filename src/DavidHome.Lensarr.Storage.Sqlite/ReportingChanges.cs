@@ -51,7 +51,7 @@ internal sealed class ReportingChanges
         }
         if (change.Type is nameof(Person) or nameof(ExternalUser))
         {
-            Accounts = AllEvents = Usage = People = true;
+            Accounts = Usage = People = true;
         }
 
         if (change.Type == nameof(AppSettings) && Changed("minimumPlaySeconds"))
