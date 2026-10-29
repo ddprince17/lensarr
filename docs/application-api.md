@@ -116,12 +116,16 @@ Plex runs include `historyScope` (`all-retained` or `incremental`) and an option
 | POST `/exceptions/preview` | `{rule}`; validate and list current matches |
 | POST `/exceptions/ai-draft` | `{prompt}`; validated proposal, explanation, unresolved terms and current matches; no persistence |
 | POST `/cleanup/preview` | `CleanupPolicy` body and listing query parameters; cursor-paged eligibility and blocking reasons |
-| GET/POST `/cleanup/batches` | List plans or create `{name,policy,itemKeys}` from currently eligible items |
-| POST `/cleanup/batches/{id}/approve` | `{confirmation:"APPROVE DELETION"}`; capture approved targets, recipients and notice interval |
-| POST `/cleanup/batches/{id}/notices` | `{confirmation:"NOTICES SENT"}`; explicit external notice confirmation |
-| POST `/cleanup/batches/{id}/execute` | `{confirmation:"DELETE MEDIA"}`; queue execution after notice deadline |
-| POST `/cleanup/batches/{id}/cancel` | Cancel an unexecuted draft/approved batch |
-| POST `/cleanup/batches/{id}/targets/{key}/resolve` | `{confirmation:"VERIFIED OUTCOME",filesDeleted:true/false}`; administrator verification of an uncertain result |
+| GET/POST `/cleanup/batches` | List plans (`activity=active/history/ready/cancelled/completed/issues`) or create `{name,policy,itemKeys}` |
+| GET `/cleanup/summary` | Exact server totals across all pages/searches, notice defaults and SMTP availability |
+| POST `/cleanup/batches/{id}/prepare-notices` | `{noticeDays:0..365,requireNotices:true/false,notifyByEmail:true/false,readyEmail:""}`; capture notice consent only, validating the current requirement; an enabled readiness email requires an explicit recipient and SMTP |
+| POST `/cleanup/batches/{id}/notices` | `{confirmation:"NOTICES SENT"}`; explicit external delivery confirmation starts the captured wait |
+| POST `/cleanup/batches/{id}/review` | Refresh evidence; return current eligibility, exact provider operations and a one-use 15-minute review ID |
+| POST `/cleanup/batches/{id}/execute` | `{reviewId,confirmation:"DELETE MEDIA"}`; consume that current review and queue its exact operations |
+| POST `/cleanup/batches/{id}/cancel` | Durably cancel pre-execution plans or request stopping remaining work; an in-flight operation may finish |
+| POST `/cleanup/batches/{id}/ready-email/retry` | `{confirmation:"RESEND EMAIL"}`; explicit retry after checking a failed/uncertain readiness email |
+| POST `/cleanup/batches/{id}/targets/{key}/resolve` | `{confirmation:"VERIFIED OUTCOME",filesDeleted:true/false}`; independent verification of a file outcome |
+| POST `/cleanup/batches/{id}/targets/{key}/actions/{index}/resolve` | Same body; record whether one uncertain monitoring/deletion operation was applied, without replay |
 
 All of these are admin routes. Policies include `inactiveDays`, `minimumAgeDays`, `includeNeverPlayed`, `neverPlayedAgeDays`, nullable `maximumPlays`/`minimumSizeBytes`, `libraryIds` and `kinds` (`movie`, `series`). Confirmed history, protections and current provider checks always apply. The app never accepts arbitrary file paths for deletion.
 
@@ -129,13 +133,16 @@ All of these are admin routes. Policies include `inactiveDays`, `minimumAgeDays`
 
 | Method and route | Access | Purpose |
 | --- | --- | --- |
-| GET `/reports` | Signed in | Approved personalized notices, entitlement-filtered |
-| GET `/reports/{batchId}/{personId}/export?format=html/csv` | Admin or same person | Download report; viewers require an approved plan |
+| GET `/reports` | Signed in | Personalized notices for active Notices/Waiting/Ready plans, entitlement-filtered |
+| GET `/reports/{batchId}/{personId}/export?format=html/csv` | Admin or same person | Download report; viewers require an active published plan |
 | GET `/reports/{id}/preview` | Admin | Personalized previews, including drafts |
-| POST `/reports/{id}/send` | Admin | Queue approved notices; SMTP configured; disabled in demo |
+| POST `/reports/{id}/send` | Admin | Queue the notice-stage plan’s captured personalized notices; SMTP configured; disabled in demo |
+| POST `/reports/deliveries/{id}/retry` | Admin | `{confirmation:"RESEND NOTICE"}`; explicit failed/verified-uncertain retry, never an accepted notice |
 | GET `/reports/deliveries` | Admin | Redacted queued/accepted/uncertain delivery statuses |
 | GET `/keep-requests` | Signed in | All requests for admins, own requests for viewers |
-| POST `/keep-requests` | Signed in, person linked | `{batchId,itemKey,reason}` for an approved item the person can access |
+| POST `/keep-requests` | Signed in, person linked | `{batchId,itemKey,reason}` for an item in an active published plan the person can access |
 | POST `/keep-requests/{id}/decision` | Admin | `{decision:"accepted"/"declined"}`; accepting creates an exception |
 
-The report has two arrays, `requested` and `other`, and warnings when request links or access are incomplete. Pending keep requests block deletion. Neither approval nor queuing email removes files; execution is a distinct action.
+The report has two arrays, `requested` and `other`, and warnings when request links or access are incomplete. Pending keep requests block deletion. Preparing notices and queuing email do not authorize media operations; execution requires a separate final confirmation.
+
+Cleanup notice completion and readiness are independent of deletion authorization. The selected wait begins only after actual notice completion; expiry never queues media operations. Cancelled plans are removed from active listings immediately through their durable stop request, even while the shared operation gate is busy. Readiness emails have a distinct purpose/outbox and cannot satisfy removal-notice obligations.

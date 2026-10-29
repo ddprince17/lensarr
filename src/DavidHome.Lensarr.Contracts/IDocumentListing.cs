@@ -12,4 +12,6 @@ public interface IDocumentListing
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
     /// <returns>One matching document page without an exact total.</returns>
     Task<CursorPage<T>> ReadAsync<T>(ListingRequest request, string? personId = null, CancellationToken cancellationToken = default) where T : Entity;
+    /// <summary>Counts active, terminal and actionable plans across all pages, honoring durable cancellation.</summary>
+    Task<CleanupPlanCounts> CleanupCountsAsync(CancellationToken cancellationToken = default);
 }

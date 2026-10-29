@@ -45,7 +45,7 @@ public sealed class KeepRequestsController(
         var snapshot = await _catalog.ReadAsync(ct);
         var person = snapshot.People.First(x => x.Id == personId);
         var report = ReportService.Build(batch, person, snapshot);
-        if (batch.Status != BatchStatus.Approved || !report.Requested.Concat(report.Other).Any(x => x.ItemKey == input.ItemKey) || input.Reason.Length is < 3 or > 1000)
+        if (batch.Status is not (BatchStatus.Notices or BatchStatus.Waiting or BatchStatus.Ready) || !report.Requested.Concat(report.Other).Any(x => x.ItemKey == input.ItemKey) || input.Reason.Length is < 3 or > 1000)
         {
             throw new ReportingException("Select a planned item you can access and provide a reason between 3 and 1,000 characters.");
         }

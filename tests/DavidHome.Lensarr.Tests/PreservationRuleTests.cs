@@ -201,7 +201,7 @@ public sealed class PreservationRuleTests
     }
 
     [TestMethod]
-    public async Task NestedProtectionAddedAfterApprovalIsCheckedAgainBeforeDeleting()
+    public async Task NestedProtectionAddedAfterFinalReviewIsCheckedAgainBeforeDeleting()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
@@ -219,9 +219,10 @@ public sealed class PreservationRuleTests
         {
             IncludeNeverPlayed = true
         }, [key], "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.PrepareExecutionAsync(batch.Id);
         await fixture.Store.WriteAsync(new Protection { Name = "Nested preservation", Rule = new() { Expression = Group("all", Group("any", Value("genre", "Drama"), Value("kind", "series")), Value("library", "plex:movies")) } });
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         await fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, fixture.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Skipped, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);

@@ -12,10 +12,14 @@ import { FeatureController } from './feature-controller';
 import type { PeopleController } from './people-controller';
 import type { ReportsController } from './reports-controller';
 import type { MediaController } from './media-controller';
+import type { CleanupSummary } from '../models/cleanup-summary';
+import type { CleanupExecutionReview } from '../models/cleanup-execution-review';
 export class CleanupController extends FeatureController<CleanupState> {
   readonly selectionLimit = 200;
   readonly listing: PagedListing<Candidate>;
   readonly batchListing: PagedListing<Batch>;
+  readonly historyListing: PagedListing<Batch>;
+  private reviewRequest?: AbortController;
   readonly keepListing: PagedListing<KeepRequest>;
 
   constructor(
@@ -29,6 +33,17 @@ export class CleanupController extends FeatureController<CleanupState> {
       selected: new Set(),
       candidates: [],
       batches: [],
+      history: [],
+      activeStatus: 'active',
+      historyStatus: 'history',
+      summary: null,
+      actionBatch: null,
+      noticeDays: 7,
+      readyEmail: '',
+      notifyByEmail: false,
+      executionReview: null,
+      reviewLoading: false,
+      executionConfirmation: '',
       keepRequests: [],
       showBlocked: false,
       search: '',
@@ -40,6 +55,14 @@ export class CleanupController extends FeatureController<CleanupState> {
         api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
       (page) => {
         this.state.batches = page.items;
+      },
+    );
+    this.historyListing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
+      (page) => {
+        this.state.history = page.items;
       },
     );
     this.keepListing = new PagedListing(
@@ -68,6 +91,8 @@ export class CleanupController extends FeatureController<CleanupState> {
   override hostDisconnected() {
     this.listing.cancel();
     this.batchListing.cancel();
+    this.historyListing.cancel();
+    this.cancelReview();
     this.keepListing.cancel();
   }
   async load() {
@@ -156,34 +181,163 @@ export class CleanupController extends FeatureController<CleanupState> {
     );
   }
   async refreshBatches() {
-    await this.batchListing.load();
+    await Promise.all([
+      this.batchListing.load(
+        new URLSearchParams({
+          activity: this.state.activeStatus,
+          search: this.batchListing.searchTerm,
+        }),
+      ),
+      this.historyListing.load(
+        new URLSearchParams({
+          activity: this.state.historyStatus,
+          search: this.historyListing.searchTerm,
+        }),
+      ),
+      this.loadSummary(),
+    ]);
   }
 
-  async approveBatch(b: Batch): Promise<void> {
-    await api(`/cleanup/batches/${b.id}/approve`, 'POST', {
-      confirmation: 'APPROVE DELETION',
+  async loadSummary() {
+    this.state.summary = await api<CleanupSummary>('/cleanup/summary');
+    if (this.workspace.status) this.workspace.status.cleanupCounts = this.state.summary.counts;
+  }
+
+  filterPlans(history: boolean, status: string) {
+    if (history) this.state.historyStatus = status;
+    else this.state.activeStatus = status;
+    void this.refreshBatches();
+  }
+
+  prepareNotices(batch: Batch) {
+    this.state.actionBatch = batch;
+    this.state.noticeDays = batch.noticeDays;
+    this.state.readyEmail = batch.readyEmail || '';
+    this.state.notifyByEmail = batch.notifyByEmail;
+    void this.workspace.openModal('cleanupNotices');
+  }
+
+  async startNotices() {
+    await api(`/cleanup/batches/${this.state.actionBatch!.id}/prepare-notices`, 'POST', {
+      noticeDays: this.state.noticeDays,
+      requireNotices: this.state.summary?.requireNotices ?? true,
+      readyEmail: this.state.notifyByEmail ? this.state.readyEmail : '',
+      notifyByEmail: this.state.notifyByEmail,
     });
     this.workspace.modal = null;
-    await this.workspace.loadPage();
+    await this.refreshBatches();
+    this.workspace.notify(
+      'Notices prepared. Review and send them, or confirm notices delivered externally.',
+    );
   }
-  async confirmNotices(b: Batch): Promise<void> {
-    await api(`/cleanup/batches/${b.id}/notices`, 'POST', {
-      confirmation: 'NOTICES SENT',
+
+  reviewNotices(batch: Batch) {
+    this.reports.selectBatch(batch.id, batch.name, batch.status);
+    location.hash = 'reports';
+  }
+
+  async confirmNotices(batch: Batch): Promise<void> {
+    await api(`/cleanup/batches/${batch.id}/notices`, 'POST', { confirmation: 'NOTICES SENT' });
+    this.workspace.modal = null;
+    await this.refreshBatches();
+    this.workspace.notify('External notices confirmed. The selected waiting period has started.');
+  }
+
+  async openExecutionReview(batch: Batch): Promise<void> {
+    this.state.actionBatch = batch;
+    this.state.executionReview = null;
+    this.state.executionConfirmation = '';
+    await this.workspace.openModal('cleanupReview');
+    if (this.workspace.modal === 'cleanupReview') await this.refreshExecutionReview();
+  }
+
+  async refreshExecutionReview(): Promise<void> {
+    this.cancelReview();
+    this.state.executionConfirmation = '';
+    const request = (this.reviewRequest = new AbortController());
+    this.state.reviewLoading = true;
+    this.workspace.error = '';
+    try {
+      const review = await api<CleanupExecutionReview>(
+        `/cleanup/batches/${this.state.actionBatch!.id}/review`,
+        'POST',
+        undefined,
+        request.signal,
+      );
+      if (!request.signal.aborted && this.workspace.modal === 'cleanupReview')
+        this.state.executionReview = review;
+    } catch (error) {
+      if (!request.signal.aborted) this.workspace.error = (error as Error).message;
+    } finally {
+      if (!request.signal.aborted) this.state.reviewLoading = false;
+    }
+  }
+
+  cancelReview() {
+    this.reviewRequest?.abort();
+    this.state.reviewLoading = false;
+  }
+
+  async executeBatch(): Promise<void> {
+    await api(`/cleanup/batches/${this.state.actionBatch!.id}/execute`, 'POST', {
+      confirmation: this.state.executionConfirmation,
+      reviewId: this.state.executionReview!.id,
     });
     this.workspace.modal = null;
-    await this.workspace.loadPage();
+    this.workspace.notify(
+      'Cleanup queued. You can stop remaining work; an operation already started may finish.',
+    );
+    await this.refreshBatches();
   }
-  async executeBatch(b: Batch): Promise<void> {
-    await api(`/cleanup/batches/${b.id}/execute`, 'POST', {
-      confirmation: 'DELETE MEDIA',
-    });
+
+  openCancellation(batch: Batch) {
+    this.state.actionBatch = batch;
+    void this.workspace.openModal('cleanupCancel');
+  }
+
+  async cancelBatch(): Promise<void> {
+    const batch = await api<Batch>(`/cleanup/batches/${this.state.actionBatch!.id}/cancel`, 'POST');
     this.workspace.modal = null;
-    this.workspace.notify('Execution queued. Results appear in this batch.');
-    await this.workspace.poll();
+    await this.refreshBatches();
+    this.workspace.notify(
+      batch.status === 'executing'
+        ? 'Stop requested. An operation already started may finish; remaining work will stop.'
+        : batch.status === 'cancelled'
+          ? 'Plan cancelled. Its notice and operation records are in History.'
+          : 'Execution already finished. Review the recorded outcomes in History.',
+    );
   }
-  async cancelBatch(b: Batch): Promise<void> {
-    await api(`/cleanup/batches/${b.id}/cancel`, 'POST');
-    await this.workspace.loadPage();
+
+  retryReadyEmail(batch: Batch) {
+    this.workspace.confirm(
+      'Retry readiness email?',
+      'Check whether the earlier email arrived. An unconfirmed send may have been delivered; retrying can send a duplicate. The in-app ready queue remains available.',
+      'RESEND EMAIL',
+      async () => {
+        await api(`/cleanup/batches/${batch.id}/ready-email/retry`, 'POST', {
+          confirmation: 'RESEND EMAIL',
+        });
+        this.workspace.modal = null;
+        await this.refreshBatches();
+      },
+    );
+  }
+
+  resolveAction(batch: Batch, itemKey: string, index: number, applied: boolean) {
+    this.workspace.confirm(
+      'Verify provider operation',
+      'Check this exact operation in the provider. This records your verified outcome and does not retry the operation.',
+      'VERIFIED OUTCOME',
+      async () => {
+        await api(
+          `/cleanup/batches/${batch.id}/targets/${encodeURIComponent(itemKey)}/actions/${index}/resolve`,
+          'POST',
+          { confirmation: 'VERIFIED OUTCOME', filesDeleted: applied },
+        );
+        this.workspace.modal = null;
+        await this.refreshBatches();
+      },
+    );
   }
 
   async createDraft(): Promise<void> {

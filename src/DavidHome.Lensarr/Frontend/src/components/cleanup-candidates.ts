@@ -74,7 +74,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
           @click=${() =>
             this.workspace.run(
               () => this.controller.createDraft(),
-              'Draft batch created. Review and approve it before sending notices.',
+              'Draft created. Review the plan before preparing notices.',
             )}
         >
           Create draft${icon('arrow')}

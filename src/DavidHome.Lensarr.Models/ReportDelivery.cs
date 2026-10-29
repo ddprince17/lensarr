@@ -19,7 +19,7 @@ public record ReportDelivery : Entity
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>When the SMTP server accepted this notice; this does not prove inbox delivery.</summary>
     public DateTimeOffset? SentAt { get; set; }
-    /// <summary>The approved plan revision represented by this persistent delivery.</summary>
+    /// <summary>The captured notice-plan revision represented by this persistent delivery.</summary>
     public int BatchRevision { get; set; }
     /// <summary>A user-safe failure description without credentials or provider response bodies.</summary>
     public string? Error { get; set; }

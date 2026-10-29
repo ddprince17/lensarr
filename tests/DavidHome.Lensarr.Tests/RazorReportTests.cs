@@ -43,7 +43,7 @@ public sealed class RazorReportTests
 
         Assert.AreEqual(2, System.Text.RegularExpressions.Regex.Matches(html, "No items in this section").Count);
         Assert.IsFalse(html.Contains("href="));
-        Assert.IsTrue(html.Contains("Awaiting approval and notice period"));
+        Assert.IsTrue(html.Contains("separate administrator decision confirms deletion"));
     }
 
     [TestMethod]

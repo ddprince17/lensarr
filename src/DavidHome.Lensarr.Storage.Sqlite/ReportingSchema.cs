@@ -29,6 +29,8 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_sync_filter ON documents(json_extract(json,'$.connectionId'),json_extract(json,'$.status'),julianday(json_extract(json,'$.queuedAt')) DESC,id) WHERE type='SyncRun';
         CREATE INDEX IF NOT EXISTS reporting_document_at ON documents(julianday(json_extract(json,'$.at')) DESC,id) WHERE type='AuditEntry';
         CREATE INDEX IF NOT EXISTS reporting_batch_created ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='CleanupBatch';
+        CREATE INDEX IF NOT EXISTS reporting_delivery_batch ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.batchRevision'),json_extract(json,'$.status')) WHERE type='ReportDelivery';
+        CREATE INDEX IF NOT EXISTS reporting_ready_batch ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.revision')) WHERE type='CleanupReadyNotification';
         CREATE INDEX IF NOT EXISTS reporting_delivery_created ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='ReportDelivery';
         CREATE INDEX IF NOT EXISTS reporting_keep_created ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='KeepRequest';
         CREATE INDEX IF NOT EXISTS reporting_keep_person_created ON documents(json_extract(json,'$.personId'),julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='KeepRequest';

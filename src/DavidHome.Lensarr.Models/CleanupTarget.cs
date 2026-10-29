@@ -25,4 +25,8 @@ public record CleanupTarget
     public DateTimeOffset? AttemptedAt { get; set; }
     /// <summary>Source owners that successfully accepted permanent media deletion.</summary>
     public string[] DeletedSourceItemIds { get; set; } = [];
+    /// <summary>The explicitly reviewed operations and their individually persisted outcomes.</summary>
+    public List<CleanupAction> Actions { get; set; } = [];
+    /// <summary>Whether the administrator's final review included this title for deletion.</summary>
+    public bool ExecutionIncluded { get; set; }
 }

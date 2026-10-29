@@ -14,6 +14,7 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<OperationGate>();
+        services.AddSingleton<CleanupCoordinator>();
         services.AddSingleton<SyncStatus>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IExceptionDiagnostics, ExceptionDiagnostics>();
@@ -23,6 +24,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<PersonActivityService>();
         services.AddScoped<SyncService>();
         services.AddScoped<CleanupService>();
+        services.AddScoped<CleanupWorkflowService>();
+        services.AddScoped<CleanupLifecycleService>();
         services.AddScoped<ReportService>();
         services.AddScoped<PersonAccountService>();
         services.AddScoped<PersonDuplicateService>();

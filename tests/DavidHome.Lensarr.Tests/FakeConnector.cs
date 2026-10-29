@@ -20,6 +20,9 @@ internal sealed class FakeConnector(ProviderKind kind) : IPlatformConnector
     public PlaybackObservation[] Observations { get; set; } = [];
     public Func<CancellationToken, Task>? Delete { get; set; }
     public int Deletes { get; private set; }
+    public int Unmonitors { get; private set; }
+    public Func<CancellationToken, Task>? Unmonitor { get; set; }
+    public Exception? UnmonitorFailure { get; set; }
     public Func<Connection, CancellationToken, Task<ProbeResult>>? Probe { get; set; }
     public Task<ProbeResult> ProbeAsync(Connection c, CancellationToken ct) => Probe is not null ? Probe(c, ct) : Task.FromResult(new ProbeResult("test-server", "1", [], []));
     public Task<ConnectorSnapshot> ReadAsync(Connection c, DateTimeOffset? since, CancellationToken ct) =>
@@ -38,5 +41,13 @@ internal sealed class FakeConnector(ProviderKind kind) : IPlatformConnector
         }
         return DeleteFailure is null ? Task.CompletedTask : Task.FromException(DeleteFailure);
     }
-    public Task UnmonitorAsync(Connection c, SourceItem item, CancellationToken ct) => Task.CompletedTask;
+    public Task UnmonitorAsync(Connection c, SourceItem item, CancellationToken ct)
+    {
+        Unmonitors++;
+        if (Unmonitor is not null)
+        {
+            return Unmonitor(ct);
+        }
+        return UnmonitorFailure is null ? Task.CompletedTask : Task.FromException(UnmonitorFailure);
+    }
 }

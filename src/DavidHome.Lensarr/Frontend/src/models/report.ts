@@ -5,6 +5,7 @@ export interface Report {
   name: string;
   email: string | null;
   deleteAfter: string | null;
+  noticeDays: number;
   requested: ReportItem[];
   other: ReportItem[];
   warnings: string[];

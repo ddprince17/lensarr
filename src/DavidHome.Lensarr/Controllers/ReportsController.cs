@@ -32,7 +32,7 @@ public sealed class ReportsController(
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly ReportService _reports = reports ?? throw new ArgumentNullException(nameof(reports));
 
-    /// <summary>Returns approved, entitled personalized notices for the caller.</summary>
+    /// <summary>Returns active, entitled personalized notices for the caller.</summary>
     /// <param name="request">The bounded notice-history cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
@@ -47,7 +47,7 @@ public sealed class ReportsController(
 
         var batches = await listings.ReadAsync<CleanupBatch>(request with
         {
-            Activity = "approved"
+            Activity = "published"
         }, cancellationToken: ct);
         var reports = new List<RecipientReport>();
         foreach (var batch in batches.Items)
@@ -75,7 +75,7 @@ public sealed class ReportsController(
             return Forbid();
         }
         var batch = await _cleanup.RequiredAsync(batchId, ct);
-        if (!IsAdministrator && batch.Status != BatchStatus.Approved)
+        if (!IsAdministrator && batch.Status is not (BatchStatus.Notices or BatchStatus.Waiting or BatchStatus.Ready))
         {
             return Forbid();
         }
@@ -102,7 +102,7 @@ public sealed class ReportsController(
         return Ok(await queries.ReportsAsync(id, request, cancellationToken: ct));
     }
 
-    /// <summary>Queues notices for the approved plan's captured recipients.</summary>
+    /// <summary>Queues notices for the notice-stage plan's captured recipients.</summary>
     /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
@@ -135,4 +135,18 @@ public sealed class ReportsController(
             page.PageSize
         });
     }
+    /// <summary>Retries one failed or independently verified uncertain removal notice.</summary>
+    [HttpPost("deliveries/{id}/retry")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> RetryDeliveryAsync(string id, [FromBody] DavidHome.Lensarr.Api.ConfirmationInput input, CancellationToken ct)
+    {
+        DavidHome.Lensarr.Api.ApiValidation.Confirm(input, "RESEND NOTICE");
+        if (_runtime.DemoMode)
+        {
+            throw new ReportingException("Email submission is disabled in demo mode.");
+        }
+        await _reports.RetryAsync(id, Actor, ct);
+        return Accepted();
+    }
+
 }

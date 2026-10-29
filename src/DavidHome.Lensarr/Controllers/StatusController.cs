@@ -13,6 +13,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="syncStatus">Shared synchronization activity across scopes.</param>
 /// <param name="queries">Efficient access to the latest retained import outcomes.</param>
 /// <param name="history">The configured diagnostic retention window.</param>
+/// <param name="listings">Server cleanup attention counts.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/status")]
 public sealed class StatusController(
@@ -20,7 +21,7 @@ public sealed class StatusController(
     BackgroundOperations operations,
     SyncStatus syncStatus,
     ISyncHistoryStore queries,
-    SyncHistoryService history) : ReportingControllerBase
+    SyncHistoryService history, IDocumentListing listings) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly BackgroundOperations _operations = operations ?? throw new ArgumentNullException(nameof(operations));
@@ -42,6 +43,7 @@ public sealed class StatusController(
             : [];
         return Ok(new
         {
+            cleanupCounts = IsAdministrator ? await listings.CleanupCountsAsync(ct) : null,
             running = jobs.Running || _syncStatus.Running,
             syncRunning = _syncStatus.Running,
             syncQueued = _syncStatus.Queued,

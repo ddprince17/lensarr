@@ -13,9 +13,14 @@
     <h1>Planned library cleanup</h1>
     <p>Hello @Model.Report.Name.</p>
     <p>
-        The following titles are planned for removal to make space. Earliest deletion:
-        @(Model.Report.DeleteAfter?.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "Awaiting approval and notice period").
+        These titles are being reviewed for possible removal to make space.
+        The administrator will wait @Model.Report.NoticeDays days after all required notices are complete before a final review.
+        Files remain until a separate administrator decision confirms deletion.
     </p>
+    @if (Model.Report.DeleteAfter is not null)
+    {
+        <p>Ready for administrator review from @Model.Report.DeleteAfter.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'"). This is not an automatic deletion date.</p>
+    }
     @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Items you requested", Model.Report.Requested))
     @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Other planned items", Model.Report.Other))
     @foreach (var warning in Model.Report.Warnings)

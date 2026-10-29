@@ -130,18 +130,18 @@ public sealed class ExceptionBoundaryTests
 
         if (cancelled)
         {
-            await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => fixture.Cleanup.ExecuteAsync(batch.Id, "admin", cancellation.Token));
+            await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => fixture.ExecuteReviewedAsync(batch.Id, "admin", cancellation.Token));
         }
         else
         {
-            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default));
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => fixture.ExecuteReviewedAsync(batch.Id, "admin", default));
         }
 
         var completed = (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!;
         Assert.AreEqual(BatchStatus.Completed, completed.Status);
         Assert.AreEqual(1, completed.Targets.Count(x => x.Status == TargetStatus.Uncertain && x.AttemptedAt is not null));
         Assert.AreEqual(1, completed.Targets.Count(x => x.Status == TargetStatus.Skipped && x.AttemptedAt is null));
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.ExecuteReviewedAsync(batch.Id, "admin", default));
         Assert.AreEqual(1, fixture.Plex.Deletes);
     }
 
@@ -150,12 +150,13 @@ public sealed class ExceptionBoundaryTests
     {
         await using var fixture = new TestFixture();
         var batch = await ApproveTwoMoviesAsync(fixture);
+        await fixture.PrepareExecutionAsync(batch.Id);
         var failure = new IOException("Evidence storage failed");
         var store = new FaultingReportingStore(fixture.Store) { CommitFailure = failure, FailureOnCommit = 3 };
         var catalog = new CatalogService(store);
         var runtime = new ReportingRuntime(false);
         var sync = new SyncService(store, catalog, fixture.Gate, [fixture.Plex], runtime, new(), fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
-        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime, NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance);
+        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime, NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance, fixture.Coordinator, fixture.Clock);
 
         var actual = await Assert.ThrowsExceptionAsync<IOException>(() => cleanup.ExecuteAsync(batch.Id, "admin", default));
 
@@ -175,7 +176,8 @@ public sealed class ExceptionBoundaryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Approved, Revision = 1, NoticeRecipientIds = ["p"] });
+        await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
+        await fixture.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Notices, Revision = 1, NoticeRecipientIds = ["p"] });
         await fixture.Store.WriteAsync(new ReportDelivery { Id = "notice", BatchId = "batch", BatchRevision = 1, PersonId = "p", Status = DeliveryStatus.Queued });
         using var cancellation = new CancellationTokenSource();
         fixture.Sender.Send = ct =>
@@ -217,8 +219,8 @@ public sealed class ExceptionBoundaryTests
         {
             IncludeNeverPlayed = true
         }, keys, "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
         return batch;
     }
 }

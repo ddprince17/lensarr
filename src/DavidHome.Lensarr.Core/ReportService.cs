@@ -15,8 +15,11 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="runtime">Validated public URL override used consistently by exported and queued reports.</param>
 /// <param name="logger">Reports handled operation failures with their original diagnostic evidence.</param>
 /// <param name="diagnostics">Removes saved credentials before logging.</param>
+/// <param name="workflow">Starts the wait after the exact notice obligations are complete.</param>
+/// <param name="coordinator">Arbitrates cancellation and SMTP claims.</param>
+/// <param name="clock">The controllable notice clock.</param>
 public sealed class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics)
+    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock)
 {
     private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -28,7 +31,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     private readonly IReportRenderer _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     /// <summary>Separates an entitled recipient&apos;s requested and other planned titles using typed Seerr identities.</summary>
-    /// <param name="batch">The approved or previewed cleanup plan.</param>
+    /// <param name="batch">The active or previewed cleanup plan.</param>
     /// <param name="person">The reviewed canonical recipient and confirmed library entitlements.</param>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <returns>Exactly two title sections with request context and missing-evidence warnings.</returns>
@@ -71,7 +74,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             warnings.Add("No linked Seerr account. Review account matching before sending this report.");
         }
         return new RecipientReport(batch.Id, person.Id, person.Name, person.Email, batch.DeleteAfter,
-            [.. requested], [.. other], [.. warnings]);
+            [.. requested], [.. other], [.. warnings])
+        { NoticeDays = batch.NoticeDays };
     }
 
     /// <summary>Builds current entitled recipient previews without sending or queuing notices.</summary>
@@ -89,7 +93,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         ];
     }
 
-    /// <summary>Queues one stable delivery per approved plan revision and captured recipient.</summary>
+    /// <summary>Queues one stable delivery per captured notice-plan revision and captured recipient.</summary>
     /// <param name="id">The stable identifier of the document or cleanup plan.</param>
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
@@ -98,9 +102,9 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
-        if (batch.Status != BatchStatus.Approved)
+        if (batch.Status != BatchStatus.Notices)
         {
-            throw new ReportingException("Approve the exact deletion plan before sending notices.", 409);
+            throw new ReportingException("Prepare this plan’s notices before sending them. This does not authorize deletion.", 409);
         }
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
@@ -110,16 +114,16 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var reports = await PreviewAsync(id, ct).ConfigureAwait(false);
         if (batch.NoticeRecipientIds.Length == 0)
         {
-            throw new ReportingException("No recipients were confirmed at approval. Configure recipients and create a new batch, or confirm external notices manually.");
+            throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
         }
         var deliveries = new List<ReportDelivery>();
         foreach (var recipient in batch.NoticeRecipientIds)
         {
             var report = reports.FirstOrDefault(x => x.PersonId == recipient) ??
-                throw new ReportingException("An approved recipient was changed. Review recipients and confirm notices manually or create a new batch.", 409);
+                throw new ReportingException("A captured recipient was changed. Review recipients and confirm notices manually or create a new batch.", 409);
             if (string.IsNullOrWhiteSpace(report.Email) || report.Warnings.Any(x => x.Contains("library access")))
             {
-                throw new ReportingException("Every approved recipient needs an email and confirmed library access.");
+                throw new ReportingException("Every captured recipient needs an email and confirmed library access.");
             }
             var deliveryId = Identity.For(batch.Id, batch.Revision.ToString(), recipient);
             if (await _store.ReadAsync<ReportDelivery>(deliveryId, ct).ConfigureAwait(false) is not null)
@@ -135,11 +139,15 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 Recipient = report.Email,
                 Subject = "Planned library cleanup · " + batch.Name,
                 Html = await RenderHtmlAsync(report, settings.ApplicationUrl, ct).ConfigureAwait(false),
-                CreatedAt = DateTimeOffset.UtcNow,
+                CreatedAt = clock.GetUtcNow(),
                 Status = DeliveryStatus.Queued
             });
         }
-        await _store.WriteManyAsync(deliveries, ct).ConfigureAwait(false);
+        using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
+        {
+            await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
+            await _store.WriteManyAsync(deliveries, ct).ConfigureAwait(false);
+        }
         await _cleanup.AuditAsync(actor, "reports.queued", id + ": " + deliveries.Count, ct).ConfigureAwait(false);
     }
 
@@ -152,16 +160,26 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Queued))
         {
-            var batch = await _store.ReadAsync<CleanupBatch>(delivery.BatchId, ct).ConfigureAwait(false);
-            if (batch?.Status != BatchStatus.Approved || batch.Revision != delivery.BatchRevision)
+            using (await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false))
             {
-                delivery.Status = DeliveryStatus.Failed;
-                delivery.Error = "The batch is no longer approved for this report revision.";
+                var batch = await _cleanup.RequiredAsync(delivery.BatchId, ct).ConfigureAwait(false);
+                if (batch.Status != BatchStatus.Notices || batch.Revision != delivery.BatchRevision || batch.CancellationRequestedAt is not null)
+                {
+                    delivery.Status = DeliveryStatus.Cancelled;
+                    delivery.Error = "This plan or notice revision is no longer active. No email was sent.";
+                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
+                {
+                    delivery.Status = DeliveryStatus.Failed;
+                    delivery.Error = "Email is not configured. Configure SMTP, then retry this notice, or confirm notices sent externally.";
+                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+                    continue;
+                }
+                delivery.Status = DeliveryStatus.Sending;
                 await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
-                continue;
             }
-            delivery.Status = DeliveryStatus.Sending;
-            await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
             try
             {
                 await _sender.SendAsync(delivery, settings.Smtp, ct).ConfigureAwait(false);
@@ -173,7 +191,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     ex is OperationCanceledException && !ct.IsCancellationRequested;
                 if (expectedFailure)
                 {
-                    _logger.LogWarning(await _diagnostics.SanitizeAsync(ex, ct).ConfigureAwait(false),
+                    _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false),
                         "SMTP did not confirm report delivery {DeliveryId} for batch {BatchId}; automatic retries are disabled.", delivery.Id, delivery.BatchId);
                 }
                 delivery.Status = DeliveryStatus.Uncertain;
@@ -186,19 +204,46 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 continue;
             }
             delivery.Status = DeliveryStatus.Accepted;
-            delivery.SentAt = DateTimeOffset.UtcNow;
+            delivery.SentAt = clock.GetUtcNow();
             await _store.WriteAsync(delivery, CancellationToken.None).ConfigureAwait(false);
         }
         var accepted = (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Accepted).ToArray();
-        foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status == BatchStatus.Approved && x.NoticesCompletedAt is null && x.NoticeRecipientIds.Length > 0))
+        foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status == BatchStatus.Notices && x.NoticesCompletedAt is null && x.NoticeRecipientIds.Length > 0))
         {
-            if (batch.NoticeRecipientIds.All(p => accepted.Any(d => d.BatchId == batch.Id && d.BatchRevision == batch.Revision && d.PersonId == p)))
+            if (!await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) &&
+                batch.NoticeRecipientIds.All(p => accepted.Any(d => d.BatchId == batch.Id && d.BatchRevision == batch.Revision && d.PersonId == p)))
             {
-                batch.NoticesCompletedAt = accepted.Where(x => x.BatchId == batch.Id).Max(x => x.SentAt);
-                batch.DeleteAfter = batch.NoticesCompletedAt!.Value.AddDays(batch.NoticeDays);
-                await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+                var completedAt = accepted.Where(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision &&
+                    batch.NoticeRecipientIds.Contains(delivery.PersonId)).Max(delivery => delivery.SentAt);
+                await workflow.CompleteNoticesUnlockedAsync(batch, "smtp", ct, completedAt, ignoreCancellation: true).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>Explicitly retries a known failed or independently verified uncertain notice, never an accepted notice.</summary>
+    public async Task RetryAsync(string id, string actor, CancellationToken ct)
+    {
+        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        var delivery = await _store.ReadAsync<ReportDelivery>(id, ct).ConfigureAwait(false) ?? throw new ReportingException("Notice not found.", 404);
+        var batch = await _cleanup.RequiredAsync(delivery.BatchId, ct).ConfigureAwait(false);
+        if (batch.Status != BatchStatus.Notices || batch.Revision != delivery.BatchRevision ||
+            delivery.Status is not (DeliveryStatus.Failed or DeliveryStatus.Uncertain))
+        {
+            throw new ReportingException("Only a failed or verified uncertain notice for this active notice stage can be retried.", 409);
+        }
+        var report = (await PreviewAsync(batch.Id, ct).ConfigureAwait(false)).SingleOrDefault(report => report.PersonId == delivery.PersonId);
+        if (report is null || report.Email != delivery.Recipient || report.Warnings.Any(warning => warning.Contains("library access")))
+        {
+            throw new ReportingException("The recipient changed. Review People and deliver the correct notice externally or create a new plan.", 409);
+        }
+        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+        delivery.Html = await RenderHtmlAsync(report, settings.ApplicationUrl, ct).ConfigureAwait(false);
+        using var claim = await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false);
+        await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
+        delivery.Status = DeliveryStatus.Queued;
+        delivery.Error = null;
+        await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+        await _cleanup.AuditAsync(actor, "notice.retry.confirmed", delivery.Id, ct).ConfigureAwait(false);
     }
 
     /// <summary>Marks interrupted sends uncertain so a restart cannot silently send the notice twice.</summary>
