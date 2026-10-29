@@ -125,9 +125,6 @@ module.exports = async function verifyManualPreservationAi(page) {
       .getByRole("button", { name: "Add preservation rule", exact: true })
       .click();
     await dialog
-      .getByLabel("Rule name", { exact: true })
-      .fill("Copy paste titles fixture");
-    await dialog
       .getByRole("button", { name: "Individual titles", exact: true })
       .click();
     await dialog
@@ -187,6 +184,39 @@ module.exports = async function verifyManualPreservationAi(page) {
         })
         .locator("li"),
     ).toHaveCount(2);
+    const saveTitles = dialog.getByRole("button", {
+      name: "Save reviewed exception",
+      exact: true,
+    });
+    const ruleName = dialog.getByLabel("Rule name", { exact: true });
+    await expect(ruleName).toHaveValue("");
+    await expect(saveTitles).toBeDisabled();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await saveTitles.scrollIntoViewIfNeeded();
+    await expect(dialog.locator("#preservation-save-help")).toContainText(
+      "Enter a rule name before saving.",
+    );
+    await expect(saveTitles).toHaveAttribute(
+      "aria-describedby",
+      "preservation-save-help",
+    );
+    await dialog
+      .getByRole("button", { name: "Enter rule name", exact: true })
+      .click();
+    await expect(ruleName).toBeFocused();
+    await ruleName.fill("   ");
+    await expect(saveTitles).toBeDisabled();
+    await ruleName.fill("Copy paste titles fixture");
+    await expect(saveTitles).toBeEnabled();
+    await expect(dialog.locator("#preservation-save-help")).toHaveCount(0);
+    await expect(
+      dialog
+        .getByRole("list", {
+          name: "Selected preservation titles",
+          exact: true,
+        })
+        .locator("li"),
+    ).toHaveCount(2);
     await dialog
       .getByRole("button", { name: "Save reviewed exception", exact: true })
       .click();
@@ -195,6 +225,7 @@ module.exports = async function verifyManualPreservationAi(page) {
       page.getByRole("row").filter({ hasText: "Copy paste titles fixture" }),
     ).toContainText("2 individual titles");
     await remove("Copy paste titles fixture");
+    await page.setViewportSize({ width: 1440, height: 1100 });
 
     const titles = (
       await (
