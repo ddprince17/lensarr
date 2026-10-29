@@ -183,13 +183,16 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(u.json,'$.email')) IS NOT NULL;
         DELETE FROM reporting_person_names;
         INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
-        SELECT reporting_username(json_extract(json,'$.name')),json_extract(json,'$.name'),id FROM documents
-        WHERE type='Person' AND json_extract(json,'$.mergedIntoId') IS NULL AND reporting_username(json_extract(json,'$.name')) IS NOT NULL;
+        SELECT reporting_username(json_extract(p.json,'$.name')),json_extract(p.json,'$.name'),p.id FROM documents p
+        WHERE p.type='Person' AND json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_username(json_extract(p.json,'$.name')) IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
+            WHERE a.person=p.id AND reporting_placeholder_name(json_extract(p.json,'$.name'),json_extract(u.json,'$.externalId')));
         INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
         SELECT reporting_username(json_extract(u.json,'$.name')),json_extract(u.json,'$.name'),a.person FROM reporting_accounts a
         JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
         JOIN documents p ON p.type='Person' AND p.id=a.person
         WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND json_extract(u.json,'$.identityResolved')=1
+          AND NOT reporting_placeholder_name(json_extract(u.json,'$.name'),json_extract(u.json,'$.externalId'))
           AND reporting_username(json_extract(u.json,'$.name')) IS NOT NULL;
         """, ct);
 

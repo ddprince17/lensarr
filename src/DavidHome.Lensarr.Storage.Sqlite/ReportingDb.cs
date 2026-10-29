@@ -13,6 +13,7 @@ internal static class ReportingDb
     {
         connection.CreateFunction<string?, string?>("reporting_email", PersonEmail.Normalize, isDeterministic: true);
         connection.CreateFunction<string?, string?>("reporting_username", PersonUsername.Normalize, isDeterministic: true);
+        connection.CreateFunction<string?, string, bool>("reporting_placeholder_name", ImportedPerson.IsPlaceholderName, isDeterministic: true);
         connection.CreateFunction<string?, string?, bool>("reporting_username_match", PersonUsername.Matches, isDeterministic: true);
         return ExecuteAsync(connection, null, "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;", ct);
     }

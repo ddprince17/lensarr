@@ -35,8 +35,11 @@ public sealed class SqlitePersonDuplicateQueries(string path) : IPersonDuplicate
                 AND length(peer.normalized) BETWEEN length(n.normalized)-2 AND length(n.normalized)+2
                 AND reporting_username_match(n.normalized,peer.normalized)
             ), ranked AS (
-              SELECT *,row_number() OVER(PARTITION BY source_id ORDER BY priority,target_id,email,first_name,second_name) rank
-              FROM evidence e WHERE NOT EXISTS(SELECT 1 FROM documents decision WHERE decision.type='PersonDuplicateDecision'
+              SELECT e.*,row_number() OVER(PARTITION BY source_id ORDER BY priority,target_id,email,first_name,second_name) rank
+              FROM evidence e
+              JOIN reporting_people sp ON sp.id=e.source_id AND sp.visible=1
+              JOIN reporting_people tp ON tp.id=e.target_id AND tp.visible=1
+              WHERE NOT EXISTS(SELECT 1 FROM documents decision WHERE decision.type='PersonDuplicateDecision'
                 AND json_extract(decision.json,'$.firstPersonId')=e.target_id AND json_extract(decision.json,'$.secondPersonId')=e.source_id)
             ), candidates AS (
               SELECT e.email,e.source_id,e.first_name,e.second_name,e.priority,s.json first_json,t.json second_json,

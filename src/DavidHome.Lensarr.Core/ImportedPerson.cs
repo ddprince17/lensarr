@@ -32,11 +32,17 @@ public static class ImportedPerson
             return true;
         }
         // Historical identity stubs remain stored, but empty unused Plex accounts do not become people cards.
-        return accounts.Any(account => account.IdentityResolved && !string.IsNullOrWhiteSpace(account.Name) &&
-                account.Name != "Account " + account.ExternalId && account.Name != "Plex account " + account.ExternalId) ||
+        return accounts.Any(account => account.IdentityResolved && !IsPlaceholderName(account.Name, account.ExternalId)) ||
             !string.IsNullOrWhiteSpace(person.Name) && !accounts.Any(account => person.Name == account.Name ||
-                person.Name == "Account " + account.ExternalId || person.Name == "Plex account " + account.ExternalId);
+                IsPlaceholderName(person.Name, account.ExternalId));
     }
+
+    /// <summary>Recognizes empty or generated account labels that cannot establish a person's username.</summary>
+    /// <param name="name">The profile or imported account name being considered.</param>
+    /// <param name="externalId">The provider identifier used to generate fallback account labels.</param>
+    /// <returns>Whether the name is empty or one of the generated labels for this account.</returns>
+    public static bool IsPlaceholderName(string? name, string externalId) => string.IsNullOrWhiteSpace(name) ||
+        name == "Account " + externalId || name == "Plex account " + externalId;
 
     /// <summary>Chooses a usable profile name without exposing a blank identity.</summary>
     public static string DisplayName(Person person, ExternalUser[] accounts) => !string.IsNullOrWhiteSpace(person.Name) ? person.Name :
