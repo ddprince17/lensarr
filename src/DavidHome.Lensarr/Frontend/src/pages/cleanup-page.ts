@@ -11,39 +11,61 @@ export class CleanupPage extends ControllerView<CleanupController> {
   render() {
     const eligible = this.controller.listing.state.items.filter((x) => x.eligible);
     return html`${heading('Make room, thoughtfully', 'Review quiet titles, give people notice, and preserve the things that matter.')}
-      <div class="tabs">
-        <button
-          class="tab ${this.controller.state.tab !== 'batches' && this.controller.state.tab !== 'requests' ? 'active' : ''}"
-          @click=${() => {
-            this.controller.state.tab = 'candidates';
-          }}
+      <div class="cleanup-tab-strip">
+        <div
+          class="tabs cleanup-tabs"
+          role="group"
+          aria-label="Cleanup sections"
+          @focusin=${(event: FocusEvent) => (event.target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' })}
         >
-          Cleanup candidates</button
-        ><button
-          class="tab ${this.controller.state.tab === 'batches' ? 'active' : ''}"
-          @click=${() => {
-            this.controller.state.tab = 'batches';
-          }}
-        >
-          Planned batches
-          <span class="tag ml-1">${this.controller.state.batches.length}</span></button
-        ><button
-          class="tab ${this.controller.state.tab === 'requests' ? 'active' : ''}"
-          @click=${() => {
-            this.controller.state.tab = 'requests';
-          }}
-        >
-          Keep requests
-          <span class="tag ml-1"
-            >${this.controller.state.keepRequests.filter((x) => x.status === 'pending').length}</span
+          <button
+            class="tab ${this.controller.state.tab === 'candidates' ? 'active' : ''}"
+            aria-pressed=${this.controller.state.tab === 'candidates'}
+            @click=${() => {
+              this.controller.state.tab = 'candidates';
+            }}
           >
-        </button>
+            Cleanup candidates
+          </button>
+          <button
+            class="tab ${this.controller.state.tab === 'batches' ? 'active' : ''}"
+            aria-pressed=${this.controller.state.tab === 'batches'}
+            @click=${() => {
+              this.controller.state.tab = 'batches';
+            }}
+          >
+            Active plans
+            ${this.controller.state.summary ? html`<span class="tag ml-1">${this.controller.state.summary.counts.active}</span>` : nothing}
+          </button>
+          <button
+            class="tab ${this.controller.state.tab === 'history' ? 'active' : ''}"
+            aria-pressed=${this.controller.state.tab === 'history'}
+            @click=${() => {
+              this.controller.state.tab = 'history';
+            }}
+          >
+            History
+            ${this.controller.state.summary ? html`<span class="tag ml-1">${this.controller.state.summary.counts.history}</span>` : nothing}
+          </button>
+          <button
+            class="tab ${this.controller.state.tab === 'requests' ? 'active' : ''}"
+            aria-pressed=${this.controller.state.tab === 'requests'}
+            @click=${() => {
+              this.controller.state.tab = 'requests';
+            }}
+          >
+            Keep requests
+            ${this.controller.state.summary ? html`<span class="tag ml-1">${this.controller.state.summary.counts.pendingKeepRequests}</span>` : nothing}
+          </button>
+        </div>
+        <span class="cleanup-tab-overflow" aria-hidden="true">›</span>
       </div>
       ${
-        this.controller.state.tab === 'batches'
+        ['batches', 'history'].includes(this.controller.state.tab)
           ? html`<cleanup-batches
               .controller=${this.controller}
               .revision=${this.revision}
+              .history=${this.controller.state.tab === 'history'}
             ></cleanup-batches>`
           : this.controller.state.tab === 'requests'
             ? this.keepRequestsTable()

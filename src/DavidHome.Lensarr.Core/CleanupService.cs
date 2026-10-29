@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DavidHome.Lensarr.Core;
 
-/// <summary>Implements preview, approval, notices, fresh checks and recoverable deletion outcomes.</summary>
+/// <summary>Implements preview, final-authorized execution, fresh checks and recoverable deletion outcomes.</summary>
 /// <param name="store">Transactional application document persistence.</param>
 /// <param name="catalog">Logical catalog reconciliation and snapshot access.</param>
 /// <param name="analytics">Deduplicated catalog and canonical-person statistics.</param>
@@ -13,8 +13,10 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="runtime">Immutable flags identifying an isolated demo or production runtime.</param>
 /// <param name="logger">Reports handled operation failures with their original diagnostic evidence.</param>
 /// <param name="diagnostics">Removes saved credentials before logging.</param>
+/// <param name="coordinator">Arbitrates cancellation acceptance and side-effect claims.</param>
+/// <param name="clock">The controllable workflow clock.</param>
 public sealed class CleanupService(IReportingStore store, CatalogService catalog, AnalyticsService analytics,
-    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics)
+    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics, CleanupCoordinator coordinator, TimeProvider clock)
 {
     private readonly ILogger<CleanupService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -45,7 +47,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         Validate(policy);
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        return Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), DateTimeOffset.UtcNow, await UncertainKeysAsync(ct).ConfigureAwait(false));
+        return Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false));
     }
 
     /// <summary>Evaluates history health, age, playback, exceptions, asset verification and pending requests.</summary>
@@ -185,11 +187,14 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("Some selected items are protected or ineligible. Refresh the preview.", 409);
         }
+        var defaults = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         var batch = new CleanupBatch
         {
-            Name = string.IsNullOrWhiteSpace(name) ? "Library cleanup " + DateTimeOffset.UtcNow.ToString("yyyy-MM-dd") : name[..Math.Min(name.Length, 160)],
+            NoticeDays = defaults.NoticeDays,
+            RequireNotices = defaults.RequireNotices,
+            Name = string.IsNullOrWhiteSpace(name) ? "Library cleanup " + clock.GetUtcNow().ToString("yyyy-MM-dd") : name[..Math.Min(name.Length, 160)],
             Policy = policy,
-            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedAt = clock.GetUtcNow(),
             CreatedBy = actor,
             Revision = 1,
             Targets =
@@ -211,110 +216,75 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return batch;
     }
 
-    /// <summary>Revalidates the draft and captures recipients and the current notice duration.</summary>
-    /// <param name="id">The stable identifier of the document or cleanup plan.</param>
-    /// <param name="actor">The authenticated administrator name or background operation actor.</param>
-    /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
-    /// <returns>The approved plan with unchanged reviewed item fingerprints.</returns>
-    public async Task<CleanupBatch> ApproveAsync(string id, string actor, CancellationToken ct)
-    {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        var batch = await RequiredAsync(id, ct).ConfigureAwait(false);
-        if (batch.Status != BatchStatus.Draft)
-        {
-            throw new ReportingException("Only a draft batch can be approved.", 409);
-        }
-        var preview = await PreviewAsync(batch.Policy, ct).ConfigureAwait(false);
-        foreach (var target in batch.Targets)
-        {
-            var candidate = preview.FirstOrDefault(x => x.Metrics.Item.Key == target.ItemKey);
-            if (candidate is null || !candidate.Eligible || candidate.Metrics.Item.Fingerprint != target.Fingerprint)
-            {
-                throw new ReportingException("The batch changed or contains an ineligible item. Create a new preview.", 409);
-            }
-        }
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        batch.ApprovedAt = DateTimeOffset.UtcNow;
-        batch.ApprovedBy = actor;
-        batch.Status = BatchStatus.Approved;
-        batch.NoticeDays = settings.NoticeDays;
-        batch.DeleteAfter = batch.ApprovedAt.Value.AddDays(settings.NoticeDays);
-        batch.NoticeRecipientIds =
-        [
-            .. (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false))
-            .Where(x => x.MergedIntoId is null && x.ReportEnabled && x.LibraryAccessConfirmed).Select(x => x.Id)
-        ];
-        if (!settings.RequireNotices)
-        {
-            batch.NoticesCompletedAt = batch.ApprovedAt;
-        }
-        await _store.WriteAsync(batch, ct).ConfigureAwait(false);
-        await AuditAsync(actor, "batch.approved", batch.Id, ct).ConfigureAwait(false);
-        return batch;
-    }
-
-    /// <summary>Records explicit external notice confirmation and starts the captured waiting period.</summary>
-    /// <param name="id">The stable identifier of the document or cleanup plan.</param>
-    /// <param name="actor">The authenticated administrator name or background operation actor.</param>
-    /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
-    /// <returns>The approved plan with its earliest permitted deletion time.</returns>
-    public async Task<CleanupBatch> ConfirmNoticesAsync(string id, string actor, CancellationToken ct)
-    {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        var batch = await RequiredAsync(id, ct).ConfigureAwait(false);
-        if (batch.Status != BatchStatus.Approved)
-        {
-            throw new ReportingException("Approve this batch before confirming notices.", 409);
-        }
-        batch.NoticesCompletedAt ??= DateTimeOffset.UtcNow;
-        batch.DeleteAfter = batch.NoticesCompletedAt.Value.AddDays(batch.NoticeDays);
-        await _store.WriteAsync(batch, ct).ConfigureAwait(false);
-        await AuditAsync(actor, "batch.notices.manually-confirmed", batch.Id, ct).ConfigureAwait(false);
-        return batch;
-    }
-
-    /// <summary>Refreshes evidence and inventory before each deletion and persists uncertainty before provider calls.</summary>
-    /// <param name="id">The stable identifier of the document or cleanup plan.</param>
-    /// <param name="actor">The authenticated administrator name or background operation actor.</param>
-    /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
-    /// <returns>A task that completes when the operation finishes.</returns>
+    /// <summary>Executes only a fresh administrator-confirmed action snapshot; timers cannot call this path.</summary>
     public async Task ExecuteAsync(string id, string actor, CancellationToken ct)
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var batch = await RequiredAsync(id, ct).ConfigureAwait(false);
-        if (batch.Status != BatchStatus.Approved || batch.NoticesCompletedAt is null || batch.DeleteAfter is null || batch.DeleteAfter > DateTimeOffset.UtcNow)
+        if (batch.Status == BatchStatus.Cancelled)
         {
-            throw new ReportingException("The batch must be approved, notices confirmed, and its notice period complete.", 409);
+            return;
         }
-        await _sync.RefreshUnlockedAsync(ct, actor, "cleanup").ConfigureAwait(false);
-        batch.Status = BatchStatus.Executing;
-        await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+        if (batch.Status != BatchStatus.Queued || batch.ExecutionReviewId is null || batch.ExecutionConfirmedAt is null ||
+            batch.NoticesCompletedAt is null || batch.DeleteAfter is null || batch.DeleteAfter > clock.GetUtcNow())
+        {
+            throw new ReportingException("A fresh final review and explicit deletion confirmation are required.", 409);
+        }
+        var confirmedReview = await _store.ReadAsync<CleanupExecutionReview>(batch.ExecutionReviewId, ct).ConfigureAwait(false);
+        if (confirmedReview?.ConsumedAt is null || confirmedReview.BatchId != batch.Id || confirmedReview.BatchRevision != batch.Revision ||
+            batch.Targets.Any(target => !confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey && item.Eligible == target.ExecutionIncluded &&
+                CleanupActions.Stamp(item.Actions) == CleanupActions.Stamp(target.Actions))))
+        {
+            throw new ReportingException("The recorded final authorization does not match this plan. A fresh review is required.", 409);
+        }
+        using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
+        {
+            if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
+            {
+                batch.Status = BatchStatus.Cancelled;
+                batch.FinishedAt = clock.GetUtcNow();
+                await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+                return;
+            }
+            batch.Status = BatchStatus.Executing;
+            await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+        }
         try
         {
+            await _sync.RefreshUnlockedAsync(ct, actor, "cleanup").ConfigureAwait(false);
             await AuditAsync(actor, "batch.execution.started", id, ct).ConfigureAwait(false);
-            foreach (var target in batch.Targets.Where(x => x.Status == TargetStatus.Pending))
+            foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
             {
                 ct.ThrowIfCancellationRequested();
+                if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
+                {
+                    break;
+                }
                 try
                 {
+                    if (!target.ExecutionIncluded)
+                    {
+                        target.Status = TargetStatus.Skipped;
+                        target.Result = "Retained by the final review. No provider operation was started.";
+                        continue;
+                    }
                     await ExecuteTargetAsync(batch, target, actor, ct).ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception exception)
                 {
-                    if (ex is ReportingException)
+                    if (exception is ReportingException)
                     {
-                        _logger.LogWarning(await _diagnostics.SanitizeAsync(ex, ct).ConfigureAwait(false),
+                        _logger.LogWarning(await _diagnostics.SanitizeAsync(exception).ConfigureAwait(false),
                             "Cleanup target {ItemKey} in batch {BatchId} could not be deleted.", target.ItemKey, batch.Id);
                     }
-                    // Record ambiguous irreversible outcomes, then propagate defects and caller cancellation.
-                    target.Status = target.AttemptedAt is not null ? TargetStatus.Uncertain :
-                        ex is ReportingException ? TargetStatus.Skipped : TargetStatus.Failed;
-                    target.Result = ex is ReportingException ? ex.Message :
-                        "Deletion stopped unexpectedly. Verify the media server before creating another batch.";
+                    target.Status = target.Actions.Any(action => action.Status == "uncertain") ? TargetStatus.Uncertain :
+                        exception is ReportingException ? TargetStatus.Skipped : TargetStatus.Failed;
+                    target.Result = exception is ReportingException ? exception.Message :
+                        "Execution stopped unexpectedly. Verify the recorded provider operations before planning this title again.";
                     await _store.WriteAsync(batch, CancellationToken.None).ConfigureAwait(false);
                     await AuditAsync(actor, "media." + target.Status.ToString().ToLowerInvariant(),
                         id + ": " + target.Title, CancellationToken.None).ConfigureAwait(false);
-                    if (ex is not ReportingException)
+                    if (exception is not ReportingException)
                     {
                         throw;
                     }
@@ -324,12 +294,20 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         }
         finally
         {
-            foreach (var pending in batch.Targets.Where(x => x.Status == TargetStatus.Pending))
+            foreach (var action in batch.Targets.SelectMany(target => target.Actions).Where(action => action.Status == "pending"))
+            {
+                action.Status = "skipped";
+                action.Result = "Execution stopped before this operation was started.";
+            }
+            foreach (var pending in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
             {
                 pending.Status = TargetStatus.Skipped;
-                pending.Result = "Execution stopped before this deletion. Create a fresh batch to review it again.";
+                pending.Result = "Stopped before any provider operation for this title. Create a fresh plan to review it again.";
             }
-            batch.Status = BatchStatus.Completed;
+            var cancellation = await _store.ReadAsync<CleanupCancellation>(id, CancellationToken.None).ConfigureAwait(false);
+            batch.CancellationRequestedAt = cancellation?.Revision == batch.Revision ? cancellation.RequestedAt : null;
+            batch.Status = batch.CancellationRequestedAt is null ? BatchStatus.Completed : BatchStatus.Cancelled;
+            batch.FinishedAt = clock.GetUtcNow();
             await _store.WriteAsync(batch, CancellationToken.None).ConfigureAwait(false);
         }
     }
@@ -340,10 +318,14 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var title = snapshot.Titles.FirstOrDefault(x => x.Key == target.ItemKey) ??
             throw new ReportingException("Item is no longer available.", 409);
         await RefreshDeletionEvidenceAsync(title, snapshot, ct).ConfigureAwait(false);
+        if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
+        {
+            return;
+        }
         snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         var candidate = Evaluate(snapshot, settings, batch.Policy,
-            await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), DateTimeOffset.UtcNow,
+            await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(),
             await UncertainKeysAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.Metrics.Item.Key == target.ItemKey);
         if (candidate is null || !candidate.Eligible || candidate.Metrics.Item.Fingerprint != target.Fingerprint)
         {
@@ -351,6 +333,12 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 string.Join("; ", candidate?.Reasons ?? ["missing item"]), 409);
         }
         title = candidate.Metrics.Item;
+        var actionReasons = new List<string>();
+        var currentActions = CleanupActions.Build(title, snapshot, actionReasons);
+        if (actionReasons.Count > 0 || CleanupActions.Stamp(currentActions) != CleanupActions.Stamp(target.Actions))
+        {
+            throw new ReportingException("The configured deletion or monitoring operations changed after final review. Create a new reviewed plan.", 409);
+        }
         await VerifyInactiveAsync(title, snapshot, ct).ConfigureAwait(false);
         await DeleteTitleAsync(batch, target, title, snapshot, actor, ct).ConfigureAwait(false);
     }
@@ -369,9 +357,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             var originals = snapshot.Sources.ToDictionary(x => x.Id);
             foreach (var item in verified)
             {
-                item.FirstObservedAt = originals.GetValueOrDefault(item.Id)?.FirstObservedAt ?? DateTimeOffset.UtcNow;
+                item.FirstObservedAt = originals.GetValueOrDefault(item.Id)?.FirstObservedAt ?? clock.GetUtcNow();
                 item.PosterImage ??= originals.GetValueOrDefault(item.Id)?.PosterImage;
-                item.LastObservedAt = DateTimeOffset.UtcNow;
+                item.LastObservedAt = clock.GetUtcNow();
             }
             var ids = verified.Select(x => x.Id).ToHashSet();
             var removed = title.Leaves.Where(x => x.ConnectionId == c.Id && !ids.Contains(x.Id));
@@ -403,42 +391,52 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     private async Task DeleteTitleAsync(CleanupBatch batch, CleanupTarget target, CatalogTitle title,
         LibrarySnapshot snapshot, string actor, CancellationToken ct)
     {
-        var sets = SourceAssetSets(title, snapshot.Connections.ToDictionary(x => x.Id));
-        var owners = title.Sources.GroupBy(x => string.Join('|', sets[x.Id].Order())).Select(x => x.First()).ToArray();
-        foreach (var owner in owners)
+        foreach (var action in target.Actions)
         {
-            var c = snapshot.Connections.First(x => x.Id == owner.ConnectionId);
-            if (!_runtime.DemoMode && c.UnmonitorBeforeDelete)
+            var source = title.Sources.Single(source => source.Id == action.SourceItemId);
+            var connection = snapshot.Connections.Single(connection => connection.Id == action.ConnectionId);
+            var adapter = _runtime.DemoMode ? null : _sync.Adapter(connection);
+            using (await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false))
             {
-                var managerKind = title.Kind == MediaKind.Movie ? ProviderKind.Radarr : ProviderKind.Sonarr;
-                var managers = snapshot.Connections.Where(x => x.Enabled && x.Kind == managerKind && x.MediaServerConnectionId == c.Id).ToArray();
-                if (managers.Length != 1)
+                if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
                 {
-                    throw new ReportingException($"Configure exactly one associated {managerKind} connection before unmonitoring.");
+                    return;
                 }
-                var manager = managers[0];
-                var managerAdapter = _sync.Adapter(manager);
-                await ProviderOperations.ExecuteAsync(() => managerAdapter.UnmonitorAsync(manager, owner, ct), ct).ConfigureAwait(false);
-                await AuditAsync(actor, "media.unmonitored", managerKind + ": " + target.Title, ct).ConfigureAwait(false);
+                action.Status = "uncertain";
+                action.AttemptedAt = clock.GetUtcNow();
+                action.Result = "Operation claimed. Its outcome requires verification if the application or connection stops.";
+                target.Status = TargetStatus.Uncertain;
+                target.AttemptedAt ??= action.AttemptedAt;
+                target.Result = action.Kind == "unmonitor" ? "Monitoring change started; file deletion has not completed." : "File deletion started; verify the recorded operation before retrying.";
+                await _store.WriteAsync(batch, ct).ConfigureAwait(false);
             }
-            // Persist the intent BEFORE making an irreversible provider call.
-            target.Status = TargetStatus.Uncertain;
-            target.AttemptedAt = DateTimeOffset.UtcNow;
-            target.Result = "Deletion was started; verify the provider before any retry.";
-            await _store.WriteAsync(batch, ct).ConfigureAwait(false);
-            if (!_runtime.DemoMode)
+            if (adapter is not null)
             {
-                var adapter = _sync.Adapter(c);
-                await ProviderOperations.ExecuteAsync(() => adapter.DeleteAsync(c, owner, ct), ct).ConfigureAwait(false);
+                if (action.Kind == "unmonitor")
+                {
+                    await ProviderOperations.ExecuteAsync(() => adapter.UnmonitorAsync(connection, source, ct), ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await ProviderOperations.ExecuteAsync(() => adapter.DeleteAsync(connection, source, ct), ct).ConfigureAwait(false);
+                }
             }
-            target.DeletedSourceItemIds = [.. target.DeletedSourceItemIds, owner.Id];
-            await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+            action.Status = "succeeded";
+            action.Result = _runtime.DemoMode ? "Simulated in demo data." : "Provider confirmed this operation.";
+            target.Status = TargetStatus.Skipped;
+            target.Result = "Some provider operations completed. Remaining operations have not completed; inspect the individual outcomes.";
+            if (action.Kind == "delete")
+            {
+                target.DeletedSourceItemIds = [.. target.DeletedSourceItemIds, source.Id];
+                await _store.WriteManyAsync(title.Leaves.Where(item => item.ConnectionId == source.ConnectionId).Append(source)
+                    .DistinctBy(item => item.Id).Select(item => item with { Available = false }), CancellationToken.None).ConfigureAwait(false);
+            }
+            await _store.WriteAsync(batch, CancellationToken.None).ConfigureAwait(false);
+            await AuditAsync(actor, "media." + (action.Kind == "unmonitor" ? "unmonitored" : "deleted"),
+                batch.Id + ": " + target.Title + ": " + connection.Name, CancellationToken.None).ConfigureAwait(false);
         }
         target.Status = TargetStatus.Deleted;
-        target.Result = _runtime.DemoMode ? "Simulated deletion in demo data." : "Provider accepted deletion. Shared files were submitted once.";
-        await _store.WriteManyAsync(title.Sources.Concat(title.Leaves).DistinctBy(x => x.Id)
-            .Select(x => x with { Available = false }), ct).ConfigureAwait(false);
-        await AuditAsync(actor, "media.deleted", batch.Id + ": " + target.Title, ct).ConfigureAwait(false);
+        target.Result = _runtime.DemoMode ? "Simulated cleanup in demo data." : "All reviewed provider operations completed. Shared files were submitted once.";
     }
 
     /// <summary>Marks interrupted pending targets skipped while retaining ambiguous irreversible outcomes.</summary>
@@ -446,14 +444,35 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     /// <returns>A task that completes when the operation finishes.</returns>
     public async Task RecoverAsync(CancellationToken ct)
     {
-        foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status == BatchStatus.Executing))
+        foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status is BatchStatus.Executing or BatchStatus.Queued))
         {
+            if (batch.Status == BatchStatus.Queued)
+            {
+                batch.Status = BatchStatus.Ready;
+                batch.ExecutionReviewId = null;
+                batch.ExecutionConfirmedAt = null;
+                batch.ExecutionConfirmedBy = null;
+                foreach (var target in batch.Targets)
+                {
+                    target.Actions = [];
+                    target.ExecutionIncluded = false;
+                }
+                batch.WorkflowMessage = "The application restarted before execution. Review and confirm again; no execution was resumed.";
+                await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+                continue;
+            }
             foreach (var target in batch.Targets.Where(x => x.Status == TargetStatus.Pending))
             {
                 target.Status = TargetStatus.Skipped;
                 target.Result = "Application stopped before this deletion. Create a fresh batch to review it again.";
             }
-            batch.Status = BatchStatus.Completed;
+            foreach (var action in batch.Targets.SelectMany(target => target.Actions).Where(action => action.Status == "pending"))
+            {
+                action.Status = "skipped";
+                action.Result = "Application stopped before this operation was started. No operation was resumed.";
+            }
+            batch.Status = await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) ? BatchStatus.Cancelled : BatchStatus.Completed;
+            batch.FinishedAt = clock.GetUtcNow();
             await _store.WriteAsync(batch, ct).ConfigureAwait(false);
         }
     }
@@ -477,18 +496,76 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("Only an uncertain outcome from a finished batch can be resolved.", 409);
         }
+        if (target.Actions.Any(action => action.Kind == "unmonitor" && action.Status == "uncertain"))
+        {
+            throw new ReportingException("Verify the uncertain monitoring operation separately before resolving file outcomes.", 409);
+        }
+        foreach (var action in target.Actions.Where(action => action.Kind == "delete" && action.Status == "uncertain"))
+        {
+            action.Status = deleted ? "succeeded" : "skipped";
+            action.Result = "Administrator independently verified this outcome.";
+        }
         target.Status = deleted ? TargetStatus.Deleted : TargetStatus.Skipped;
         target.Result = deleted ? "Administrator verified that the files were removed." : "Administrator verified that the files remain; a new reviewed batch is required for any retry.";
         await _store.WriteAsync(batch, ct).ConfigureAwait(false);
         await AuditAsync(actor, "media.outcome.verified", batchId + ": " + target.Title + ": " + target.Result, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Resolves one uncertain provider operation without repeating it or hiding other unknown outcomes.</summary>
+    public async Task ResolveActionAsync(string batchId, string itemKey, int index, bool applied, string actor, CancellationToken ct)
+    {
+        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        var batch = await RequiredAsync(batchId, ct).ConfigureAwait(false);
+        var target = batch.Targets.SingleOrDefault(target => target.ItemKey == itemKey) ?? throw new ReportingException("Title not found.", 404);
+        if (batch.Status == BatchStatus.Executing || index < 0 || index >= target.Actions.Count || target.Actions[index].Status != "uncertain")
+        {
+            throw new ReportingException("Only an uncertain operation from a finished plan can be verified.", 409);
+        }
+        var action = target.Actions[index];
+        action.Status = applied ? "succeeded" : "skipped";
+        action.Result = applied ? "Administrator verified that this operation was applied." : "Administrator verified that this operation was not applied. No retry was started.";
+        target.Status = target.Actions.Any(action => action.Status == "uncertain") ? TargetStatus.Uncertain :
+            target.Actions.Where(action => action.Kind == "delete").All(action => action.Status == "succeeded") ? TargetStatus.Deleted : TargetStatus.Skipped;
+        target.Result = "Administrator verification recorded. Individual monitoring and file outcomes are retained.";
+        await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+        await AuditAsync(actor, "media.operation.verified", batchId + ": " + target.Title + ": " + action.Kind, ct).ConfigureAwait(false);
+    }
+
     /// <summary>Loads a persisted cleanup plan or reports a user-safe not-found error.</summary>
     /// <param name="id">The stable identifier of the document or cleanup plan.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>The requested cleanup plan.</returns>
-    public async Task<CleanupBatch> RequiredAsync(string id, CancellationToken ct) =>
-        await _store.ReadAsync<CleanupBatch>(id, ct).ConfigureAwait(false) ?? throw new ReportingException("Batch not found.", 404);
+    public async Task<CleanupBatch> RequiredAsync(string id, CancellationToken ct)
+    {
+        var batch = await _store.ReadAsync<CleanupBatch>(id, ct).ConfigureAwait(false) ?? throw new ReportingException("Plan not found.", 404);
+        var cancellation = await _store.ReadAsync<CleanupCancellation>(id, ct).ConfigureAwait(false);
+        if (cancellation?.Revision == batch.Revision)
+        {
+            batch.CancellationRequestedAt = cancellation.RequestedAt;
+            batch.CancelledBy = cancellation.RequestedBy;
+            if (batch.Status is not (BatchStatus.Executing or BatchStatus.Completed))
+            {
+                batch.Status = BatchStatus.Cancelled;
+            }
+        }
+        return batch;
+    }
+
+    /// <summary>Checks the independent durable stop request without relying on a stale batch snapshot.</summary>
+    public async Task<bool> IsCancellationRequestedAsync(CleanupBatch batch, CancellationToken ct)
+    {
+        var cancellation = await _store.ReadAsync<CleanupCancellation>(batch.Id, ct).ConfigureAwait(false);
+        return cancellation?.Revision == batch.Revision;
+    }
+
+    /// <summary>Rejects a transition or side-effect claim when cancellation has already won.</summary>
+    public async Task ThrowIfCancelledAsync(CleanupBatch batch, CancellationToken ct)
+    {
+        if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
+        {
+            throw new ReportingException("This plan was cancelled. No further operations may start.", 409);
+        }
+    }
 
     /// <summary>Persists a credential-safe, structured workflow audit event.</summary>
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
@@ -497,5 +574,5 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
     public Task AuditAsync(string actor, string action, string detail, CancellationToken ct = default) =>
-        _store.WriteAsync(new AuditEntry { At = DateTimeOffset.UtcNow, Actor = actor, Action = action, Detail = detail }, ct);
+        _store.WriteAsync(new AuditEntry { At = clock.GetUtcNow(), Actor = actor, Action = action, Detail = detail }, ct);
 }

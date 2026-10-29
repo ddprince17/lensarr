@@ -1,3 +1,4 @@
+import type { CleanupSummary } from '../models/cleanup-summary';
 import type { Batch } from '../models/batch';
 import type { Delivery } from '../models/delivery';
 import type { KeepRequest } from '../models/keep-request';
@@ -20,8 +21,10 @@ export class ReportsController extends FeatureController<ReportsState> {
   ) {
     super(workspace, {
       reports: [],
+      smtpConfigured: false,
       batches: [],
       selectedBatch: '',
+      selectedBatchStatus: '',
       selectedBatchName: '',
       selectedReport: '',
       deliveries: [],
@@ -35,10 +38,13 @@ export class ReportsController extends FeatureController<ReportsState> {
         api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
       (page) => {
         this.state.batches = page.items;
+        const selected = page.items.find((batch) => batch.id === this.state.selectedBatch);
+        if (selected) this.state.selectedBatchStatus = selected.status;
         if (!this.state.selectedBatch) {
-          const first = page.items.find((batch) => batch.status === 'approved') ?? page.items[0];
+          const first = page.items.find((batch) => batch.status === 'notices') ?? page.items[0];
           this.state.selectedBatch = first?.id ?? '';
           this.state.selectedBatchName = first?.name ?? '';
+          this.state.selectedBatchStatus = first?.status ?? '';
           this.reportListing.reset();
         }
       },
@@ -101,6 +107,9 @@ export class ReportsController extends FeatureController<ReportsState> {
         this.batchListing.load(),
         this.deliveryListing.load(),
         this.keepListing.load(),
+        api<CleanupSummary>('/cleanup/summary').then((summary) => {
+          this.state.smtpConfigured = summary.smtpConfigured;
+        }),
       ]);
       await this.loadReports();
     } else await Promise.all([this.loadReports(), this.keepListing.load()]);
@@ -112,10 +121,12 @@ export class ReportsController extends FeatureController<ReportsState> {
     }
     await this.reportListing.load(new URLSearchParams({ batch: this.state.selectedBatch }));
   }
-  selectBatch(id: string, name?: string) {
+  selectBatch(id: string, name?: string, status?: string) {
     this.state.selectedBatchName =
       name ?? this.state.batches.find((batch) => batch.id === id)?.name ?? 'Selected plan';
     this.state.selectedBatch = id;
+    this.state.selectedBatchStatus =
+      status ?? this.state.batches.find((batch) => batch.id === id)?.status ?? '';
     this.reportListing.reset();
     void this.loadReports();
   }
@@ -134,6 +145,19 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.workspace.modal = null;
     await this.workspace.loadPage();
     this.workspace.notify('Notices queued for SMTP.');
+  }
+
+  retryDelivery(id: string) {
+    this.workspace.confirm(
+      'Retry this notice?',
+      'Check delivery before retrying an unconfirmed send. It may already have arrived, so another attempt can send a duplicate. Accepted notices will not be resent.',
+      'RESEND NOTICE',
+      async () => {
+        await api(`/reports/deliveries/${id}/retry`, 'POST', { confirmation: 'RESEND NOTICE' });
+        this.workspace.modal = null;
+        await this.load();
+      },
+    );
   }
 
   async submitKeepRequest(): Promise<void> {

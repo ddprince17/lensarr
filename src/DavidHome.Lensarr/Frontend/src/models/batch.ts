@@ -7,9 +7,27 @@ export interface Batch {
   targets: Target[];
   status: string;
   createdAt: string;
-  approvedAt: string | null;
+  noticesStartedAt: string | null;
   deleteAfter: string | null;
   noticesCompletedAt: string | null;
   noticeDays: number;
   noticeRecipientIds: string[];
+  requireNotices: boolean;
+  readyEmail: string;
+  notifyByEmail: boolean;
+  readyAt: string | null;
+  createdBy: string;
+  noticesStartedBy: string | null;
+  executionConfirmedAt: string | null;
+  executionConfirmedBy: string | null;
+  cancellationRequestedAt: string | null;
+  cancelledBy: string | null;
+  finishedAt: string | null;
+  workflowMessage: string | null;
+  noticeAccepted: number;
+  noticePending: number;
+  noticeFailed: number;
+  noticeUncertain: number;
+  readyEmailStatus: string | null;
+  readyEmailError: string | null;
 }

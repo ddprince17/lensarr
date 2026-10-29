@@ -12,7 +12,7 @@ public record AppSettings : Entity
     public int SyncMinutes { get; set; } = 60;
     /// <summary>The active viewing threshold for a qualified session play.</summary>
     public int MinimumPlaySeconds { get; set; } = 120;
-    /// <summary>The required notice duration in days, captured at approval for a batch.</summary>
+    /// <summary>The required notice duration in days, captured when notices are prepared for a plan.</summary>
     public int NoticeDays { get; set; } = 7;
     /// <summary>The saved public application root for authenticated report links, used when no host override is configured.</summary>
     public string ApplicationUrl { get; set; } = "";

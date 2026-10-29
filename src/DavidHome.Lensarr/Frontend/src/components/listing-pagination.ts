@@ -5,9 +5,15 @@ import { icon } from '../templates/icon';
 
 /** The same accessible navigation and recovery controls for cards, tables and history. */
 export class ListingPagination extends LightDomElement {
-  static properties = { listing: { attribute: false }, label: {}, revision: { type: Number } };
+  static properties = {
+    listing: { attribute: false },
+    label: {},
+    singularLabel: {},
+    revision: { type: Number },
+  };
   listing!: PagedListing<unknown>;
   label = 'Results';
+  singularLabel = '';
   revision = 0;
 
   private async navigate(delta: number, event: Event): Promise<void> {
@@ -50,7 +56,7 @@ export class ListingPagination extends LightDomElement {
       }
       <nav class="listing-pagination" aria-label=${`${this.label} pages`} aria-busy=${s.loading}>
         <span class="listing-status" role="status" aria-live="polite" aria-atomic="true">
-          ${s.loading ? html`<span class="spinner sync-spinner" aria-hidden="true"></span> Updating…` : `${s.items.length} ${this.label.toLocaleLowerCase()} on this page`}
+          ${s.loading ? html`<span class="spinner sync-spinner" aria-hidden="true"></span> Updating…` : `${s.items.length} ${(s.items.length === 1 && this.singularLabel ? this.singularLabel : this.label).toLocaleLowerCase()} on this page`}
         </span>
         <div class="listing-controls">
           <label

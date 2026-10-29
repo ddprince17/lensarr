@@ -2813,3 +2813,296 @@ sync-activity {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* Cleanup stages describe decisions, never automatic deletion. */
+.cleanup-plan {
+  margin-bottom: 20px;
+  padding: 24px;
+}
+.cleanup-plan-header,
+.cleanup-review-item-heading,
+.cleanup-review-summary,
+.cleanup-ready-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.cleanup-plan-header h2 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.cleanup-plan-meta {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 6px;
+}
+.cleanup-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 22px 0;
+  padding: 0;
+  list-style: none;
+}
+.cleanup-stages li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cleanup-stages li > span {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  width: 24px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.cleanup-stages .current {
+  color: var(--green);
+  font-weight: 600;
+}
+.cleanup-stages .current > span,
+.cleanup-stages .complete > span {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green);
+}
+.cleanup-plan-next {
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.7;
+  max-width: 78ch;
+}
+.cleanup-plan-next strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.cleanup-plan-next p {
+  margin-top: 6px;
+}
+.cleanup-plan-actions,
+.cleanup-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.cleanup-dialog-actions {
+  justify-content: flex-end;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.cleanup-guidance {
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text);
+  max-width: 78ch;
+}
+.cleanup-guidance a,
+.cleanup-plan-next a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cleanup-plan-details {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.cleanup-plan-details > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.cleanup-plan-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  padding: 20px 0;
+}
+.cleanup-plan-facts dt {
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.cleanup-plan-facts dd {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.cleanup-target,
+.cleanup-review-item {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.75;
+}
+.cleanup-target > p {
+  margin-top: 6px;
+}
+.cleanup-action-result {
+  margin: 12px 0 0 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+.cleanup-action-result p {
+  margin-top: 5px;
+}
+.cleanup-plan-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.cleanup-filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.cleanup-filter select {
+  max-width: 220px;
+}
+.cleanup-ready-banner {
+  border: 1px solid var(--green);
+  border-radius: 10px;
+  background: var(--green-soft);
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cleanup-ready-banner strong,
+.cleanup-ready-banner span {
+  display: block;
+}
+.cleanup-ready-banner .button {
+  flex-shrink: 0;
+  background: var(--surface);
+}
+.cleanup-review-summary {
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-bottom: 18px;
+}
+.cleanup-review-summary > span {
+  color: var(--muted);
+}
+.cleanup-review-items {
+  margin-top: 20px;
+}
+.cleanup-review-item-heading {
+  align-items: baseline;
+}
+.cleanup-review-item-heading h3,
+.cleanup-review-item-heading strong {
+  overflow-wrap: anywhere;
+}
+.cleanup-operations {
+  margin: 10px 0;
+  padding-left: 20px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+.cleanup-final-boundary {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #b04b43;
+  border-radius: 7px;
+}
+.cleanup-final-boundary h3 {
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.cleanup-final-boundary label {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .cleanup-plan {
+    padding: 18px;
+  }
+  .cleanup-plan-header {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cleanup-stages {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .cleanup-plan-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cleanup-plan-actions,
+  .cleanup-dialog-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .cleanup-plan-actions .button,
+  .cleanup-dialog-actions .button {
+    min-height: 40px;
+    justify-content: center;
+  }
+  .cleanup-plan-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .cleanup-filter {
+    justify-content: space-between;
+  }
+  .cleanup-ready-banner {
+    flex-direction: column;
+  }
+  .cleanup-final-boundary {
+    padding: 16px;
+  }
+}
+
+.cleanup-filter {
+  white-space: nowrap;
+}
+.cleanup-filter select {
+  width: auto;
+  min-width: 160px;
+}
+.cleanup-review-item-meta {
+  margin-top: 6px;
+}
+.cleanup-tab-strip {
+  position: relative;
+}
+.cleanup-tab-overflow {
+  display: none;
+}
+@media (max-width: 640px) {
+  .cleanup-tabs {
+    padding-right: 30px;
+    scroll-padding-inline: 24px;
+  }
+  .cleanup-tabs > button {
+    flex-shrink: 0;
+    scroll-margin-inline: 24px;
+  }
+  .cleanup-tab-overflow {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 24px;
+    color: var(--green);
+    background: var(--bg);
+    pointer-events: none;
+    font-size: 24px;
+  }
+}

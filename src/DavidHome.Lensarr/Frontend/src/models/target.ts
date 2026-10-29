@@ -1,3 +1,5 @@
+import type { CleanupAction } from './cleanup-action';
+
 export interface Target {
   itemKey: string;
   title: string;
@@ -5,4 +7,5 @@ export interface Target {
   reason: string;
   status: string;
   result: string | null;
+  actions: CleanupAction[];
 }

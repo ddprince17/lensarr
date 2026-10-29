@@ -30,7 +30,7 @@ public sealed class CleanupAndReportsTests
         var policy = new CleanupPolicy { IncludeNeverPlayed = true };
         var key = (await f.Catalog.ReadAsync()).Titles.Single().Key;
         var batch = await f.Cleanup.CreateAsync("Test plan", policy, [key], "admin", default);
-        await f.Cleanup.ApproveAsync(batch.Id, "admin", default);
+        await f.Workflow.StartNoticesAsync(batch.Id, "admin", default);
         return (f, batch);
     }
 
@@ -39,10 +39,10 @@ public sealed class CleanupAndReportsTests
     {
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.Cleanup.ExecuteAsync(batch.Id, "admin", default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.ExecuteReviewedAsync(batch.Id, "admin", default));
         Assert.AreEqual(0, f.Plex.Deletes);
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
-        await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.ExecuteReviewedAsync(batch.Id, "admin", default);
         Assert.AreEqual(1, f.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Deleted, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);
     }
@@ -53,19 +53,20 @@ public sealed class CleanupAndReportsTests
         var (f, batch) = await ApprovedAsync(noticeDays: 7);
         await using var fixture = f;
         await f.Store.WriteAsync(new AppSettings { NoticeDays = 0 });
-        var confirmed = await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
+        var confirmed = await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
         Assert.IsTrue(confirmed.DeleteAfter > DateTimeOffset.UtcNow.AddDays(6));
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.Cleanup.ExecuteAsync(batch.Id, "admin", default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.ExecuteReviewedAsync(batch.Id, "admin", default));
         Assert.AreEqual(0, f.Plex.Deletes);
     }
 
     [TestMethod]
-    public async Task PendingKeepRequestAfterApprovalPreventsDeletion()
+    public async Task PendingKeepRequestAfterFinalReviewPreventsDeletion()
     {
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.PrepareExecutionAsync(batch.Id);
         await f.Store.WriteAsync(new KeepRequest { BatchId = batch.Id, ItemKey = batch.Targets[0].ItemKey, Status = "pending" });
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Skipped, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets[0].Status);
@@ -76,18 +77,19 @@ public sealed class CleanupAndReportsTests
     {
         var (f, batch) = await ApprovedAsync(true);
         await using var fixture = f;
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
-        await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.ExecuteReviewedAsync(batch.Id, "admin", default);
         Assert.AreEqual(1, f.Plex.Deletes + f.Jellyfin.Deletes);
     }
 
     [TestMethod]
-    public async Task ProtectionAddedAfterApprovalPreventsDeletion()
+    public async Task ProtectionAddedAfterFinalReviewPreventsDeletion()
     {
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.PrepareExecutionAsync(batch.Id);
         await f.Store.WriteAsync(new Protection { ItemKey = batch.Targets.Single().ItemKey, Name = "Keep it" });
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Skipped, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);
@@ -102,8 +104,8 @@ public sealed class CleanupAndReportsTests
         await using var fixture = f;
         f.Plex.Verified = [replaceFile ? f.Movie("plex") with { Files = [new("/movies/film/new.mkv", 1100)] } :
             f.Movie("plex") with { ProviderIds = new() { ["tmdb"] = "replacement-content" } }];
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
-        await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.ExecuteReviewedAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Skipped, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);
     }
@@ -114,8 +116,8 @@ public sealed class CleanupAndReportsTests
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
         f.Plex.Active = [new("plex", "1", "u")];
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
-        await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.ExecuteReviewedAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         var (g, second) = await ApprovedAsync();
         await using var secondFixture = g;
@@ -124,8 +126,8 @@ public sealed class CleanupAndReportsTests
             Events = [new PlayEvent { Id = "fresh", ConnectionId = "plex", MediaServerConnectionId = "plex",
             ExternalItemId = "1", ExternalEventId = "fresh", StartedAt = DateTimeOffset.UtcNow, Evidence = EvidenceKind.NativeHistory }]
         };
-        await g.Cleanup.ConfirmNoticesAsync(second.Id, "admin", default);
-        await g.Cleanup.ExecuteAsync(second.Id, "admin", default);
+        await g.Workflow.ConfirmNoticesAsync(second.Id, "admin", default);
+        await g.ExecuteReviewedAsync(second.Id, "admin", default);
         Assert.AreEqual(0, g.Plex.Deletes);
     }
 
@@ -134,8 +136,9 @@ public sealed class CleanupAndReportsTests
     {
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.PrepareExecutionAsync(batch.Id);
         f.Plex.ReadFailure = new IOException("failure halfway through paging");
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         Assert.AreEqual(1, (await f.Catalog.ReadAsync()).Titles.Length);
@@ -166,10 +169,10 @@ public sealed class CleanupAndReportsTests
         var (f, batch) = await ApprovedAsync();
         await using var fixture = f;
         f.Plex.DeleteFailure = new IOException("connection dropped after request");
-        await f.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
-        await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+        await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await f.ExecuteReviewedAsync(batch.Id, "admin", default);
         Assert.AreEqual(TargetStatus.Uncertain, (await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.Cleanup.ExecuteAsync(batch.Id, "admin", default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => f.ExecuteReviewedAsync(batch.Id, "admin", default));
         Assert.AreEqual(1, f.Plex.Deletes);
         StringAssert.Contains(f.CleanupLogger.Exceptions.Single()!.ToString(), "connection dropped after request");
         var blocked = (await f.Cleanup.PreviewAsync(new()
@@ -265,7 +268,8 @@ public sealed class CleanupAndReportsTests
     {
         await using var f = new TestFixture();
         await f.InitializeAsync();
-        await f.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Approved, Revision = 1, NoticeRecipientIds = ["p"] });
+        await f.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
+        await f.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Notices, Revision = 1, NoticeRecipientIds = ["p"] });
         await f.Store.WriteAsync(new ReportDelivery { Id = "delivery", BatchId = "batch", BatchRevision = 1, PersonId = "p", Status = DeliveryStatus.Queued });
         f.Sender.Fail = true;
         await f.Reports.SendQueuedAsync(default);
@@ -301,7 +305,7 @@ public sealed class CleanupAndReportsTests
         {
             Id = "rendered-batch",
             Name = "Reviewed notices",
-            Status = BatchStatus.Approved,
+            Status = BatchStatus.Notices,
             Revision = 1,
             NoticeRecipientIds = ["first", "second"],
             Targets = [new CleanupTarget { ItemKey = title.Key, Title = title.Title }]

@@ -30,7 +30,7 @@ public sealed class SmtpReportSenderTests
             AllowSelfSignedCertificates = allow,
             FromAddress = "sender@example.test"
         };
-        var delivery = new ReportDelivery { Recipient = "recipient@example.test", Subject = "TLS test", Html = "<p>Test</p>" };
+        var delivery = new ReportDelivery { Id = CleanupReadyNotification.ForPlan(new CleanupBatch { Id = "readiness-plan", Revision = 1 }), Recipient = "recipient@example.test", Subject = "TLS test", Html = "<p>Test</p>" };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         if (allow)
         {

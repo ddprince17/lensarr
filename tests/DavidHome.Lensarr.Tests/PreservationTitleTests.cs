@@ -226,7 +226,7 @@ public sealed class PreservationTitleTests
     }
 
     [TestMethod]
-    public async Task ExplicitGroupedProtectionAddedAfterApprovalStillPreventsDeletion()
+    public async Task ExplicitGroupedProtectionAddedAfterFinalReviewStillPreventsDeletion()
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
@@ -244,9 +244,10 @@ public sealed class PreservationTitleTests
         {
             IncludeNeverPlayed = true
         }, [key], "admin", default);
-        await fixture.Cleanup.ApproveAsync(batch.Id, "admin", default);
+        await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default);
+        await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
+        await fixture.PrepareExecutionAsync(batch.Id);
         await fixture.Store.WriteAsync(new Protection { Name = "Explicit title group", ItemKeys = [key] });
-        await fixture.Cleanup.ConfirmNoticesAsync(batch.Id, "admin", default);
         await fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, fixture.Plex.Deletes);
         Assert.AreEqual(TargetStatus.Skipped, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.Targets.Single().Status);

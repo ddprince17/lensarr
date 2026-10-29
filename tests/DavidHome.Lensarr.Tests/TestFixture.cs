@@ -20,6 +20,10 @@ internal sealed class TestFixture : IAsyncDisposable
     public PersonDuplicateService Duplicates { get; }
     public SqliteReportingStore Store { get; }
     public OperationGate Gate { get; } = new();
+    public CleanupCoordinator Coordinator { get; } = new();
+    public TimeProvider Clock { get; }
+    public CleanupWorkflowService Workflow { get; }
+    public CleanupLifecycleService Lifecycle { get; }
     private IdentityFixture? identity;
     public IdentityFixture Authentication => identity ??= new(Path.Combine(path, "identity.db"), Store);
     public CurrentPersonService CurrentPerson => new(Store, Authentication.Users);
@@ -27,6 +31,8 @@ internal sealed class TestFixture : IAsyncDisposable
     public AnalyticsService Analytics { get; } = new();
     public FakeConnector Plex { get; } = new(ProviderKind.Plex);
     public FakeConnector Jellyfin { get; } = new(ProviderKind.Jellyfin);
+    public FakeConnector Sonarr { get; } = new(ProviderKind.Sonarr);
+    public FakeConnector Radarr { get; } = new(ProviderKind.Radarr);
     public FakeConnector Tautulli { get; } = new(ProviderKind.Tautulli);
     public SyncService Sync { get; }
     public SyncStatus SyncStatus { get; } = new();
@@ -49,6 +55,8 @@ internal sealed class TestFixture : IAsyncDisposable
 
     public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null)
     {
+        Clock = clock ?? TimeProvider.System;
+        Now = Clock.GetUtcNow();
         Listings = new SqliteDocumentListing(Path.Combine(path, "tests.db"));
         Queries = new SqliteReportingQueries(Path.Combine(path, "tests.db"));
         DuplicateQueries = new SqlitePersonDuplicateQueries(Path.Combine(path, "tests.db"));
@@ -59,9 +67,11 @@ internal sealed class TestFixture : IAsyncDisposable
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
-        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli], runtime, SyncStatus, History, SamplingLogger, Diagnostics);
-        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics);
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics);
+        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli, Sonarr, Radarr], runtime, SyncStatus, History, SamplingLogger, Diagnostics);
+        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
+        Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
+        Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Sender, runtime, Clock, NullLogger<CleanupLifecycleService>.Instance, Diagnostics);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock);
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
     }
@@ -112,6 +122,19 @@ internal sealed class TestFixture : IAsyncDisposable
         await Catalog.ReconcileAsync();
     }
 
+    public async Task PrepareExecutionAsync(string id, string actor = "admin", CancellationToken ct = default)
+    {
+        await Lifecycle.ProcessAsync(ct);
+        var review = await Workflow.ReviewAsync(id, ct);
+        await Workflow.QueueExecutionAsync(id, review.Id, actor, ct);
+    }
+
+    public async Task ExecuteReviewedAsync(string id, string actor, CancellationToken ct)
+    {
+        await PrepareExecutionAsync(id, actor, ct);
+        await Cleanup.ExecuteAsync(id, actor, ct);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (identity is not null)
@@ -120,6 +143,7 @@ internal sealed class TestFixture : IAsyncDisposable
         }
         Store.Dispose();
         Gate.Dispose();
+        Coordinator.Dispose();
         setupCache.Dispose();
         accountClient.Dispose();
         SqliteConnection.ClearAllPools();

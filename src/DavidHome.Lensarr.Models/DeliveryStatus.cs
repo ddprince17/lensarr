@@ -12,5 +12,7 @@ public enum DeliveryStatus
     /// <summary>A known preparation or configuration failure before ambiguous submission.</summary>
     Failed,
     /// <summary>Submission may have occurred and must not be retried automatically.</summary>
-    Uncertain
+    Uncertain,
+    /// <summary>Cancellation durably suppressed this delivery before its send claim.</summary>
+    Cancelled
 }
