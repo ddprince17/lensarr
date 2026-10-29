@@ -11,10 +11,42 @@ export class ProtectionForm extends ControllerView<PreservationController> {
     super.disconnectedCallback();
   }
 
+  private saveDisabledReason(): string {
+    const state = this.controller.state;
+    if (this.workspace.busy) {
+      return 'Wait for the current operation to finish.';
+    }
+    if (!state.formProtection.name.trim()) {
+      return 'Enter a rule name before saving.';
+    }
+    if (state.formProtection.mode === 'item') {
+      if (this.controller.titles.state.selectionLoading) {
+        return 'Selected titles are still loading.';
+      }
+      if (!this.controller.titles.state.selected.length) {
+        return 'Add at least one title before saving.';
+      }
+    } else if (!completeExpression(ruleExpression(state.rule))) {
+      return 'Complete the rule conditions before saving.';
+    }
+    return '';
+  }
+
   render() {
     const state = this.controller.state;
     const p = state.formProtection;
     const expression = ruleExpression(state.rule);
+    const saveDisabledReason = this.saveDisabledReason();
+    const nameShortcut =
+      !p.name.trim() && !this.workspace.busy
+        ? html`<button
+            type="button"
+            class="button small"
+            @click=${() => this.querySelector<HTMLInputElement>('#field-rule-name')?.focus()}
+          >
+            Enter rule name
+          </button>`
+        : nothing;
     return html`${field(
         'Rule name',
         p.name,
@@ -22,7 +54,7 @@ export class ProtectionForm extends ControllerView<PreservationController> {
           state.formProtection = { ...p, name };
         },
         'text',
-        '',
+        'Required before saving.',
         true,
       )}
       <div class="tabs">
@@ -130,11 +162,22 @@ export class ProtectionForm extends ControllerView<PreservationController> {
         'date',
         'Optional. Leave blank to preserve indefinitely.',
       )}
+      ${
+        saveDisabledReason
+          ? html`<div class="flex flex-wrap items-center justify-end gap-2 mb-3">
+              <p id="preservation-save-help" class="field-help m-0" role="status">
+                ${saveDisabledReason}
+              </p>
+              ${nameShortcut}
+            </div>`
+          : nothing
+      }
       <div class="flex justify-end gap-2">
         <button class="button" @click=${() => this.workspace.closeModal()}>Cancel</button>
         <button
           class="button primary"
-          ?disabled=${this.workspace.busy || !p.name || (p.mode === 'item' ? !this.controller.titles.state.selected.length || this.controller.titles.state.selectionLoading : !completeExpression(expression))}
+          ?disabled=${Boolean(saveDisabledReason)}
+          aria-describedby=${saveDisabledReason ? 'preservation-save-help' : nothing}
           @click=${() => this.workspace.run(() => this.controller.saveProtection(p), 'Preservation rule saved.')}
         >
           Save reviewed exception
