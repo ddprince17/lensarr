@@ -67,6 +67,7 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_events_partition ON reporting_events(server,item);
         CREATE INDEX IF NOT EXISTS reporting_events_day ON reporting_events(day,started,person,title);
         CREATE INDEX IF NOT EXISTS reporting_events_person ON reporting_events(person,started DESC,id);
+        CREATE INDEX IF NOT EXISTS reporting_events_person_title ON reporting_events(person,title,started DESC,id);
         CREATE INDEX IF NOT EXISTS reporting_events_title ON reporting_events(title,started DESC,id);
         CREATE INDEX IF NOT EXISTS reporting_events_provider ON reporting_events(connection,server,started);
         CREATE INDEX IF NOT EXISTS reporting_events_measured ON reporting_events(title,started)

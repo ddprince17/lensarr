@@ -18,6 +18,9 @@ public sealed record ListingRequest
     public string Activity { get; init; } = "all";
     /// <summary>An optional media-server scope used when explaining combined duration.</summary>
     public string? MediaServerId { get; init; }
+    /// <summary>An optional canonical movie or series key restricting person history rows, independently of person summary metrics.</summary>
+    [MaxLength(300)]
+    public string? TitleKey { get; init; }
     /// <summary>A rolling reporting window, or null for all retained history.</summary>
     public int? Days { get; init; }
     /// <summary>The opaque boundary returned by the preceding page.</summary>

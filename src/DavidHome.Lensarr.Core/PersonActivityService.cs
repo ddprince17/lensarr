@@ -42,13 +42,22 @@ public sealed class PersonActivityService(AnalyticsService analytics)
         var activity = events.Skip((page - 1) * pageSize).Take(pageSize).Select(play =>
         {
             var source = sourceItems.GetValueOrDefault((play.MediaServerConnectionId, play.ExternalItemId));
-            var title = index.TitleFor(play) is { } key ? index.Titles.GetValueOrDefault(key) : null;
+            var key = index.TitleFor(play);
+            var title = key is not null ? index.Titles.GetValueOrDefault(key) : null;
+            var historical = play.ContentIdentity;
+            var episode = (source?.Kind ?? historical?.Kind) == MediaKind.Episode;
             return new PersonWatchActivity
             {
                 Id = play.Id,
-                Title = source?.Title ?? play.Title ?? title?.Title ?? "Unavailable title",
-                SeriesTitle = source?.Kind == MediaKind.Episode ? title?.Title : null,
-                Kind = source?.Kind ?? title?.Kind,
+                TitleKey = key,
+                SourceItemId = source is { Available: true } ? source.Id : null,
+                MediaServerConnectionId = play.MediaServerConnectionId,
+                Title = source?.Title ?? (historical?.Title is { Length: > 0 } label ? label : play.Title) ?? title?.Title ?? "Unavailable title",
+                SeriesTitle = episode ? source?.SeriesTitle ?? historical?.SeriesTitle ?? title?.Title : null,
+                Kind = source?.Kind ?? historical?.Kind ?? title?.Kind,
+                SeasonNumber = episode ? source?.SeasonNumber ?? historical?.SeasonNumber : null,
+                EpisodeNumber = episode ? source?.EpisodeNumber ?? historical?.EpisodeNumber : null,
+                ProgressPercent = play.ProgressPercent is >= 0 and <= 100 ? play.ProgressPercent : null,
                 StartedAt = play.StartedAt,
                 MediaServer = connections[play.MediaServerConnectionId].Kind,
                 Provider = connections[play.ConnectionId].Kind,

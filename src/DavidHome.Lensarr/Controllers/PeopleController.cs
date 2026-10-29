@@ -64,7 +64,7 @@ public sealed class PeopleController(
 
     /// <summary>Returns the requested person's selected playback and source details within the caller's access.</summary>
     /// <param name="id">The canonical person identifier.</param>
-    /// <param name="request">The reporting window and history cursor.</param>
+    /// <param name="request">The reporting window, optional canonical title/server history filters and history cursor.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>The authorized person, a history page and reconciled source explanations.</returns>
     [HttpGet("{id}/activity")]
