@@ -85,8 +85,12 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
         }
         if (username is not null)
         {
-            bool HasName(Person person, string name) => person.Name == name || accounts.Any(account => account.IdentityResolved &&
-                Identity.PersonId(account.PersonId, people) == person.Id && account.Name == name);
+            bool HasName(Person person, string name)
+            {
+                var linked = accounts.Where(account => Identity.PersonId(account.PersonId, people) == person.Id).ToArray();
+                return person.Name == name && !linked.Any(account => ImportedPerson.IsPlaceholderName(name, account.ExternalId)) ||
+                    linked.Any(account => account.IdentityResolved && account.Name == name && !ImportedPerson.IsPlaceholderName(name, account.ExternalId));
+            }
             if (!PersonUsername.Matches(PersonUsername.Normalize(username.First), PersonUsername.Normalize(username.Second)) ||
                 !(HasName(source, username.First) && HasName(target, username.Second) || HasName(source, username.Second) && HasName(target, username.First)))
             {
