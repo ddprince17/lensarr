@@ -2,7 +2,6 @@ import '../dialogs/account-form';
 import '../dialogs/confirmation-form';
 import '../dialogs/connection-form';
 import '../dialogs/keep-request-form';
-import '../dialogs/media-detail';
 import '../dialogs/person-form';
 import '../dialogs/person-activity-detail';
 import '../dialogs/person-duplicate-review';
