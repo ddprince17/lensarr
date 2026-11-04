@@ -224,6 +224,7 @@ npm run test:cleanup
 npm run test:dashboard
 npm run test:listings
 npm run test:people
+npm run test:requesters
 npm run test:settings
 npm run test:preservation
 npm run build

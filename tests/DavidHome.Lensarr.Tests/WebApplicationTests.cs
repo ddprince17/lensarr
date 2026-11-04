@@ -651,6 +651,7 @@ public sealed class WebApplicationTests
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/sync/runs/example")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/connections")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/external-users")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/library/anything/requesters")).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/people/duplicates")).StatusCode);
         using var unlink = await SendAsync(viewer, "/api/v1/external-users/example/person?personId=demo-alex", HttpMethod.Delete, new
         {
@@ -713,6 +714,40 @@ public sealed class WebApplicationTests
             disabled = true
         }, adminCsrf);
         Assert.AreEqual(HttpStatusCode.OK, disable.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task RequesterApiRequiresAnAdministratorAndReturnsBoundedCredentialFreeEvidence()
+    {
+        var library = await admin.GetFromJsonAsync<JsonElement>("/api/v1/library?pageSize=100");
+        var title = library.GetProperty("items").EnumerateArray().First(item => item.GetProperty("kind").GetString() == "movie");
+        var key = title.GetProperty("key").GetString()!;
+        var path = "/api/v1/library/" + Uri.EscapeDataString(key) + "/requesters";
+        using var anonymous = Client();
+        using var denied = await anonymous.GetAsync(path);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var response = await admin.GetAsync(path + "?pageSize=1");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var report = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual(key, report.GetProperty("titleKey").GetString());
+        Assert.AreEqual(1, report.GetProperty("requests").GetProperty("pageSize").GetInt32());
+        var requests = report.GetProperty("requests").GetProperty("items");
+        Assert.AreEqual(1, requests.GetArrayLength());
+        Assert.AreEqual("linked", requests[0].GetProperty("identity").GetString());
+        Assert.IsFalse(string.IsNullOrWhiteSpace(requests[0].GetProperty("name").GetString()));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(requests[0].GetProperty("personId").GetString()));
+        Assert.IsTrue(report.GetProperty("sources").GetArrayLength() > 0);
+        var json = report.GetRawText();
+        foreach (var privateField in new[] { "email", "externalUserId", "secretCiphertext", "baseUrl", "technicalDetails" })
+        {
+            Assert.IsFalse(json.Contains(privateField, StringComparison.OrdinalIgnoreCase), privateField);
+        }
+        using var invalid = await admin.GetAsync(path + "?pageSize=101");
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var wrongPeriod = await admin.GetAsync(path + "?days=30");
+        Assert.AreEqual(HttpStatusCode.BadRequest, wrongPeriod.StatusCode);
+        using var missing = await admin.GetAsync("/api/v1/library/missing/requesters");
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [TestMethod]

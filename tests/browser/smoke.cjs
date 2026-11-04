@@ -53,6 +53,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await page.getByRole('button', { name: 'Close dialog' }).click();
   await expect(mediaButton).toBeFocused();
   await verifyMediaLoading(page, artifactPath);
+  await require('./media-requesters.cjs')(page, artifactPath);
 
   await page.getByRole('link', { name: 'People', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'The people behind the plays' })).toBeVisible();

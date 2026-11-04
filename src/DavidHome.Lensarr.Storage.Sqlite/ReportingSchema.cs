@@ -14,6 +14,8 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_event_user ON documents(
             json_extract(json,'$.connectionId'),json_extract(json,'$.externalUserId')) WHERE type='PlayEvent';
         CREATE INDEX IF NOT EXISTS reporting_request_user ON documents(json_extract(json,'$.connectionId'),json_extract(json,'$.externalUserId')) WHERE type='MediaRequest';
+        CREATE INDEX IF NOT EXISTS reporting_request_tmdb ON documents(json_extract(json,'$.kind'),json_extract(json,'$.tmdbId'),id) WHERE type='MediaRequest';
+        CREATE INDEX IF NOT EXISTS reporting_request_tvdb ON documents(json_extract(json,'$.kind'),json_extract(json,'$.tvdbId'),id) WHERE type='MediaRequest';
         CREATE INDEX IF NOT EXISTS reporting_counter_item ON documents(
             json_extract(json,'$.connectionId'),json_extract(json,'$.externalItemId')) WHERE type='UsageCounter';
         CREATE INDEX IF NOT EXISTS reporting_counter_user ON documents(

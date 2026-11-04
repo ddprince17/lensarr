@@ -24,6 +24,7 @@ public static class SqliteServiceCollectionExtensions
         services.AddSingleton<IReportingQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPlaybackScopeQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
+        services.AddSingleton<IMediaRequesterQueries>(_ => new SqliteMediaRequesterQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
         return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>()));
     }
