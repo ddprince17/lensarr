@@ -36,7 +36,7 @@ internal static class ReportingTvCatalog
                 var file = source.Files[index];
                 var asset = leafIds.Contains(source.Id) ? identity.Key(source, file, out _) : AssetIdentity.Key(map[source.ConnectionId], file, out _);
                 await ReportingDb.ExecuteAsync(connection, transaction,
-                    "INSERT INTO reporting_tv_files(root,source,file_index,path,asset,size) VALUES($root,$source,$index,$path,$asset,$size)", ct,
+                    "INSERT OR REPLACE INTO reporting_tv_files(root,source,file_index,path,asset,size) VALUES($root,$source,$index,$path,$asset,$size)", ct,
                     ("$root", root.Key), ("$source", source.Id), ("$index", index), ("$path", file.Path.Replace('\\', '/')),
                     ("$asset", asset), ("$size", file.SizeBytes)).ConfigureAwait(false);
             }
@@ -44,7 +44,7 @@ internal static class ReportingTvCatalog
         foreach (var source in leaves)
         {
             await ReportingDb.ExecuteAsync(connection, transaction, """
-                INSERT INTO reporting_tv_sources(id,root,connection,external,library,season,episode,member,json)
+                INSERT OR REPLACE INTO reporting_tv_sources(id,root,connection,external,library,season,episode,member,json)
                 VALUES($id,$root,$connection,$external,$library,$season,$episode,$member,$json)
                 """, ct, ("$id", source.Id), ("$root", root.Key), ("$connection", source.ConnectionId), ("$external", source.ExternalId),
                 ("$library", source.ConnectionId + ":" + source.LibraryId), ("$season", Number(source.SeasonNumber)),
@@ -105,9 +105,20 @@ internal static class ReportingTvCatalog
         }
     }
 
+    internal static async Task EnsureAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
+    {
+        await using var command = ReportingDb.Command(connection, transaction, "SELECT ready FROM reporting_tv_state WHERE id=1");
+        if (Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0)
+        {
+            return;
+        }
+        await RebuildAsync(connection, transaction, ct).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_state SET ready=1 WHERE id=1", ct).ConfigureAwait(false);
+    }
+
     internal static async Task RebuildAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
     {
-        // This is the normal derived current-catalog refresh, including fresh databases.
+        // Initialize the transactionally maintained current-catalog index, including fresh databases.
         // It neither changes historical documents nor implements versioned compatibility.
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_tv_members; DELETE FROM reporting_tv_nodes; DELETE FROM reporting_tv_sources; DELETE FROM reporting_tv_files;

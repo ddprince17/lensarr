@@ -127,7 +127,7 @@ public sealed class TvBrowseQueryTests
         await fixture.Store.InitializeAsync();
         var reopened = await queries.ReadAsync("episodes", "1", new() { TitleKey = seed.Roots[0] }, null, default);
         Assert.AreEqual(episodes.TotalCount, reopened.TotalCount);
-        Assert.AreNotEqual(episodes.Revision, reopened.Revision);
+        Assert.AreEqual(episodes.Revision, reopened.Revision);
     }
 
     [DataTestMethod]

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
@@ -35,7 +36,7 @@ internal static class ReportingTvBrowse
         var scope = view + ":" + season + ":" + JsonSerializer.Serialize(policy, ModelJson.Options);
         var cursor = ReportingTvCursor.Create(request, scope, order, revision);
         var search = request.Search?.Trim().ToUpperInvariant() ?? "";
-        var matching = Filter + (request.TitleKey is null ? "" : " AND root=$root") + (seasonNumber is null ? "" : " AND season=$season") + (search.Length >= 3 ? " AND rowid IN (SELECT rowid FROM reporting_tv_search WHERE reporting_tv_search MATCH $match)" :
+        var matching = Filter + (request.TitleKey is null ? "" : " AND root=$root") + (seasonNumber is null ? "" : " AND season=$season") + (search.EnumerateRunes().Take(3).Count() == 3 ? " AND rowid IN (SELECT rowid FROM reporting_tv_search WHERE reporting_tv_search MATCH $match)" :
             " AND ($search='' OR instr(search,$search)>0)");
         var fields = "n.*";
         // The unfiltered common path uses the persistent order indexes. Library-filtered
