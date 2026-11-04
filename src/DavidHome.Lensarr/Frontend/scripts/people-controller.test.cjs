@@ -149,7 +149,7 @@ test('activity opens before its request completes and can be cancelled without l
   assert.equal(people.state.activityLoading, false);
 });
 
-test('activity failures remain retryable and the history page stays scoped to the person and period', async (context) => {
+test('activity failures remain retryable and history defaults to all recorded watches', async (context) => {
   const people = controller();
   const urls = [];
   let failed = true;
@@ -168,7 +168,74 @@ test('activity failures remain retryable and the history page stays scoped to th
   assert.equal(people.activityListing.state.page, 2);
   const url = new URL(urls.at(-1), 'http://local.test');
   assert.equal(url.pathname, '/api/v1/people/person-1/activity');
-  assert.equal(url.searchParams.get('days'), '30');
+  assert.equal(url.searchParams.has('days'), false);
   assert.equal(url.searchParams.get('cursor'), 'after-watch-1');
+  people.hostDisconnected();
+});
+
+test('activity periods reset paging independently of the directory and new people open all history', async (context) => {
+  const people = controller();
+  const urls = [];
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(new URL(url, 'http://local.test'));
+    return response({ person: { id: 'person-1' }, activity: result('watch-1') });
+  });
+
+  await people.showActivity({ id: 'person-1' });
+  assert.equal(people.state.activityDays, '');
+  assert.equal(urls.at(-1).searchParams.has('days'), false);
+  await people.activityListing.navigate(1);
+  assert.equal(people.activityListing.state.page, 2);
+
+  people.changeActivityPeriod('90');
+  await flush();
+  assert.equal(people.activityListing.state.page, 1);
+  assert.equal(urls.at(-1).searchParams.get('days'), '90');
+  assert.equal(urls.at(-1).searchParams.has('cursor'), false);
+  assert.equal(people.workspace.days, '30');
+  await people.activityListing.navigate(1);
+  assert.equal(urls.at(-1).searchParams.get('days'), '90');
+  assert.equal(urls.at(-1).searchParams.get('cursor'), 'after-watch-1');
+  await people.activityListing.resize(48);
+  assert.equal(urls.at(-1).searchParams.get('days'), '90');
+  assert.equal(urls.at(-1).searchParams.get('pageSize'), '48');
+  assert.equal(urls.at(-1).searchParams.has('cursor'), false);
+
+  people.changeActivityPeriod('');
+  await flush();
+  assert.equal(urls.at(-1).searchParams.has('days'), false);
+  assert.equal(people.activityListing.state.page, 1);
+  people.changeActivityPeriod('365');
+  await flush();
+  await people.showActivity({ id: 'person-2' });
+  assert.equal(people.state.activityDays, '');
+  assert.equal(urls.at(-1).pathname, '/api/v1/people/person-2/activity');
+  assert.equal(urls.at(-1).searchParams.has('days'), false);
+  assert.equal(urls.at(-1).searchParams.has('cursor'), false);
+  people.hostDisconnected();
+});
+
+test('a superseded activity period cannot replace history or clear the current loading state', async (context) => {
+  const people = controller();
+  const requests = [];
+  context.mock.method(
+    globalThis,
+    'fetch',
+    (url, options) => new Promise((resolve) => requests.push({ resolve, signal: options.signal })),
+  );
+  const first = people.showActivity({ id: 'person-1' });
+  await flush();
+  people.changeActivityPeriod('90');
+  assert.equal(requests[0].signal.aborted, true);
+  requests[0].resolve(response({ person: { id: 'person-1' }, activity: result('old') }));
+  await first;
+  assert.equal(people.state.activityLoading, true);
+  assert.equal(people.state.activityReport, null);
+
+  requests[1].resolve(response({ person: { id: 'person-1' }, activity: result('current') }));
+  await flush();
+  assert.equal(people.state.activityReport.activity.items[0].id, 'current');
+  assert.equal(people.state.activityDays, '90');
+  assert.equal(people.state.activityLoading, false);
   people.hostDisconnected();
 });

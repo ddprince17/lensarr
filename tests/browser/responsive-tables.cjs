@@ -152,8 +152,8 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
 
     await page.goto(origin + '/#people');
     await page.locator('.person-card').first().getByRole('button', { name: 'View activity', exact: true }).click();
-    await fits(table('Recent watches')); await screenshot('responsive-watches-desktop.png');
-    await page.setViewportSize({ width: 1024, height: 1000 }); await fits(table('Recent watches'));
+    await fits(table('Watch history')); await screenshot('responsive-watches-desktop.png');
+    await page.setViewportSize({ width: 1024, height: 1000 }); await fits(table('Watch history'));
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.goto(origin + '/#cleanup');
