@@ -8,6 +8,7 @@
     <ProjectReference Include="../DavidHome.Lensarr.Contracts/DavidHome.Lensarr.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DavidHome.Lensarr.Tests" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
 </Project>

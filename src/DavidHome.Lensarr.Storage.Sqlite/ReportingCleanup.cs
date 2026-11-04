@@ -110,7 +110,7 @@ internal static class ReportingCleanup
                 }, connections, protections,
                     settings, policy, keep, cursor.AsOf, [.. duplicates], uncertain, partial);
                 var search = request.Search?.Trim();
-                if (!request.ShowBlocked && !assessed.Eligible || !string.IsNullOrEmpty(search) &&
+                if (!request.ShowBlocked && !assessed.Eligible && !(request.IncludeSeriesParents && title.Kind == MediaKind.Series) || !string.IsNullOrEmpty(search) &&
                     !string.Join(' ', new[] { title.Title, title.Year?.ToString(), title.Kind.ToString() }.Concat(assessed.Reasons).Concat(assessed.Warnings))
                         .Contains(search, StringComparison.OrdinalIgnoreCase))
                 {

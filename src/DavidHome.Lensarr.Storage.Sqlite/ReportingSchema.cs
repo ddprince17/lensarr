@@ -101,7 +101,7 @@ internal static class ReportingSchema
         CREATE TABLE IF NOT EXISTS reporting_uncertain(item TEXT NOT NULL,batch TEXT NOT NULL,PRIMARY KEY(item,batch));
         CREATE INDEX IF NOT EXISTS reporting_uncertain_batch ON reporting_uncertain(batch,item);
         CREATE TABLE IF NOT EXISTS reporting_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
-        """;
+        """ + ReportingTvSchema.Sql;
 
     // Source precedence is applied before the reporting period, exactly as in AnalyticsService.SelectEvents.
     internal const string SelectedPartition = """

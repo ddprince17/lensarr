@@ -34,4 +34,6 @@ public sealed record ListingRequest
     public int PageSize { get; init; } = 24;
     /// <summary>Whether cleanup includes ineligible titles.</summary>
     public bool ShowBlocked { get; init; }
+    /// <summary>Retains ineligible TV parent rows for child discovery without changing captured cleanup criteria.</summary>
+    public bool IncludeSeriesParents { get; init; }
 }

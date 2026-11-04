@@ -6,12 +6,14 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 internal sealed class ReportingChanges
 {
+    internal bool TvChanged { get; private set; }
     internal bool AllTitles { get; private set; }
     internal bool AllEvents { get; private set; }
     internal bool Accounts { get; private set; }
     internal bool Usage { get; private set; }
     internal bool People { get; private set; }
     internal bool Items { get; private set; }
+    internal HashSet<(string Server, string Item)> TvItems { get; } = [];
     internal HashSet<string> CounterIds { get; } = [];
     internal HashSet<string> SourceIds { get; } = [];
     internal HashSet<string> TitleIds { get; } = [];
@@ -28,6 +30,11 @@ internal sealed class ReportingChanges
             return;
         }
 
+        if (change.Type is nameof(SourceItem) or nameof(ContentIdentity) or nameof(Connection) or nameof(PlayEvent) or nameof(UsageCounter) or
+            nameof(AppSettings) or nameof(Person) or nameof(ExternalUser) or nameof(Protection) or nameof(KeepRequest) or nameof(CleanupBatch))
+        {
+            TvChanged = true;
+        }
         using var old = before is null ? null : JsonDocument.Parse(before);
         using var updated = change.Json is null ? null : JsonDocument.Parse(change.Json);
         bool Changed(params string[] fields) => fields.Any(field => Value(old?.RootElement, field) != Value(updated?.RootElement, field));
@@ -110,6 +117,10 @@ internal sealed class ReportingChanges
                     Partitions.Add(partition);
                     ForcePartitions.Add(partition);
                 }
+            }
+            if (change.Type == nameof(UsageCounter))
+            {
+                TvItems.Add((Get(root, "connectionId"), Get(root, "externalItemId")));
             }
             if (change.Type == nameof(PlayEvent))
             {
