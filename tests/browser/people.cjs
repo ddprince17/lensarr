@@ -39,10 +39,13 @@ module.exports = async function verifyPeople(page, artifactPath) {
     const offset = Number(url.searchParams.get('cursor') || 0);
     const size = Number(url.searchParams.get('pageSize') || 24);
     const hours = person.watchHours || 0;
-    const items = Array.from({ length: 25 }, (_, index) => ({ id: `watch-${index}`, title: `Movie ${index + 1}`, seriesTitle: null,
-      startedAt: new Date(Date.now() - index * 3600000).toISOString(), mediaServer: index < 15 ? 'plex' : 'jellyfin',
+    let items = Array.from({ length: 25 }, (_, index) => ({ id: `watch-${index}`, title: index === 0 ? 'The crossing' : `Movie ${index + 1}`, seriesTitle: index === 0 ? 'Harbor' : null,
+      kind: index === 0 || index === 24 ? 'episode' : 'movie', seasonNumber: index === 0 ? 2 : null, episodeNumber: index === 0 ? 3 : null,
+      progressPercent: index === 0 ? 25 : null,
+      startedAt: index === 24 ? '2023-03-01T12:00:00Z' : new Date(Date.now() - index * 3600000).toISOString(), mediaServer: index < 15 ? 'plex' : 'jellyfin',
       provider: index < 15 ? 'plex' : 'jellyfin', evidence: index < 15 ? 'nativeHistory' : 'detailedSession', qualified: index >= 15,
       watchTime: { ...time(hours / 25), estimatedPlays: index < 15 ? 1 : 0 } }));
+    if (url.searchParams.has('days')) items = items.filter(item => Date.parse(item.startedAt) >= Date.now() - Number(url.searchParams.get('days')) * 86400000);
     const sources = [{ connectionId: 'plex', name: 'Home Plex', provider: 'plex', evidenceProviders: ['plex', 'tautulli'], recordedPlays: 15,
       watchTime: { ...time(hours), hours: hours * .6, knownHours: null, plexAllTimeHours: 100, plexAllTimeMovieHours: 60, plexAllTimeSeriesHours: 40, plexUpdatedAt: new Date().toISOString() }, lastSuccessfulSync: new Date().toISOString(), needsAttention: false },
       { connectionId: 'jf', name: 'Home Jellyfin', provider: 'jellyfin', evidenceProviders: ['jellyfin'], recordedPlays: 10,
@@ -91,8 +94,21 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await expect(dialog).toContainText('Activity temporarily unavailable.');
     fail = false; await dialog.getByRole('button', { name: 'Retry activity', exact: true }).click();
     await expect(dialog.locator('tbody tr')).toHaveCount(24);
+    await expect(dialog.getByLabel('Activity period', { exact: true })).toHaveValue('');
+    await expect(dialog.locator('tbody tr').first()).toContainText('Season 2 · Episode 3');
+    await expect(dialog.locator('tbody tr').first()).toContainText('Reported progress: 25%');
     await dialog.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(dialog.locator('tbody tr')).toHaveCount(1);
+    await expect(dialog.locator('tbody tr')).toContainText('2023');
+    await expect(dialog.locator('tbody tr')).toContainText('Season not provided · Episode number not provided');
+    await expect(dialog.locator('tbody tr')).toContainText('Progress not reported');
+    await page.screenshot({ path: path.join(artifactPath, 'people-watch-history-2023-desktop.png') });
+    await dialog.getByLabel('Activity period', { exact: true }).selectOption('90');
+    await expect(dialog.locator('tbody tr')).toHaveCount(24);
+    await expect(dialog.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+    await expect(dialog.locator('.listing-page')).toHaveText('Page 1');
+    await dialog.getByLabel('Activity period', { exact: true }).selectOption('');
+    await expect(dialog.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
     await expect(dialog.locator('.watch-source')).toHaveCount(2);
     await dialog.locator('.server-dashboard-total > summary').click();
@@ -111,6 +127,14 @@ module.exports = async function verifyPeople(page, artifactPath) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: path.join(artifactPath, 'people-compact-mobile.png'), fullPage: true });
     await cards.first().getByRole('button', { name: 'View activity', exact: true }).click();
+    await expect(dialog.getByLabel('Activity period', { exact: true })).toHaveValue('');
+    await expect(dialog.locator('tbody tr').first()).toContainText('Season 2 · Episode 3');
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: path.join(artifactPath, 'people-watch-history-mobile.png') });
+    await dialog.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(dialog.locator('tbody tr')).toHaveCount(1);
+    await expect(dialog.locator('tbody tr')).toContainText('2023');
+    await page.screenshot({ path: path.join(artifactPath, 'people-watch-history-2023-mobile.png') });
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
     await expect(dialog.locator('.watch-source')).toHaveCount(2);
     const bounds = await dialog.boundingBox(); expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);

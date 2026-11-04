@@ -4,7 +4,8 @@ import type { PersonWatchActivity } from '../models/person-watch-activity';
 import type { PeopleController } from '../controllers/people-controller';
 import { watchHours } from '../templates/watch-hours';
 import './listing-pagination';
-import { dateTime, titleCase } from '../utils/formatting';
+import { dateTime, number, titleCase } from '../utils/formatting';
+import { episodeLabel } from '../utils/episode-label';
 
 export class PersonWatchHistory extends ControllerView<PeopleController> {
   private entry(item: PersonWatchActivity) {
@@ -18,7 +19,17 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
       <td>
         <strong>${item.title}</strong
         >${item.seriesTitle ? html`<div class="muted text-xs">${item.seriesTitle}</div>` : nothing}
+        ${
+          item.kind === 'episode'
+            ? html`<div class="muted text-xs">
+                ${episodeLabel(item.seasonNumber, item.episodeNumber)}
+              </div>`
+            : nothing
+        }
         <div class="muted text-xs">${evidence}</div>
+        <div class="muted text-xs">
+          ${item.progressPercent == null ? 'Progress not reported' : `Reported progress: ${number(item.progressPercent)}%`}
+        </div>
       </td>
       <td>${dateTime(item.startedAt)}</td>
       <td>
