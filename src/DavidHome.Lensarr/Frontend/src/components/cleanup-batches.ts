@@ -304,6 +304,16 @@ export class CleanupBatches extends ControllerView<CleanupController> {
       <p>
         ${target.result || (batch.status === 'cancelled' && target.status === 'pending' ? 'Not started; this plan is cancelled.' : target.reason)}
       </p>
+      ${
+        (target.episodeLabels ?? []).length
+          ? html`<details>
+              <summary>Frozen episode membership (${target.episodeLabels!.length})</summary>
+              <ul>
+                ${target.episodeLabels!.map((label) => html`<li>${label}</li>`)}
+              </ul>
+            </details>`
+          : nothing
+      }
       ${target.actions.map(
         (action, index) =>
           html`<div class="cleanup-action-result">

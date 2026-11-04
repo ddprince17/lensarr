@@ -5,6 +5,15 @@
     {
         <li>
             <strong>@item.Title</strong> · @item.Reason
+            @if (item.EpisodeLabels.Length > 0)
+            {
+                <ul>
+                    @foreach (var episode in item.EpisodeLabels)
+                    {
+                        <li>@episode</li>
+                    }
+                </ul>
+            }
             @if (item.RequestContext is not null)
             {
                 <span> · @item.RequestContext</span>

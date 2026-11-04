@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 
 namespace DavidHome.Lensarr.Integrations.Servarr;
@@ -6,7 +7,7 @@ namespace DavidHome.Lensarr.Integrations.Servarr;
 /// <summary>Optional Radarr/Sonarr probing and identity-verified unmonitoring before media deletion.</summary>
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
 /// <param name="kind">The configured external provider kind.</param>
-public sealed class ServarrConnector(PlatformHttp http, ProviderKind kind) : PlatformConnector(http)
+public sealed class ServarrConnector(PlatformHttp http, ProviderKind kind) : PlatformConnector(http), IEpisodeMonitoringConnector
 {
     /// <inheritdoc />
     public override ProviderKind Kind => kind;
@@ -46,4 +47,12 @@ public sealed class ServarrConnector(PlatformHttp http, ProviderKind kind) : Pla
         resource["monitored"] = false;
         await Http.SendAsync(c, HttpMethod.Put, "api/v3/" + type + "/" + E(matches[0].RequiredId("id")), resource, ct).ConfigureAwait(false);
     }
+    /// <inheritdoc />
+    public Task<EpisodeMonitoringPlan> ReviewEpisodesAsync(Connection connection, SourceItem series, SourceItem[] episodes, CancellationToken ct) =>
+        new ServarrEpisodeMonitoring(Http).ReviewAsync(connection, series, episodes, ct);
+
+    /// <inheritdoc />
+    public Task UnmonitorEpisodesAsync(Connection connection, SourceItem series, SourceItem[] episodes, EpisodeMonitoringPlan plan, CancellationToken ct) =>
+        new ServarrEpisodeMonitoring(Http).ApplyAsync(connection, series, episodes, plan, ct);
+
 }

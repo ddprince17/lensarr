@@ -41,7 +41,12 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     [HttpPost("batches")]
     public async Task<IActionResult> CreateAsync([FromBody] BatchInput input, CancellationToken ct)
     {
-        return Ok(await cleanup.CreateAsync(input.Name, input.Policy, input.ItemKeys, Actor, ct));
+        if (input.ItemKeys.Any(key => key.Contains("~tv~", StringComparison.Ordinal)) &&
+            (input.ScopeFingerprints is null || input.ScopeFingerprints.Count > 200 || input.ItemKeys.Where(key => key.Contains("~tv~", StringComparison.Ordinal)).Any(key => !input.ScopeFingerprints.ContainsKey(key))))
+        {
+            throw new ReportingException("Refresh and review the exact finite episode inventory before creating a draft.", 409);
+        }
+        return Ok(await cleanup.CreateAsync(input.Name, input.Policy, input.ItemKeys, Actor, ct, input.ScopeFingerprints));
     }
 
     /// <summary>Returns server totals and editable notice defaults across all pages.</summary>

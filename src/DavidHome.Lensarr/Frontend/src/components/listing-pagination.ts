@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
 import { LightDomElement } from './light-dom-element';
 import type { PagedListing } from '../controllers/paged-listing';
 import { icon } from '../templates/icon';
@@ -63,7 +64,7 @@ export class ListingPagination extends LightDomElement {
             >Per page
             <select
               aria-label=${`${this.label} per page`}
-              .value=${String(s.pageSize)}
+              .value=${live(String(s.pageSize))}
               @change=${(event: Event) => void this.listing.resize(Number((event.target as HTMLSelectElement).value))}
             >
               ${[12, 24, 48, 96].map((size) => html`<option value=${size}>${size}</option>`)}

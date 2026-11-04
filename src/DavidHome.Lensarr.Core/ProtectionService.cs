@@ -49,8 +49,8 @@ public static class ProtectionService
     public static string[] Reasons(CatalogTitle item, IEnumerable<Protection> protections, DateTimeOffset now) =>
     [
         .. protections.Where(x => x.ExpiresAt is null || x.ExpiresAt > now)
-            .Where(x => x.ItemKey == item.Key || x.ItemKey is not null && item.Aliases.Contains(x.ItemKey) ||
-                        (x.ItemKeys ?? []).Any(key => key == item.Key || item.Aliases.Contains(key)) ||
+            .Where(x => x.ItemKey is not null && CleanupScopes.Overlaps(item, x.ItemKey) ||
+                        (x.ItemKeys ?? []).Any(key => CleanupScopes.Overlaps(item, key)) ||
                         x.Rule is not null && Matches(x.Rule, item)).Select(x => x.Name)
     ];
 

@@ -163,6 +163,46 @@ public sealed class WebApplicationTests
     };
 
     [TestMethod]
+    public async Task TvHierarchyHttpBindsFiniteInventoryAndPagesExactSeasonHistory()
+    {
+        var library = await admin.GetFromJsonAsync<JsonElement>("/api/v1/library?kind=series&pageSize=12");
+        var root = library.GetProperty("items").EnumerateArray().First(item => !item.GetProperty("protectedItem").GetBoolean()).GetProperty("key").GetString()!;
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var route = "/api/v1/tv/" + Uri.EscapeDataString(root);
+        using var seasons = await SendAsync(admin, route + "/seasons/preview?pageSize=1", HttpMethod.Post, policy, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, seasons.StatusCode, await seasons.Content.ReadAsStringAsync());
+        var group = JsonSerializer.Deserialize<JsonElement>(await seasons.Content.ReadAsStringAsync()).GetProperty("items")[0];
+        Assert.IsTrue(group.GetProperty("complete").GetBoolean());
+        Assert.AreEqual(8, group.GetProperty("episodeCount").GetInt32());
+        Assert.IsTrue(group.GetProperty("item").GetProperty("sources").EnumerateArray()
+            .All(source => source.GetProperty("files").GetArrayLength() == 1), "Each exact episode copy must describe only its own files.");
+        using var episodes = await SendAsync(admin, route + "/seasons/1/episodes/preview?pageSize=12", HttpMethod.Post, policy, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, episodes.StatusCode, await episodes.Content.ReadAsStringAsync());
+        var node = JsonSerializer.Deserialize<JsonElement>(await episodes.Content.ReadAsStringAsync()).GetProperty("items").EnumerateArray().First(item => item.GetProperty("eligible").GetBoolean());
+        var key = node.GetProperty("key").GetString()!;
+        using var missing = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post, new { name = "Missing finite review", policy, itemKeys = new[] { key } }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, missing.StatusCode);
+        using var stale = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post, new { name = "Stale finite review", policy, itemKeys = new[] { key }, scopeFingerprints = new Dictionary<string, string> { [key] = "stale" } }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post, new { name = "HTTP exact episode", policy, itemKeys = new[] { key }, scopeFingerprints = new Dictionary<string, string> { [key] = node.GetProperty("fingerprint").GetString()! } }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var batch = JsonSerializer.Deserialize<JsonElement>(await created.Content.ReadAsStringAsync());
+        Assert.AreEqual("episode", batch.GetProperty("targets")[0].GetProperty("scopeKind").GetString());
+        Assert.AreEqual(1, batch.GetProperty("targets")[0].GetProperty("episodeLabels").GetArrayLength());
+        var people = await admin.GetFromJsonAsync<JsonElement>("/api/v1/people/choices?pageSize=1");
+        var person = people.GetProperty("items")[0].GetProperty("id").GetString();
+        using var history = await admin.GetAsync(route + "/seasons/1/history/" + person + "?pageSize=1");
+        Assert.AreEqual(HttpStatusCode.OK, history.StatusCode, await history.Content.ReadAsStringAsync());
+        var page = JsonSerializer.Deserialize<JsonElement>(await history.Content.ReadAsStringAsync());
+        Assert.IsTrue(page.GetProperty("items").GetArrayLength() <= 1);
+        using var anonymous = Client();
+        using var denied = await anonymous.GetAsync(route + "/seasons/1/history/" + person);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var cancelled = await SendAsync(admin, "/api/v1/cleanup/batches/" + batch.GetProperty("id").GetString() + "/cancel", HttpMethod.Post, new { }, adminCsrf);
+        Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode);
+    }
+
+    [TestMethod]
     public async Task CleanupHttpLifecycleValidatesWaitRecipientsAndRequiresFinalReview()
     {
         using var preview = await SendAsync(admin, "/api/v1/cleanup/preview?pageSize=12", HttpMethod.Post,
@@ -622,6 +662,24 @@ public sealed class WebApplicationTests
         var library = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/library");
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("sources").GetArrayLength() == 0));
         Assert.IsTrue(library.GetProperty("items").EnumerateArray().All(x => x.GetProperty("viewerIds").GetArrayLength() == 0));
+        var seriesPage = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/library?kind=series&pageSize=1");
+        var series = seriesPage.GetProperty("items")[0];
+        var tvRoute = "/api/v1/tv/" + Uri.EscapeDataString(series.GetProperty("key").GetString()!);
+        foreach (var suffix in new[] { "/seasons", "/seasons/1/episodes" })
+        {
+            var hierarchy = await viewer.GetFromJsonAsync<JsonElement>(tvRoute + suffix);
+            Assert.IsTrue(hierarchy.GetProperty("items").GetArrayLength() > 0);
+            foreach (var node in hierarchy.GetProperty("items").EnumerateArray())
+            {
+                Assert.AreEqual(0, node.GetProperty("assetKeys").GetArrayLength());
+                Assert.AreEqual(0, node.GetProperty("episodeAssets").EnumerateObject().Count());
+                Assert.AreEqual(0, node.GetProperty("episodeFingerprints").EnumerateObject().Count());
+                Assert.AreEqual("", node.GetProperty("fingerprint").GetString());
+                Assert.AreEqual(0, node.GetProperty("item").GetProperty("sources").GetArrayLength());
+            }
+        }
+        Assert.AreEqual(HttpStatusCode.OK, (await viewer.GetAsync(tvRoute + "/seasons/1/history/demo-alex?pageSize=1")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync(tvRoute + "/seasons/1/history/demo-sam")).StatusCode);
         var dashboard = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/dashboard");
         Assert.AreEqual(0, dashboard.GetProperty("topPeople").GetArrayLength());
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/reports/anything/demo-sam/export")).StatusCode);
@@ -809,6 +867,16 @@ public sealed class WebApplicationTests
             Assert.Inconclusive("Opt in using --settings tests/browser.runsettings after building the frontend.");
         }
         await RunBrowserAsync("tests/browser/smoke.cjs", TestContext);
+    }
+
+    [TestMethod]
+    public async Task TvScopeBrowser()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt-in browser regression.");
+        }
+        await RunBrowserAsync("tests/browser/tv-smoke.cjs", TestContext);
     }
 
     [TestMethod]

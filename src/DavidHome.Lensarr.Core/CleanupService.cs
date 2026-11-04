@@ -50,6 +50,60 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false));
     }
 
+    /// <summary>Evaluates exact whole-title or finite TV scopes against leaf activity and inherited safeguards.</summary>
+    public async Task<CleanupCandidate[]> PreviewSelectionsAsync(CleanupPolicy policy, string[] keys, CancellationToken ct)
+    {
+        Validate(policy);
+        var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
+        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+        return EvaluateSelections(snapshot, settings, policy, keys, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false),
+            clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Uses selected leaf evidence without borrowing aggregate series counts or timestamps.</summary>
+    public CleanupCandidate[] EvaluateSelections(LibrarySnapshot snapshot, AppSettings settings, CleanupPolicy policy,
+        string[] keys, IEnumerable<KeepRequest> keeps, DateTimeOffset now, HashSet<string>? uncertain = null)
+    {
+        var catalog = new CatalogSnapshot(snapshot.Connections, snapshot.Sources, snapshot.Titles, snapshot.Identities);
+        var duplicates = snapshot.Titles.SelectMany(title => title.AssetKeys.Concat(title.FileReferenceKeys).Select(asset => (asset, title.Key)))
+            .GroupBy(pair => pair.asset).Where(group => group.Select(pair => pair.Key).Distinct().Count() > 1).Select(group => group.Key).ToHashSet();
+        var result = new List<CleanupCandidate>();
+        foreach (var key in keys)
+        {
+            if (!snapshot.Titles.Any(title => title.Key == CleanupScopes.ParentKey(key)))
+            {
+                continue;
+            }
+            var scope = CleanupScopes.Resolve(catalog, key, policy.LibraryIds);
+            if (scope.ScopeKind == CleanupScopeKind.Season && scope.ScopeReasons.Length == 0)
+            {
+                var root = snapshot.Titles.Single(title => title.Key == scope.ParentTitleKey);
+                var blocked = new List<string>();
+                foreach (var group in scope.Leaves.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)))
+                {
+                    var child = CleanupScopes.Build(root, scope.ParentSources, group.ToArray(), snapshot.Connections,
+                        CleanupScopeKind.Episode, group.Key.SeasonNumber, group.Key.EpisodeNumber);
+                    // File closure is certified by the entire season; other leaf policy checks still apply independently.
+                    child = child with { ScopeReasons = child.ScopeReasons.Where(reason => !reason.StartsWith("A selected file also", StringComparison.Ordinal)).ToArray() };
+                    var childMetric = _analytics.Titles(CleanupScopes.ForMetrics(snapshot, child), settings, now).Single();
+                    var decision = Assess(childMetric, snapshot.Connections, snapshot.Protections, settings, policy, keeps, now, duplicates, uncertain);
+                    if (!decision.Eligible)
+                    {
+                        blocked.Add(CleanupScopes.Label(group.First()) + ": " + string.Join("; ", decision.Reasons));
+                    }
+                }
+                scope = scope with { ScopeReasons = [.. scope.ScopeReasons, .. blocked] };
+            }
+            if (!policy.Kinds.Contains(scope.Kind))
+            {
+                scope = scope with { ScopeReasons = [.. scope.ScopeReasons, "This media kind is excluded by the captured policy."] };
+            }
+            var metric = _analytics.Titles(CleanupScopes.ForMetrics(snapshot, scope), settings, now).Single();
+            result.Add(Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keeps, now, duplicates, uncertain));
+        }
+        return [.. result];
+    }
+
     /// <summary>Evaluates history health, age, playback, exceptions, asset verification and pending requests.</summary>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <param name="settings">Editable application analytics or provider configuration.</param>
@@ -88,14 +142,14 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var pending = keepRequests.Where(request => request.Status == "pending").Select(request => request.ItemKey).ToHashSet();
         var history = new CleanupHistoryEvaluator(sourceConnections, settings, now);
         var item = metric.Item;
-        var reasons = new List<string>();
+        var reasons = item.ScopeReasons.ToList();
         metric.ProtectionReasons = ProtectionService.Reasons(item, protections, now);
         reasons.AddRange(metric.ProtectionReasons.Select(x => "Protected: " + x));
-        if (uncertainKeys?.Contains(item.Key) == true || item.Aliases.Any(x => uncertainKeys?.Contains(x) == true))
+        if (uncertainKeys?.Any(key => CleanupScopes.Overlaps(item, key)) == true)
         {
             reasons.Add("A prior deletion outcome is uncertain; verify and resolve it before planning this title again");
         }
-        if (pending.Contains(item.Key) || item.Aliases.Any(pending.Contains))
+        if (pending.Any(key => CleanupScopes.Overlaps(item, key)))
         {
             reasons.Add("Pending keep request");
         }
@@ -171,8 +225,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     /// <param name="keys">The exact logical title identifiers selected for a draft.</param>
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
+    /// <param name="expectedScopes">Observed finite inventory digests captured by the selection UI.</param>
     /// <returns>The persisted unapproved plan, containing at most two hundred selected titles.</returns>
-    public async Task<CleanupBatch> CreateAsync(string name, CleanupPolicy policy, string[] keys, string actor, CancellationToken ct)
+    public async Task<CleanupBatch> CreateAsync(string name, CleanupPolicy policy, string[] keys, string actor, CancellationToken ct, IReadOnlyDictionary<string, string>? expectedScopes = null)
     {
         Validate(policy);
         if (keys.Length is < 1 or > 200 || keys.Distinct().Count() != keys.Length)
@@ -180,9 +235,21 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             throw new ReportingException("Select between 1 and 200 distinct items per batch.");
         }
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        var candidates = await PreviewAsync(policy, ct).ConfigureAwait(false);
+        var candidates = await PreviewSelectionsAsync(policy, keys, ct).ConfigureAwait(false);
         var selected = keys.Select(k => candidates.FirstOrDefault(x => x.Metrics.Item.Key == k) ??
             throw new ReportingException("A selected item no longer matches the policy.", 409)).ToArray();
+        var scopes = selected.Select(candidate => candidate.Metrics.Item).ToArray();
+        if (expectedScopes is not null && scopes.Any(scope => scope.ScopeKind != CleanupScopeKind.WholeTitle &&
+            (!expectedScopes.TryGetValue(scope.Key, out var expected) || expected != scope.Fingerprint)))
+        {
+            throw new ReportingException("The selected episode inventory changed. Review the hierarchy again; no new children were added to a plan.", 409);
+        }
+        if (scopes.Any(left => scopes.Any(right => left.Key != right.Key &&
+            CleanupScopes.ParentKey(left.Key) == CleanupScopes.ParentKey(right.Key) && CleanupScopes.Intersects(left.Key, right.Key))) ||
+            scopes.Where(scope => scope.ScopeKind != CleanupScopeKind.WholeTitle).Sum(scope => scope.EpisodeCount) > CleanupScopes.EpisodeLimit)
+        {
+            throw new ReportingException("Select non-overlapping scopes and at most 200 finite episodes. Remove a whole parent before choosing its children.");
+        }
         if (selected.Any(x => !x.Eligible))
         {
             throw new ReportingException("Some selected items are protected or ineligible. Refresh the preview.", 409);
@@ -202,6 +269,13 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 .. selected.Select(x => new CleanupTarget
                 {
                     ItemKey = x.Metrics.Item.Key,
+                    ParentTitleKey = x.Metrics.Item.ParentTitleKey,
+                    LibraryIds = x.Metrics.Item.LibraryIds,
+                    ScopeKind = x.Metrics.Item.ScopeKind,
+                    SeasonNumber = x.Metrics.Item.SeasonNumber,
+                    EpisodeNumber = x.Metrics.Item.EpisodeNumber,
+                    EpisodeSourceItemIds = [.. x.Metrics.Item.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).Select(leaf => leaf.Id).Order()],
+                    EpisodeLabels = [.. x.Metrics.Item.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).OrderBy(leaf => leaf.SeasonNumber).ThenBy(leaf => leaf.EpisodeNumber).Select(leaf => CleanupScopes.Label(leaf)).Distinct()],
                     Title = x.Metrics.Item.Title,
                     Fingerprint = x.Metrics.Item.Fingerprint,
                     SourceItemIds = [.. x.Metrics.Item.Sources.Select(s => s.Id)],
@@ -315,8 +389,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     private async Task ExecuteTargetAsync(CleanupBatch batch, CleanupTarget target, string actor, CancellationToken ct)
     {
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        var title = snapshot.Titles.FirstOrDefault(x => x.Key == target.ItemKey) ??
-            throw new ReportingException("Item is no longer available.", 409);
+        var title = CleanupScopes.Resolve(new CatalogSnapshot(snapshot.Connections, snapshot.Sources, snapshot.Titles, snapshot.Identities), target.ItemKey, batch.Policy.LibraryIds);
         await RefreshDeletionEvidenceAsync(title, snapshot, ct).ConfigureAwait(false);
         if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
         {
@@ -324,7 +397,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         }
         snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        var candidate = Evaluate(snapshot, settings, batch.Policy,
+        var candidate = EvaluateSelections(snapshot, settings, batch.Policy, [target.ItemKey],
             await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(),
             await UncertainKeysAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.Metrics.Item.Key == target.ItemKey);
         if (candidate is null || !candidate.Eligible || candidate.Metrics.Item.Fingerprint != target.Fingerprint)
@@ -334,7 +407,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         }
         title = candidate.Metrics.Item;
         var actionReasons = new List<string>();
-        var currentActions = CleanupActions.Build(title, snapshot, actionReasons);
+        var currentActions = await ActionsAsync(title, snapshot, actionReasons, ct).ConfigureAwait(false);
         if (actionReasons.Count > 0 || CleanupActions.Stamp(currentActions) != CleanupActions.Stamp(target.Actions))
         {
             throw new ReportingException("The configured deletion or monitoring operations changed after final review. Create a new reviewed plan.", 409);
@@ -343,13 +416,45 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         await DeleteTitleAsync(batch, target, title, snapshot, actor, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Resolves exact finite manager addresses during review and rechecks them before execution.</summary>
+    public async Task<CleanupAction[]> ActionsAsync(CatalogTitle title, LibrarySnapshot snapshot, List<string> reasons, CancellationToken ct)
+    {
+        var actions = CleanupActions.Build(title, snapshot, reasons);
+        foreach (var action in actions.Where(action => action.Kind == "unmonitor" && title.ScopeKind != CleanupScopeKind.WholeTitle))
+        {
+            var connection = snapshot.Connections.Single(connection => connection.Id == action.ConnectionId);
+            var parent = title.ParentSources.Single(source => source.Id == action.ParentSourceItemId);
+            var episodes = title.Leaves.Where(leaf => action.AffectedSourceItemIds.Contains(leaf.Id)).ToArray();
+            if (_runtime.DemoMode)
+            {
+                reasons.Add("Selective monitoring requires a verified Sonarr episode mapping; demo data does not contact providers.");
+                continue;
+            }
+            if (_sync.Adapter(connection) is not IEpisodeMonitoringConnector selective)
+            {
+                reasons.Add("This associated manager cannot verify exact episode monitoring.");
+                continue;
+            }
+            try
+            {
+                action.EpisodeMonitoring = await ProviderOperations.ExecuteAsync(() => selective.ReviewEpisodesAsync(connection, parent, episodes, ct), ct).ConfigureAwait(false);
+            }
+            catch (ReportingException exception)
+            {
+                reasons.Add("The associated Sonarr episode/file mapping could not be verified. Check the connection and refresh this review.");
+                _logger.LogWarning(await _diagnostics.SanitizeAsync(exception).ConfigureAwait(false), "Episode mapping for {ScopeKey} on {ConnectionId} was not verified.", title.Key, connection.Id);
+            }
+        }
+        return actions;
+    }
+
     private async Task RefreshDeletionEvidenceAsync(CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
     {
         if (_runtime.DemoMode)
         {
             return;
         }
-        foreach (var source in title.Sources)
+        foreach (var source in title.ScopeKind == CleanupScopeKind.WholeTitle ? title.Sources : title.ParentSources)
         {
             var c = snapshot.Connections.First(x => x.Id == source.ConnectionId);
             var adapter = _sync.Adapter(c);
@@ -362,7 +467,8 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 item.LastObservedAt = clock.GetUtcNow();
             }
             var ids = verified.Select(x => x.Id).ToHashSet();
-            var removed = title.Leaves.Where(x => x.ConnectionId == c.Id && !ids.Contains(x.Id));
+            var removed = snapshot.Sources.Where(x => x.ConnectionId == c.Id &&
+                (source.Kind == MediaKind.Movie ? x.Id == source.Id : x.SeriesExternalId == source.ExternalId) && !ids.Contains(x.Id));
             await _store.CommitAsync(verified.Select(ModelJson.Change)
                 .Concat(removed.Select(x => ModelJson.Change(x with { Available = false }))), ct).ConfigureAwait(false);
             var usage = await ProviderOperations.ExecuteAsync(() => adapter.ReadUsageForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
@@ -380,7 +486,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             var adapter = _sync.Adapter(c);
             var active = await ProviderOperations.ExecuteAsync(() => adapter.ActiveAsync(c, ct), ct).ConfigureAwait(false);
-            var ids = title.Leaves.Concat(title.Sources).Where(x => x.ConnectionId == c.Id).Select(x => x.ExternalId).ToHashSet();
+            var ids = title.Leaves.Concat(title.Sources).Concat(title.ParentSources).Where(x => x.ConnectionId == c.Id).Select(x => x.ExternalId).ToHashSet();
             if (active.Any(x => ids.Contains(x.ExternalItemId)))
             {
                 throw new ReportingException("An item in this title is currently playing.", 409);
@@ -414,7 +520,24 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             {
                 if (action.Kind == "unmonitor")
                 {
-                    await ProviderOperations.ExecuteAsync(() => adapter.UnmonitorAsync(connection, source, ct), ct).ConfigureAwait(false);
+                    if (action.EpisodeMonitoring is { } plan)
+                    {
+                        var parent = title.ParentSources.Single(item => item.Id == action.ParentSourceItemId);
+                        var episodes = title.Leaves.Where(item => plan.SourceItemIds.Contains(item.Id)).ToArray();
+                        if (adapter is not IEpisodeMonitoringConnector selective)
+                        {
+                            throw new ReportingException("This manager cannot apply exact episode monitoring.", 409);
+                        }
+                        await ProviderOperations.ExecuteAsync(() => selective.UnmonitorEpisodesAsync(connection, parent, episodes, plan, ct), ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        if (title.ScopeKind != CleanupScopeKind.WholeTitle)
+                        {
+                            throw new ReportingException("A finite scope requires reviewed episode monitoring addresses.", 409);
+                        }
+                        await ProviderOperations.ExecuteAsync(() => adapter.UnmonitorAsync(connection, source, ct), ct).ConfigureAwait(false);
+                    }
                 }
                 else
                 {
@@ -428,8 +551,8 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             if (action.Kind == "delete")
             {
                 target.DeletedSourceItemIds = [.. target.DeletedSourceItemIds, source.Id];
-                await _store.WriteManyAsync(title.Leaves.Where(item => item.ConnectionId == source.ConnectionId).Append(source)
-                    .DistinctBy(item => item.Id).Select(item => item with { Available = false }), CancellationToken.None).ConfigureAwait(false);
+                await _store.WriteManyAsync(snapshot.Sources.Where(item => action.AffectedSourceItemIds.Contains(item.Id))
+                    .Select(item => item with { Available = false }), CancellationToken.None).ConfigureAwait(false);
             }
             await _store.WriteAsync(batch, CancellationToken.None).ConfigureAwait(false);
             await AuditAsync(actor, "media." + (action.Kind == "unmonitor" ? "unmonitored" : "deleted"),

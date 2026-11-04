@@ -32,7 +32,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             [
                 .. directories.Select(x => x ?? throw new ReportingException("Unsupported Plex library entry.", 502))
                     .Where(x => x.Type is "movie" or "show")
-                    .Select(x => new LibraryInfo(ProviderJson.RequiredId(x.Key, "key"), x.Title ?? "", x.Type!))
+                    .Select(x => new LibraryInfo(ProviderJson.RequiredId(x.Key, "key"), x.Title ?? "", x.Type!, x.Uuid))
             ],
             []);
     }
@@ -178,7 +178,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         }
     }
 
-    private async Task<JsonElement[]> PagedAsync(Connection c, string path, CancellationToken ct)
+    private async Task<JsonElement[]> PagedAsync(Connection c, string path, CancellationToken ct, SourceItem? membership = null)
     {
         var rows = new List<JsonElement>();
         var seen = new HashSet<string>();
@@ -187,6 +187,10 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             using var page = await Http.GetAsync(c, path, ct, start, 200).ConfigureAwait(false);
             var container = page.RootElement.Get("MediaContainer");
             var batch = container.Array("Metadata");
+            if (membership is not null)
+            {
+                VerifyLibrary(c, membership, container, batch);
+            }
             if (batch.Length == 0)
             {
                 return [.. rows];
@@ -229,6 +233,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             ConnectionId = c.Id,
             ExternalId = externalId,
             LibraryId = library.Id,
+            LibraryUuid = library.Uuid,
             LibraryName = library.Name,
             Title = row.Text("title"),
             Kind = row.Text("type") switch { "show" => MediaKind.Series, "episode" => MediaKind.Episode, _ => MediaKind.Movie },
@@ -237,6 +242,9 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             SeriesTitle = row.Text("grandparentTitle"),
             SeasonNumber = row.Number("parentIndex") is double season ? (int)season : null,
             EpisodeNumber = row.Number("index") is double episode ? (int)episode : null,
+            EpisodeEndNumber = row.Number("indexEnd") is double end ? (int)end : null,
+            ItemDeletionVerified = row.Array("Media").Any() && row.Array("Media").All(media => media.Text("id").Length > 0 &&
+                media.Array("Part").Any() && media.Array("Part").All(part => part.Text("id").Length > 0 && part.Text("file").Length > 0)),
             Genres = row.Strings("Genre"),
             Tags = row.Strings("Label"),
             Collections = row.Strings("Collection"),
@@ -248,8 +256,9 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             Poster = PosterReference(row.Text("thumb")),
             Files =
             [
-                .. row.Array("Media").SelectMany(x => x.Array("Part")).Where(x => x.Text("file").Length > 0)
-                    .Select(x => new MediaFile(x.Text("file"), x.Number("size") is double size ? (long)size : null, row.Text("editionTitle")))
+                .. row.Array("Media").SelectMany(media => media.Array("Part").Where(part => part.Text("file").Length > 0)
+                    .Select(part => new MediaFile(part.Text("file"), part.Number("size") is double size ? (long)size : null,
+                        row.Text("editionTitle"), media.Text("id"), part.Text("id"))))
             ]
         };
     }
@@ -285,15 +294,42 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
     /// <inheritdoc />
     public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
-        var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Series ? "show" : "movie");
-        var root = await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "?includeGuids=1", ct).ConfigureAwait(false);
+        var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Series ? "show" : "movie", item.LibraryUuid);
+        var root = await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "?includeGuids=1", ct, item).ConfigureAwait(false);
         var leaves = item.Kind == MediaKind.Series
-            ? await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "/allLeaves?includeGuids=1", ct).ConfigureAwait(false) : [];
-        if (root.Length != 1 || root[0].Text("ratingKey") != item.ExternalId)
+            ? await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "/allLeaves?includeGuids=1", ct, item).ConfigureAwait(false) : [];
+        if (root.Length != 1 || root[0].Text("ratingKey") != item.ExternalId ||
+            root[0].Text("type") != (item.Kind == MediaKind.Series ? "show" : item.Kind == MediaKind.Episode ? "episode" : "movie") ||
+            leaves.Any(leaf => leaf.Text("type") != "episode" || leaf.Text("grandparentRatingKey") != item.ExternalId))
         {
             throw new ReportingException("Plex could not verify the original item before deletion.", 409);
         }
         return [.. root.Concat(leaves).Select(x => ParseItem(c, library, x))];
+    }
+
+    private static void VerifyLibrary(Connection connection, SourceItem item, JsonElement container, JsonElement[] rows)
+    {
+        if (!long.TryParse(item.LibraryId, out var expected) || expected <= 0 ||
+            connection.LibraryIds.Length > 0 && !connection.LibraryIds.Contains(item.LibraryId))
+        {
+            throw new ReportingException("The captured Plex library is no longer an allowed verified section. Resync and review this plan.", 409);
+        }
+        var containerId = container.Text("librarySectionID");
+        var uuid = container.Text("librarySectionUUID");
+        if (!string.IsNullOrWhiteSpace(item.LibraryUuid) && uuid != item.LibraryUuid)
+        {
+            throw new ReportingException("The Plex section UUID changed or could not be verified. Resync and create a new reviewed plan.", 409);
+        }
+        foreach (var row in rows.DefaultIfEmpty())
+        {
+            var rowId = row.ValueKind == JsonValueKind.Undefined ? "" : row.Text("librarySectionID");
+            var actual = rowId.Length > 0 ? rowId : containerId;
+            if (!long.TryParse(actual, out var value) || value != expected ||
+                containerId.Length > 0 && (!long.TryParse(containerId, out var parent) || parent != expected))
+            {
+                throw new ReportingException("Fresh Plex metadata did not prove this item's exact library membership. Resync and review the selected scope.", 409);
+            }
+        }
     }
 
     /// <inheritdoc />

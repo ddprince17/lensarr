@@ -19,7 +19,13 @@ const page = (items, nextCursor = null) => ({
 });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 function setup(context, count = 72) {
-  const review = new CleanupController({ requestUpdate() {}, addController() {} }, {}, {}, {});
+  const notifications = [];
+  const review = new CleanupController(
+    { requestUpdate() {}, addController() {}, notify: (message) => notifications.push(message) },
+    {},
+    {},
+    {},
+  );
   let records = Array.from({ length: count }, (_, i) => candidate(i, i % 3 !== 0));
   let submitted;
   const calls = [];
@@ -50,6 +56,7 @@ function setup(context, count = 72) {
   return {
     review,
     calls,
+    notifications,
     setRecords(value) {
       records = value;
     },
@@ -145,4 +152,62 @@ test('draft submits exactly the explicit cross-page selection for server revalid
   assert.deepEqual(submitted().itemKeys, ['title-0', 'title-24']);
   assert.equal(review.state.selected.size, 0);
   assert.equal(review.state.tab, 'batches');
+});
+
+test('finite season narrowing removes the parent and whole-series scope never survives a child edit', (context) => {
+  const { review } = setup(context);
+  const root = candidate(0);
+  const keys = [1, 2, 3].map((number) => root.item.key + '~tv~1:' + number);
+  const season = {
+    key: root.item.key + '~tv~1',
+    item: root.item,
+    complete: true,
+    eligible: true,
+    episodeCount: 3,
+    episodeKeys: keys,
+    fingerprint: 'season-inventory',
+    episodeFingerprints: Object.fromEntries(keys.map((key) => [key, 'fingerprint-' + key])),
+    episodeAssets: {},
+    assetKeys: ['a', 'b', 'c'],
+  };
+  const child = {
+    ...season,
+    key: keys[0],
+    episodeCount: 1,
+    episodeKeys: [keys[0]],
+    fingerprint: 'child-inventory',
+  };
+  review.selectTv(season, true);
+  review.selectTv(child, false);
+  assert.deepEqual([...review.state.selected], keys.slice(1));
+  assert.equal(review.partialEpisodeCount, 2);
+  review.selectCandidate(root, true);
+  assert.deepEqual([...review.state.selected], [root.item.key]);
+  review.selectTv(child, false);
+  assert.deepEqual([...review.state.selected], []);
+});
+
+test('finite selections reject overflow atomically and submit observed inventory digests', async (context) => {
+  const { review, submitted } = setup(context);
+  const keys = Array.from({ length: 200 }, (_, i) => 'series~tv~1:' + (i + 1));
+  const season = {
+    key: 'series~tv~1',
+    item: candidate(0).item,
+    complete: true,
+    eligible: true,
+    episodeCount: 200,
+    episodeKeys: keys,
+    fingerprint: 'reviewed-inventory',
+    episodeFingerprints: {},
+    episodeAssets: {},
+    assetKeys: [],
+  };
+  review.selectTv(season, true);
+  review.selectTv(
+    { ...season, key: 'other~tv~1:1', episodeCount: 1, episodeKeys: ['other~tv~1:1'] },
+    true,
+  );
+  assert.deepEqual([...review.state.selected], [season.key]);
+  await review.createDraft();
+  assert.deepEqual(submitted().scopeFingerprints, { [season.key]: 'reviewed-inventory' });
 });

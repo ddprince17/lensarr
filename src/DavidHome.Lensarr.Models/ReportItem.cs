@@ -11,4 +11,10 @@ public record ReportItem(
     string Title,
     string Reason,
     long? EstimatedBytes,
-    string? RequestContext);
+    string? RequestContext)
+{
+    /// <summary>The exact frozen members, without inferring newly discovered episodes.</summary>
+    public string[] EpisodeLabels { get; init; } = [];
+    /// <summary>The explicitly selected cleanup scope.</summary>
+    public CleanupScopeKind ScopeKind { get; init; }
+}

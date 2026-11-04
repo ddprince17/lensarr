@@ -10,6 +10,11 @@ internal static class ApiResponseMapping
     {
         key = m.Item.Key,
         m.Item.Title,
+        m.Item.ScopeKind,
+        m.Item.ParentTitleKey,
+        m.Item.SeasonNumber,
+        m.Item.EpisodeNumber,
+        m.Item.EpisodeCount,
         posterUrl = ImageUrl(m.Item.Sources.Select(source => source.PosterImage).FirstOrDefault(image => image is not null)),
         m.Item.Kind,
         m.Item.Year,
@@ -45,7 +50,9 @@ internal static class ApiResponseMapping
             x.LibraryName,
             x.ProviderIds,
             x.SourceAddedAt,
-            files = m.Item.Leaves.Where(l => l.ConnectionId == x.ConnectionId).SelectMany(l => l.Files).Take(250)
+            files = m.Item.Leaves.Where(leaf => leaf.ConnectionId == x.ConnectionId &&
+                (x.Kind is MediaKind.Movie or MediaKind.Episode ? leaf.Id == x.Id : leaf.SeriesExternalId == x.ExternalId))
+                .SelectMany(leaf => leaf.Files).Take(250)
         }).ToArray() : []
     };
 

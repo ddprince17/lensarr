@@ -46,6 +46,8 @@ export class MediaController extends FeatureController<MediaState> {
     this.state.watchers = [];
     this.state.watchersError = '';
     this.state.watchersLoading = this.workspace.admin;
+    if (media.kind === 'series') await import('../components/tv-hierarchy');
+    if (epoch !== this.epoch) return;
     await this.workspace.openModal('media');
     if (epoch === this.epoch && this.workspace.admin && this.workspace.modal === 'media')
       await this.retryWatchers();

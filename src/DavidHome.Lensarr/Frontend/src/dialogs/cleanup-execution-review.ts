@@ -51,14 +51,46 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
                         >
                       </div>
                       <p class="cleanup-guidance cleanup-review-item-meta">
-                        ${item.kind === 'series' ? 'Whole TV series' : 'Movie'} · ${item.fileCount}
-                        unique ${item.fileCount === 1 ? 'file' : 'files'} ·
+                        ${item.scopeKind === 'season' ? 'Entire verified season' : item.scopeKind === 'episode' ? 'Selected episode' : item.kind === 'series' ? 'Whole TV series' : 'Movie'}
+                        · ${item.fileCount} unique ${item.fileCount === 1 ? 'file' : 'files'} ·
                         ${size(item.estimatedBytes)}
                       </p>
                       ${
+                        (item.episodeLabels ?? []).length
+                          ? html`<details>
+                              <summary>
+                                Frozen episode membership (${item.episodeLabels!.length})
+                              </summary>
+                              <ul>
+                                ${item.episodeLabels!.map((label) => html`<li>${label}</li>`)}
+                              </ul>
+                            </details>`
+                          : nothing
+                      }
+                      ${
                         item.eligible
                           ? html`<ul class="cleanup-operations">
-                                ${item.actions.map((action) => html`<li>${action.kind === 'unmonitor' ? 'Unmonitor' : 'Permanently delete files through'} <strong>${action.connectionName}</strong> (${titleCase(action.provider)})</li>`)}
+                                ${item.actions.map(
+                                  (action) =>
+                                    html`<li>
+                                      ${action.kind === 'unmonitor' ? (action.episodeMonitoring ? `Unmonitor ${action.episodeMonitoring.episodeIds.length} exact episodes in` : 'Unmonitor') : 'Permanently delete the reviewed item/files through'}
+                                      <strong>${action.connectionName}</strong>
+                                      (${titleCase(action.provider)})
+                                      ${
+                                        (action.files ?? []).length
+                                          ? html`<details>
+                                              <summary>
+                                                Review ${action.files!.length} file/version
+                                                addresses
+                                              </summary>
+                                              <ul>
+                                                ${action.files!.map((file) => html`<li class="tv-file-address">${file.path}${file.mediaId ? ` · media ${file.mediaId}` : ''}${file.partId ? ` · part ${file.partId}` : ''}</li>`)}
+                                              </ul>
+                                            </details>`
+                                          : nothing
+                                      }
+                                    </li>`,
+                                )}
                               </ul>
                               ${!item.actions.some((action) => action.kind === 'unmonitor') ? html`<p class="cleanup-guidance">Monitoring unchanged.</p>` : nothing}`
                           : html`<ul class="cleanup-operations">

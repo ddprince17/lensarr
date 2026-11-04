@@ -1,3 +1,4 @@
+import type { TvNode } from '../models/tv-node';
 import type { Batch } from '../models/batch';
 import type { Candidate } from '../models/candidate';
 import type { CleanupState } from '../models/cleanup-state';
@@ -20,6 +21,7 @@ export class CleanupController extends FeatureController<CleanupState> {
   readonly batchListing: PagedListing<Batch>;
   readonly historyListing: PagedListing<Batch>;
   private reviewRequest?: AbortController;
+  readonly tvSelections = new Map<string, TvNode>();
   readonly keepListing: PagedListing<KeepRequest>;
 
   constructor(
@@ -46,6 +48,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       executionConfirmation: '',
       keepRequests: [],
       showBlocked: false,
+      browseTv: false,
       search: '',
       tab: 'candidates',
     });
@@ -101,7 +104,8 @@ export class CleanupController extends FeatureController<CleanupState> {
   private query() {
     return new URLSearchParams({
       search: this.state.search,
-      showBlocked: String(this.state.showBlocked),
+      showBlocked: String(this.state.showBlocked || this.state.browseTv),
+      kind: this.state.browseTv ? 'series' : '',
     });
   }
   async loadCandidates() {
@@ -129,21 +133,88 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   selectCandidate(candidate: Candidate, selected: boolean) {
-    if (!candidate.eligible) return;
+    if (!candidate.eligible && selected) return;
     const next = new Set(this.state.selected);
+    for (const key of next)
+      if (key === candidate.item.key || key.startsWith(candidate.item.key + '~tv~'))
+        next.delete(key);
     if (selected && next.size < this.selectionLimit) next.add(candidate.item.key);
-    if (!selected) next.delete(candidate.item.key);
     this.state.selected = next;
   }
 
   selectCandidatePage(selected: boolean) {
-    const next = new Set(this.state.selected);
     for (const candidate of this.candidatePage.items) {
       if (!candidate.eligible) continue;
-      if (!selected) next.delete(candidate.item.key);
-      else if (next.size < this.selectionLimit) next.add(candidate.item.key);
+      this.selectCandidate(candidate, selected);
+    }
+  }
+
+  get partialEpisodeCount() {
+    return [...this.state.selected]
+      .filter((key) => key.includes('~tv~'))
+      .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
+  }
+
+  tvSelected(key: string) {
+    const root = key.split('~tv~')[0];
+    const season = key.split(':').slice(0, -1).join(':');
+    return (
+      this.state.selected.has(key) ||
+      this.state.selected.has(root) ||
+      this.state.selected.has(season)
+    );
+  }
+
+  selectTv(node: TvNode, selected: boolean) {
+    this.tvSelections.set(node.key, node);
+    const next = new Set(this.state.selected);
+    const root = node.key.split('~tv~')[0];
+    const broad = next.delete(root);
+    for (const key of [...next]) {
+      const parent = this.tvSelections.get(key);
+      if (parent?.episodeKeys.includes(node.key) && key !== node.key) {
+        next.delete(key);
+        for (const child of parent.episodeKeys)
+          if (child !== node.key) {
+            next.add(child);
+            if (!this.tvSelections.has(child))
+              this.tvSelections.set(child, {
+                ...parent,
+                key: child,
+                episodeCount: 1,
+                episodeKeys: [child],
+                fingerprint: parent.episodeFingerprints[child],
+                assetKeys: parent.episodeAssets[child] || [],
+              });
+          }
+      }
+    }
+    if (selected) {
+      if (!node.complete || !node.eligible) return;
+      for (const child of node.episodeKeys) next.delete(child);
+      next.add(node.key);
+    } else {
+      next.delete(node.key);
+      for (const child of node.episodeKeys) next.delete(child);
+    }
+    const count = [...next]
+      .filter((key) => key.includes('~tv~'))
+      .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
+    if (count > 200 || next.size > this.selectionLimit) {
+      this.workspace.notify('Choose at most 200 finite episodes. This selection was not added.');
+      return;
     }
     this.state.selected = next;
+    if (broad)
+      this.workspace.notify(
+        'Whole-series selection cleared. Only your explicit finite selections remain.',
+      );
+  }
+
+  browseTv() {
+    this.state.browseTv = !this.state.browseTv;
+    this.listing.reset();
+    void this.loadCandidates();
   }
 
   public policyUpdate(key: keyof Policy, value: unknown) {
@@ -345,6 +416,11 @@ export class CleanupController extends FeatureController<CleanupState> {
       name: '',
       policy: this.state.policy,
       itemKeys: [...this.state.selected],
+      scopeFingerprints: Object.fromEntries(
+        [...this.state.selected]
+          .filter((key) => key.includes('~tv~'))
+          .map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
+      ),
     });
     this.batchListing.reset();
     await this.refreshBatches();

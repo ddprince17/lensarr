@@ -9,10 +9,12 @@ import { icon } from '../templates/icon';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
 import { date, number, size } from '../utils/formatting';
 import './listing-pagination';
+import './tv-hierarchy';
 import { ControllerView } from './controller-view';
 
 /** Review a bounded page of cleanup results while keeping an explicit cross-page selection. */
 export class CleanupCandidates extends ControllerView<CleanupController> {
+  private expandedRoots = new Set<string>();
   render() {
     const state = this.controller.state;
     const page = this.controller.candidatePage;
@@ -20,7 +22,9 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
     const selectedOnPage = page.items.filter((candidate) =>
       state.selected.has(candidate.item.key),
     ).length;
-    const outsidePage = state.selected.size - selectedOnPage;
+    const outsidePage = [...state.selected].filter(
+      (key) => !page.items.some((candidate) => candidate.item.key === key.split('~tv~')[0]),
+    ).length;
     const limitReached = state.selected.size >= this.controller.selectionLimit;
     return html`<section
       class="card cleanup-candidates"
@@ -38,6 +42,13 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
               this.controller.searchCandidates((event.target as HTMLInputElement).value)}
           />
         </div>
+        <button
+          class="button small"
+          aria-pressed=${state.browseTv}
+          @click=${() => this.controller.browseTv()}
+        >
+          Browse TV seasons and episodes
+        </button>
         ${checkbox('Show ineligible titles', state.showBlocked, (show) =>
           this.controller.showBlockedCandidates(show),
         )}
@@ -45,9 +56,14 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
           >${this.controller.listing.state.loading ? 'Updating…' : ''}</span
         >
       </div>
+      ${state.browseTv ? html`<p class="cleanup-guidance m-4">TV series are shown so you can explore old episodes even when the whole series is excluded. Whole-series and finite selections remain separate.</p>` : nothing}
       <div class="cleanup-selection">
         <div class="cleanup-selection-summary" aria-live="polite">
           <span>${number(state.selected.size)} of ${this.controller.selectionLimit} selected</span>
+          <div class="field-help">
+            ${this.controller.partialEpisodeCount} finite episodes selected · maximum 200. Whole
+            titles keep their separate scope.
+          </div>
           <div class="field-help">
             ${outsidePage ? `${number(outsidePage)} selected outside this page. ` : ''}${
               limitReached
@@ -143,60 +159,83 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
     const item = candidate.item;
     const selected = this.controller.state.selected.has(item.key);
     return html`<tr>
-      <td>
-        <input
-          type="checkbox"
-          aria-label=${`Select ${item.title}`}
-          ?disabled=${this.controller.listing.state.loading || !candidate.eligible || (limitReached && !selected)}
-          .checked=${live(selected)}
-          @change=${(event: Event) =>
-            this.controller.selectCandidate(candidate, (event.target as HTMLInputElement).checked)}
-        />
-      </td>
-      <td>
-        <button
-          type="button"
-          class="title-cell text-left border-0 bg-transparent p-0"
-          aria-label=${`View details for ${item.title}`}
-          @click=${() => this.controller.media.showMedia(item)}
-        >
-          <lens-poster title=${item.title} .src=${item.posterUrl ?? ''} compact></lens-poster>
-          <div>
-            <strong>${item.title}</strong>
-            <small
-              >${item.kind === 'movie' ? 'Movie' : 'TV series'} ·
-              ${candidate.eligible ? 'Eligible for review' : 'Excluded'}</small
-            >${
-              !candidate.eligible
-                ? html`<div class="candidate-reason">${candidate.reasons.join(' · ')}</div>`
-                : nothing
-            }
-            ${(candidate.warnings ?? []).map(
-              (warning) =>
-                html`<div class="candidate-warning">${icon('info')}<span>${warning}</span></div>`,
-            )}
-          </div>
-        </button>
-      </td>
-      <td>${date(item.lastPlayedAt)}</td>
-      <td>
-        ${number(item.recordedPlays)}${
-          item.nativeHistoryPlays
-            ? html`<small class="muted block"
-                >${item.plays} qualified · ${item.nativeHistoryPlays} native</small
-              >`
-            : nothing
-        }${
-          item.providerPlayCount != null
-            ? html`<small class="muted block">${item.providerPlayCount} provider counter</small>`
-            : nothing
-        }
-      </td>
-      <td>
-        ${watchHours(item.watchHours, item.watchTime)}${watchTimeDetails(item.watchTime, true)}
-      </td>
-      <td>${size(item.estimatedBytes)}</td>
-    </tr>`;
+        <td>
+          <input
+            type="checkbox"
+            aria-label=${`Select ${item.title}`}
+            ?disabled=${this.controller.listing.state.loading || !candidate.eligible || (limitReached && !selected)}
+            .checked=${live(selected)}
+            .indeterminate=${live(!selected && [...this.controller.state.selected].some((key) => key.startsWith(item.key + '~tv~')))}
+            @change=${(event: Event) =>
+              this.controller.selectCandidate(
+                candidate,
+                (event.target as HTMLInputElement).checked,
+              )}
+          />
+        </td>
+        <td>
+          <button
+            type="button"
+            class="title-cell text-left border-0 bg-transparent p-0"
+            aria-label=${`View details for ${item.title}`}
+            @click=${() => this.controller.media.showMedia(item)}
+          >
+            <lens-poster title=${item.title} .src=${item.posterUrl ?? ''} compact></lens-poster>
+            <div>
+              <strong>${item.title}</strong>
+              <small
+                >${item.kind === 'movie' ? 'Movie' : 'TV series'} ·
+                ${candidate.eligible ? 'Eligible for review' : 'Excluded'}</small
+              >${
+                !candidate.eligible
+                  ? html`<div class="candidate-reason">${candidate.reasons.join(' · ')}</div>`
+                  : nothing
+              }
+              ${(candidate.warnings ?? []).map(
+                (warning) =>
+                  html`<div class="candidate-warning">${icon('info')}<span>${warning}</span></div>`,
+              )}
+            </div>
+          </button>
+        </td>
+        <td>${date(item.lastPlayedAt)}</td>
+        <td>
+          ${number(item.recordedPlays)}${
+            item.nativeHistoryPlays
+              ? html`<small class="muted block"
+                  >${item.plays} qualified · ${item.nativeHistoryPlays} native</small
+                >`
+              : nothing
+          }${
+            item.providerPlayCount != null
+              ? html`<small class="muted block">${item.providerPlayCount} provider counter</small>`
+              : nothing
+          }
+        </td>
+        <td>
+          ${watchHours(item.watchHours, item.watchTime)}${watchTimeDetails(item.watchTime, true)}
+        </td>
+        <td>${size(item.estimatedBytes)}</td>
+      </tr>
+      ${
+        item.kind === 'series'
+          ? html`<tr class="tv-detail-row">
+              <td colspan="6">
+                <details
+                  @toggle=${(event: Event) => {
+                    if ((event.currentTarget as HTMLDetailsElement).open) {
+                      this.expandedRoots.add(item.key);
+                      this.requestUpdate();
+                    }
+                  }}
+                >
+                  <summary>Explore seasons and episodes for ${item.title}</summary>
+                  ${this.expandedRoots.has(item.key) ? html`<tv-hierarchy .workspace=${this.workspace} .root=${item} .cleanup=${this.controller} .candidate=${candidate} .revision=${this.revision}></tv-hierarchy>` : nothing}
+                </details>
+              </td>
+            </tr>`
+          : nothing
+      }`;
   }
 }
 customElements.define('cleanup-candidates', CleanupCandidates);

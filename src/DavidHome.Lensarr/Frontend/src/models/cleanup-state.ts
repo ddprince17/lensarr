@@ -22,6 +22,7 @@ export interface CleanupState {
   executionConfirmation: string;
   keepRequests: KeepRequest[];
   showBlocked: boolean;
+  browseTv: boolean;
   search: string;
   tab: string;
 }

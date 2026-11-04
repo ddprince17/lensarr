@@ -6,4 +6,4 @@ namespace DavidHome.Lensarr.Integrations.Plex;
 internal sealed record PlexLibrary(
     [property: JsonConverter(typeof(ProviderIdentifierConverter))] string Key,
     string? Title = null,
-    string? Type = null);
+    string? Type = null, string? Uuid = null);

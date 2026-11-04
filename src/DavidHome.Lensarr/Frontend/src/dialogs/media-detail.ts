@@ -38,6 +38,7 @@ export class MediaDetail extends ControllerView<MediaController> {
           </div>
         </div>
       </div>
+      ${m.kind === 'series' ? html`<tv-hierarchy .workspace=${this.workspace} .root=${m} .revision=${this.revision}></tv-hierarchy>` : nothing}
       <div class="report-section">
         <div class="form-grid">
           <div class="field">
@@ -88,7 +89,9 @@ export class MediaDetail extends ControllerView<MediaController> {
                                 ${this.controller.listing.state.items.map(
                                   (w) =>
                                     html`<tr>
-                                      <td>${w.name}</td>
+                                      <td>
+                                        ${m.kind === 'series' ? html`<button class="button small" aria-label=${`View episodes watched by ${w.name}`} @click=${() => void this.querySelector<import('../components/tv-hierarchy').TvHierarchy>('tv-hierarchy')?.viewPerson(w.id, w.name)}>${w.name}</button>` : w.name}
+                                      </td>
                                       <td>${number(w.recordedPlays)}</td>
                                       <td>
                                         ${w.plays} qualified · ${w.nativeHistoryPlays}
