@@ -130,10 +130,21 @@ module.exports = async function verifyPeople(page, artifactPath) {
     await expect(dialog.getByLabel('Activity period', { exact: true })).toHaveValue('');
     await expect(dialog.locator('tbody tr').first()).toContainText('Season 2 · Episode 3');
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const factsFit = async () => {
+      expect(await dialog.locator('tbody tr').first().locator('td').evaluateAll(cells => cells.every(cell => {
+        const bounds = cell.getBoundingClientRect();
+        const container = cell.closest('.table-wrap').getBoundingClientRect();
+        return bounds.left >= container.left && bounds.right <= container.right && cell.scrollWidth <= cell.clientWidth;
+      }))).toBe(true);
+    };
+    await factsFit();
+    await expect(dialog.locator('tbody tr').first().locator('[data-label="Platform"]')).toContainText('Plex');
+    await expect(dialog.locator('tbody tr').first().locator('[data-label="Watch time"]')).toContainText('hrs');
     await page.screenshot({ path: path.join(artifactPath, 'people-watch-history-mobile.png') });
     await dialog.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(dialog.locator('tbody tr')).toHaveCount(1);
     await expect(dialog.locator('tbody tr')).toContainText('2023');
+    await factsFit();
     await page.screenshot({ path: path.join(artifactPath, 'people-watch-history-2023-mobile.png') });
     await dialog.getByRole('button', { name: 'Sources & calculations', exact: true }).click();
     await expect(dialog.locator('.watch-source')).toHaveCount(2);

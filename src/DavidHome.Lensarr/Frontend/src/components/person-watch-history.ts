@@ -31,11 +31,15 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
           ${item.progressPercent == null ? 'Progress not reported' : `Reported progress: ${number(item.progressPercent)}%`}
         </div>
       </td>
-      <td>${dateTime(item.startedAt)}</td>
-      <td>
-        ${titleCase(item.mediaServer)}${item.provider !== item.mediaServer ? html`<div class="muted text-xs">via ${titleCase(item.provider)}</div>` : nothing}
+      <td data-label="When"><div>${dateTime(item.startedAt)}</div></td>
+      <td data-label="Platform">
+        <div>
+          ${titleCase(item.mediaServer)}${item.provider !== item.mediaServer ? html`<div class="muted text-xs">via ${titleCase(item.provider)}</div>` : nothing}
+        </div>
       </td>
-      <td>${watchHours(item.watchTime.hours, item.watchTime, ' hrs')}</td>
+      <td data-label="Watch time">
+        <div>${watchHours(item.watchTime.hours, item.watchTime, ' hrs')}</div>
+      </td>
     </tr>`;
   }
   private rows() {
