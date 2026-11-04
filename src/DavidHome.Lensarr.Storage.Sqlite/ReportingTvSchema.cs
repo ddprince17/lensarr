@@ -5,8 +5,8 @@ internal static class ReportingTvSchema
     internal const string Sql = """
         CREATE INDEX IF NOT EXISTS reporting_daily_scope ON reporting_daily(server,item,day);
         CREATE INDEX IF NOT EXISTS reporting_events_scope ON reporting_events(server,item,day,started);
-        CREATE TABLE IF NOT EXISTS reporting_tv_state(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL);
-        INSERT OR IGNORE INTO reporting_tv_state VALUES(1,0);
+        CREATE TABLE IF NOT EXISTS reporting_tv_state(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,ready INTEGER NOT NULL);
+        INSERT OR IGNORE INTO reporting_tv_state(id,revision,ready) VALUES(1,0,0);
         CREATE TABLE IF NOT EXISTS reporting_tv_sources(
           id TEXT PRIMARY KEY,root TEXT NOT NULL,connection TEXT NOT NULL,external TEXT NOT NULL,library TEXT NOT NULL,
           season INTEGER NOT NULL,episode INTEGER NOT NULL,member TEXT NOT NULL,json TEXT NOT NULL,

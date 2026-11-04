@@ -11,6 +11,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     internal async Task RebuildAsync(CancellationToken ct)
     {
+        await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_state SET ready=0 WHERE id=1", ct).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_titles; DELETE FROM reporting_posters; DELETE FROM reporting_assets; DELETE FROM reporting_protections;
             DELETE FROM reporting_events; DELETE FROM reporting_daily; DELETE FROM reporting_totals; DELETE FROM reporting_history; DELETE FROM reporting_history_people;
