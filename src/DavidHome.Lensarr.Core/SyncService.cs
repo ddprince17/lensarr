@@ -256,7 +256,23 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
         changes.AddRange(snapshot.Events.Select(ModelJson.Change));
         changes.AddRange(snapshot.Counters.Select(ModelJson.Change));
-        changes.AddRange(snapshot.Requests.Select(ModelJson.Change));
+        foreach (var request in snapshot.Requests)
+        {
+            if (c.Kind == ProviderKind.Seerr && (string.IsNullOrWhiteSpace(request.ExternalUserId) || string.IsNullOrWhiteSpace(request.RequesterName)))
+            {
+                var previous = await _store.ReadAsync<MediaRequest>(request.Id, ct).ConfigureAwait(false);
+                if (previous is not null && previous.ConnectionId == c.Id && request.ConnectionId == c.Id &&
+                    previous.ExternalId == request.ExternalId && SameRequestMedia(previous, request) &&
+                    (string.IsNullOrWhiteSpace(request.ExternalUserId) || request.ExternalUserId == previous.ExternalUserId))
+                {
+                    // An omitted/deleted account cannot erase the requester observed on this exact request.
+                    // A different supplied account or media identity must never inherit that attribution.
+                    request.ExternalUserId = string.IsNullOrWhiteSpace(request.ExternalUserId) ? previous.ExternalUserId : request.ExternalUserId;
+                    request.RequesterName = string.IsNullOrWhiteSpace(request.RequesterName) ? previous.RequesterName : request.RequesterName;
+                }
+            }
+            changes.Add(ModelJson.Change(request));
+        }
         if (snapshot.WatchTime is not null)
         {
             changes.Add(ModelJson.Change(snapshot.WatchTime));
@@ -316,6 +332,12 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return completed;
     }
+
+    private static bool SameRequestMedia(MediaRequest previous, MediaRequest current) => previous.Kind == current.Kind &&
+        (string.IsNullOrWhiteSpace(previous.TmdbId) || string.IsNullOrWhiteSpace(current.TmdbId) || previous.TmdbId == current.TmdbId) &&
+        (string.IsNullOrWhiteSpace(previous.TvdbId) || string.IsNullOrWhiteSpace(current.TvdbId) || previous.TvdbId == current.TvdbId) &&
+        (!string.IsNullOrWhiteSpace(previous.TmdbId) && previous.TmdbId == current.TmdbId ||
+            !string.IsNullOrWhiteSpace(previous.TvdbId) && previous.TvdbId == current.TvdbId);
 
     private async Task<string?> IdentityIssueAsync(Connection c, ProbeResult? probe, CancellationToken ct)
     {

@@ -17,6 +17,7 @@ import type { Session } from '../models/session';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { WorkspaceStatus } from '../models/workspace-status';
 import { WorkspaceService } from '../services/workspace-service';
+import { requesterPerson } from '../services/requester-person';
 import { LightDomElement } from './light-dom-element';
 import './register-elements';
 
@@ -509,6 +510,14 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
         content = html`<media-detail
           .controller=${this.media}
           .revision=${revision}
+          @requester-person=${(event: CustomEvent<string>) => {
+            const epoch = this.modalEpoch;
+            void this.run(async () => {
+              const person = await requesterPerson(event.detail);
+              if (epoch === this.modalEpoch && this.modal === 'media')
+                await this.people.showActivity(person);
+            });
+          }}
         ></media-detail>`;
         break;
       case 'keep':

@@ -1,5 +1,6 @@
 import '../components/listing-pagination';
 import '../components/media-source-files';
+import '../components/media-requesters';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
@@ -112,6 +113,7 @@ export class MediaDetail extends ControllerView<MediaController> {
                   .revision=${this.revision}
                 ></listing-pagination>
               </section>
+              <media-requesters .titleKey=${m.key}></media-requesters>
               <div class="report-section">
                 <h3>Catalog sources</h3>
                 ${m.sources.map(
