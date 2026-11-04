@@ -136,6 +136,29 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 await RefreshPartitionAsync(partition.Server, partition.Item, ct, changes.ForcePartitions.Contains(partition)).ConfigureAwait(false);
             }
         }
+        if (changes.TvChanged)
+        {
+            string[]? roots = null;
+            if (!changes.AllTitles && !changes.AllEvents && !changes.Usage && !changes.Accounts)
+            {
+                var selected = changes.TitleIds.ToHashSet();
+                foreach (var partition in changes.Partitions.Concat(changes.TvItems))
+                {
+                    selected.UnionWith(await ReportingDb.KeysAsync(connection, transaction,
+                        "SELECT title FROM reporting_items WHERE connection=$connection AND external=$external", ct,
+                        ("$connection", partition.Server), ("$external", partition.Item)).ConfigureAwait(false));
+                }
+                selected.UnionWith(await ReportingDb.KeysAsync(connection, transaction,
+                    "SELECT DISTINCT c.title FROM reporting_counters c WHERE c.id IN (SELECT value FROM json_each($ids)) AND c.title IS NOT NULL", ct,
+                    ("$ids", JsonSerializer.Serialize(changes.CounterIds))).ConfigureAwait(false));
+                roots = selected.ToArray();
+            }
+            if (roots is null || roots.Length > 0)
+            {
+                await ReportingTvCatalog.RefreshFactsAsync(connection, transaction, roots, ct).ConfigureAwait(false);
+            }
+            await ReportingTvCatalog.AdvanceAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task AddAccountPartitionsAsync(HashSet<(string Server, string Item)> partitions, CancellationToken ct)
@@ -241,6 +264,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             DELETE FROM reporting_assets WHERE title=$id;
             DELETE FROM reporting_protections WHERE title=$id;
             """, ct, ("$id", key)).ConfigureAwait(false);
+        await ReportingTvCatalog.RemoveAsync(connection, transaction, key, ct).ConfigureAwait(false);
         var identities = await ReportingDb.ReadAsync<ContentIdentity>(connection, transaction,
             "SELECT json FROM documents WHERE type='ContentIdentity' AND id=$id", ct, ("$id", key)).ConfigureAwait(false);
         if (identities.Length == 0)
@@ -259,6 +283,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             return;
         }
 
+        await ReportingTvCatalog.RefreshAsync(connection, transaction, item, sources, connections, ct).ConfigureAwait(false);
         var connectionMap = connections.ToDictionary(c => c.Id);
         var sets = TitleAssetIdentity.SourceSets(item, connectionMap).Values.ToArray();
         var overlaps = sets.Any(a => sets.Any(b => a.Overlaps(b) && !a.SetEquals(b)));

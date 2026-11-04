@@ -50,25 +50,7 @@ public sealed class TvHierarchyController(ITvHierarchyQueries hierarchy, IPlayba
 
     private IActionResult Page(CursorPage<TvHierarchyNode> page) => Ok(new
     {
-        items = page.Items.Select(node => new
-        {
-            node.Key,
-            node.SeasonNumber,
-            node.EpisodeNumber,
-            node.EpisodeCount,
-            node.Complete,
-            node.SourceItemIds,
-            node.EpisodeKeys,
-            assetKeys = IsAdministrator ? node.AssetKeys : [],
-            sourceLabels = IsAdministrator ? node.SourceLabels : [],
-            episodeFingerprints = IsAdministrator ? node.EpisodeFingerprints : [],
-            episodeAssets = IsAdministrator ? node.EpisodeAssets : [],
-            fingerprint = IsAdministrator ? node.Candidate.Metrics.Item.Fingerprint : "",
-            item = ApiResponseMapping.TitleDto(node.Candidate.Metrics, IsAdministrator),
-            node.Candidate.Eligible,
-            node.Candidate.Reasons,
-            node.Candidate.Warnings
-        }),
+        items = page.Items.Select(node => TvResponseMapping.Node(node, IsAdministrator)),
         page.HasMore,
         page.NextCursor,
         page.PageSize

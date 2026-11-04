@@ -353,7 +353,7 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
     private static string ActivityPredicate(ListingCursor cursor, SqliteCommand command) => cursor.Predicate(command)
         .Replace("started", "e.started", StringComparison.Ordinal).Replace("id", "e.id", StringComparison.Ordinal);
 
-    private static WatchTimeMetrics EventWatch(SqliteDataReader reader)
+    internal static WatchTimeMetrics EventWatch(SqliteDataReader reader)
     {
         var known = ReportingMetrics.Hours(reader, "known");
         var runtime = ReportingMetrics.Hours(reader, "runtime");

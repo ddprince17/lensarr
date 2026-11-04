@@ -22,4 +22,21 @@ public interface ITvBrowseQueries
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>Complete finite membership and current eligibility; stale or unknown scopes are rejected.</returns>
     Task<TvScopeReview> ReviewAsync(string rootKey, string scopeKey, string revision, CleanupPolicy policy, CancellationToken ct);
+
+    /// <summary>Reads one bounded page of current source-copy choices without certifying membership.</summary>
+    /// <param name="rootKey">The canonical series identity.</param>
+    /// <param name="scopeKey">The current indexed season or episode scope.</param>
+    /// <param name="request">Search and bounded page controls.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>Actual source choices without file inventories or proof fields.</returns>
+    Task<CursorPage<TvSourceChoice>> SourcesAsync(string rootKey, string scopeKey, ListingRequest request, CancellationToken ct);
+
+    /// <summary>Pages one authorized person's selected events intersected with current exact scope membership.</summary>
+    /// <param name="rootKey">The canonical series identity.</param>
+    /// <param name="scopeKey">The current indexed season or episode scope.</param>
+    /// <param name="personId">The person authorized by the HTTP boundary.</param>
+    /// <param name="request">Period, optional source copy and bounded page controls.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>Only the requested person's selected playback records for this scope.</returns>
+    Task<CursorPage<PersonWatchActivity>> ActivityAsync(string rootKey, string scopeKey, string personId, ListingRequest request, CancellationToken ct);
 }

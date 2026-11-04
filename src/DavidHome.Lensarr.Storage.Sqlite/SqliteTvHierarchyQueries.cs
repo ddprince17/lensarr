@@ -23,6 +23,16 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
     /// <inheritdoc />
     public async Task<CursorPage<TvHierarchyNode>> ReadAsync(string titleKey, int? season, bool episodes, ListingRequest request, CleanupPolicy? policy, CancellationToken ct)
     {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReadPageAsync(connection, transaction, titleKey, season, episodes, request, policy, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<CursorPage<TvHierarchyNode>> ReadPageAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string titleKey, int? season, bool episodes, ListingRequest request, CleanupPolicy? policy, CancellationToken ct, string? exactNode = null)
+    {
         if (policy is not null)
         {
             CleanupService.Validate(policy);
@@ -33,10 +43,6 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         }
         var scope = "tv:" + titleKey + ":" + episodes + ":" + season + JsonSerializer.Serialize(policy, ModelJson.Options);
         var cursor = new ListingCursor(request, scope, [new("season"), new("episode"), new("node")]);
-        await using var connection = new SqliteConnection(connectionString);
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
-        await using var transaction = connection.BeginTransaction(deferred: true);
         var root = (await ReportingDb.ReadAsync<CatalogTitle>(connection, transaction,
             "SELECT json FROM reporting_titles WHERE id=$id AND kind='series'", ct, ("$id", titleKey)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Series not found.", 404);
@@ -56,11 +62,12 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
             SELECT season,-1 episode,cast(season AS TEXT) node,count(*) copies,count(DISTINCT member) episodes,
               max(instr(upper(json_extract(json,'$.title')),$search)>0) matches FROM children GROUP BY season
             """) + $"""
-            ) SELECT *,{cursor.Columns} FROM groups WHERE {cursor.Predicate(command)}
+            ) SELECT *,{cursor.Columns} FROM groups WHERE {cursor.Predicate(command)} AND ($exact IS NULL OR node=$exact)
               AND ($search='' OR matches OR instr(upper(CASE WHEN season=0 THEN 'Specials' WHEN season<0 THEN 'Season not provided' ELSE 'Season '||season END),$search)>0)
             ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
+        command.Parameters.AddWithValue("$exact", (object?)exactNode ?? DBNull.Value);
         command.Parameters.AddWithValue("$root", titleKey);
         command.Parameters.AddWithValue("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? []));
         command.Parameters.AddWithValue("$season", season ?? -1);
@@ -89,11 +96,9 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
             var bounded = group.Copies <= 200 && group.Count <= 200;
             var known = group.Season >= 0 && selected.All(leaf => leaf.EpisodeNumber is > 0);
             var closure = await ReportingDb.ReadAsync<SourceItem>(connection, transaction, """
-                SELECT DISTINCT s.json FROM reporting_items i JOIN documents s ON s.type='SourceItem' AND s.id=i.id,json_each(s.json,'$.files') f
-                WHERE i.title=$root AND json_extract(s.json,'$.available')=1 AND EXISTS(
-                  SELECT 1 FROM json_each($selected) member,json_each(member.value,'$.files') chosen
-                  WHERE replace(json_extract(chosen.value,'$.path'),'\','/')=replace(json_extract(f.value,'$.path'),'\','/')) LIMIT 401
-                """, ct, ("$root", titleKey), ("$selected", JsonSerializer.Serialize(selected, ModelJson.Options))).ConfigureAwait(false);
+                SELECT DISTINCT s.json FROM json_each($selected) p JOIN reporting_tv_files f ON f.root=$root AND f.path=p.value
+                JOIN documents s ON s.type='SourceItem' AND s.id=f.source WHERE json_extract(s.json,'$.available')=1 LIMIT 401
+                """, ct, ("$root", titleKey), ("$selected", JsonSerializer.Serialize(selected.SelectMany(source => source.Files).Select(file => file.Path.Replace('\\', '/')).Distinct()))).ConfigureAwait(false);
             var roots = root.Sources.Where(source => policy?.LibraryIds is not { Length: > 0 } || policy.LibraryIds.Contains(source.ConnectionId + ":" + source.LibraryId)).ToArray();
             var catalog = root with { Leaves = selected.Concat(closure).DistinctBy(leaf => leaf.Id).ToArray() };
             var item = known && bounded ? CleanupScopes.Build(catalog, roots, selected, connections,
@@ -112,13 +117,14 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
                     AssetKeys = [],
                     EpisodeCount = group.Count
                 };
+            var children = known && bounded ? selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)).Select(member =>
+                CleanupScopes.Build(catalog, roots, member.ToArray(), connections, CleanupScopeKind.Episode, member.Key.SeasonNumber, member.Key.EpisodeNumber)).ToArray() : [];
             if (!episodes && policy is not null && known && bounded)
             {
                 var blocked = new List<string>();
                 foreach (var member in selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)))
                 {
-                    var child = CleanupScopes.Build(catalog, roots, member.ToArray(), connections, CleanupScopeKind.Episode,
-                        member.Key.SeasonNumber, member.Key.EpisodeNumber);
+                    var child = children.Single(child => child.SeasonNumber == member.Key.SeasonNumber && child.EpisodeNumber == member.Key.EpisodeNumber);
                     child = child with { ScopeReasons = child.ScopeReasons.Where(reason => !reason.StartsWith("A selected file also", StringComparison.Ordinal)).ToArray() };
                     var facts = await MetricsAsync(connection, transaction, member.ToArray(), child, request, cursor, ct).ConfigureAwait(false);
                     var decision = CleanupService.Assess(facts, connections, protections, settings, policy, keeps, cursor.AsOf, duplicates, uncertain);
@@ -145,12 +151,8 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
                 Complete = bounded && known && closure.Length <= 400,
                 SourceItemIds = bounded ? selected.Select(leaf => leaf.Id).Order().ToArray() : [],
                 EpisodeKeys = bounded && known ? selected.Select(leaf => CleanupScopes.Key(titleKey, leaf.SeasonNumber!.Value, leaf.EpisodeNumber!.Value)).Distinct().Order().ToArray() : [],
-                EpisodeFingerprints = bounded && known ? selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)).Select(group =>
-                    CleanupScopes.Build(catalog, roots, group.ToArray(), connections, CleanupScopeKind.Episode, group.Key.SeasonNumber, group.Key.EpisodeNumber))
-                    .ToDictionary(child => child.Key, child => child.Fingerprint) : [],
-                EpisodeAssets = bounded && known ? selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)).Select(group =>
-                    CleanupScopes.Build(catalog, roots, group.ToArray(), connections, CleanupScopeKind.Episode, group.Key.SeasonNumber, group.Key.EpisodeNumber))
-                    .ToDictionary(child => child.Key, child => child.AssetKeys) : [],
+                EpisodeFingerprints = children.ToDictionary(child => child.Key, child => child.Fingerprint),
+                EpisodeAssets = children.ToDictionary(child => child.Key, child => child.AssetKeys),
                 AssetKeys = item.AssetKeys,
                 SourceLabels = connections.Where(connection => roots.Any(source => source.ConnectionId == connection.Id))
                     .ToDictionary(connection => connection.Id, connection => connection.Name),
@@ -185,7 +187,7 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
     {
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = "WITH chosen AS (SELECT json_extract(value,'$.connectionId') connection,json_extract(value,'$.externalId') external FROM json_each($sources))," +
-            ReportingSql.ScopedPeriod(" AND EXISTS(SELECT 1 FROM chosen c WHERE c.connection=server AND c.external=item)") + """
+            ReportingTvMetrics.SourcePeriod + """
             , counters AS (
               SELECT sum(json_extract(u.json,'$.playCount')) provider,max(julianday(json_extract(u.json,'$.lastPlayedAt'))) last,
                 max(json_extract(u.json,'$.hasResumePosition')) resume FROM documents u JOIN chosen c
@@ -198,7 +200,7 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
               max(coalesce((SELECT last FROM history),-1e100),coalesce((SELECT last FROM counters),-1e100)) last FROM period
             """;
         cursor.AddPeriod(command, request);
-        command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sources, ModelJson.Options));
+        command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(sources.Select(source => new { connectionId = source.ConnectionId, externalId = source.ExternalId })));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
         return new TitleMetrics
