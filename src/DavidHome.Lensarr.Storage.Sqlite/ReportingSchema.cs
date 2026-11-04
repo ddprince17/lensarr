@@ -67,6 +67,8 @@ internal static class ReportingSchema
         CREATE INDEX IF NOT EXISTS reporting_events_partition ON reporting_events(server,item);
         CREATE INDEX IF NOT EXISTS reporting_events_day ON reporting_events(day,started,person,title);
         CREATE INDEX IF NOT EXISTS reporting_events_person ON reporting_events(person,started DESC,id);
+        CREATE INDEX IF NOT EXISTS reporting_events_person_title ON reporting_events(person,title,started DESC,id);
+        CREATE INDEX IF NOT EXISTS reporting_events_person_item ON reporting_events(person,server,item,started DESC,id);
         CREATE INDEX IF NOT EXISTS reporting_events_title ON reporting_events(title,started DESC,id);
         CREATE INDEX IF NOT EXISTS reporting_events_provider ON reporting_events(connection,server,started);
         CREATE INDEX IF NOT EXISTS reporting_events_measured ON reporting_events(title,started)
@@ -134,12 +136,10 @@ internal static class ReportingSchema
           AND NOT EXISTS(SELECT 1 FROM rich r WHERE (NOT $jellyfin OR r.active>=0) AND
             (r.user=o.user OR (NOT $jellyfin AND r.viewer=o.viewer)) AND o.started<=r.overlap_end+90.0/86400 AND r.started<=o.overlap_end+90.0/86400)
         ), native AS (
-          SELECT n.* FROM raw n WHERE n.evidence='nativeHistory' AND
-            ($jellyfin OR NOT EXISTS(SELECT 1 FROM authority) OR EXISTS(SELECT 1 FROM rejected) OR n.started<julianday((SELECT json_extract(json,'$.detailedHistoryFrom') FROM authority)) OR
-             n.started>julianday((SELECT json_extract(json,'$.lastSuccessfulSync') FROM authority)))
-          AND (NOT $jellyfin AND NOT EXISTS(SELECT 1 FROM rejected) OR NOT EXISTS(SELECT 1 FROM rich r WHERE (NOT $jellyfin OR r.active>=0) AND
+          SELECT n.* FROM raw n WHERE n.evidence='nativeHistory'
+          AND NOT EXISTS(SELECT 1 FROM rich r WHERE (NOT $jellyfin OR r.active>=0) AND
             (r.user=n.user OR (NOT $jellyfin AND r.viewer=n.viewer)) AND
-            n.started<=r.overlap_end+90.0/86400 AND r.started<=n.overlap_end+90.0/86400))
+            n.started<=r.overlap_end+90.0/86400 AND r.started<=n.overlap_end+90.0/86400)
           AND NOT EXISTS(SELECT 1 FROM observed o WHERE (NOT $jellyfin OR o.active>=0) AND
             (o.user=n.user OR (NOT $jellyfin AND o.viewer=n.viewer)) AND n.started<=o.overlap_end+90.0/86400 AND o.started<=n.overlap_end+90.0/86400)
         ), ranked AS (

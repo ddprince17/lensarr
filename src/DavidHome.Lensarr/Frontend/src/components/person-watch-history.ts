@@ -4,7 +4,8 @@ import type { PersonWatchActivity } from '../models/person-watch-activity';
 import type { PeopleController } from '../controllers/people-controller';
 import { watchHours } from '../templates/watch-hours';
 import './listing-pagination';
-import { dateTime, titleCase } from '../utils/formatting';
+import { dateTime, number, titleCase } from '../utils/formatting';
+import { episodeLabel } from '../utils/episode-label';
 
 export class PersonWatchHistory extends ControllerView<PeopleController> {
   private entry(item: PersonWatchActivity) {
@@ -18,13 +19,27 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
       <td>
         <strong>${item.title}</strong
         >${item.seriesTitle ? html`<div class="muted text-xs">${item.seriesTitle}</div>` : nothing}
+        ${
+          item.kind === 'episode'
+            ? html`<div class="muted text-xs">
+                ${episodeLabel(item.seasonNumber, item.episodeNumber)}
+              </div>`
+            : nothing
+        }
         <div class="muted text-xs">${evidence}</div>
+        <div class="muted text-xs">
+          ${item.progressPercent == null ? 'Progress not reported' : `Reported progress: ${number(item.progressPercent)}%`}
+        </div>
       </td>
-      <td>${dateTime(item.startedAt)}</td>
-      <td>
-        ${titleCase(item.mediaServer)}${item.provider !== item.mediaServer ? html`<div class="muted text-xs">via ${titleCase(item.provider)}</div>` : nothing}
+      <td data-label="When"><div>${dateTime(item.startedAt)}</div></td>
+      <td data-label="Platform">
+        <div>
+          ${titleCase(item.mediaServer)}${item.provider !== item.mediaServer ? html`<div class="muted text-xs">via ${titleCase(item.provider)}</div>` : nothing}
+        </div>
       </td>
-      <td>${watchHours(item.watchTime.hours, item.watchTime, ' hrs')}</td>
+      <td data-label="Watch time">
+        <div>${watchHours(item.watchTime.hours, item.watchTime, ' hrs')}</div>
+      </td>
     </tr>`;
   }
   private rows() {
@@ -37,7 +52,7 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
         separate server dashboard total.
       </p>`;
     return html`<div class="table-wrap">
-      <table class="watch-history-table" aria-label="Recent watches">
+      <table class="watch-history-table" aria-label="Watch history">
         <thead>
           <tr>
             <th>Title</th>
@@ -57,12 +72,12 @@ export class PersonWatchHistory extends ControllerView<PeopleController> {
     const history = s.activityReport?.activity;
     if (!history) return nothing;
     return html`<section
-      aria-label="Recent watches"
+      aria-label="Watch history"
       aria-busy=${this.controller.activityListing.state.loading}
     >
       <p class="field-help">
-        Selected playback records are shown below. Server-wide totals and provider counters cannot
-        identify individual watches.
+        Recorded watches are shown newest first. Use Next to browse older watches. Server-wide
+        totals and provider counters cannot identify individual watches.
       </p>
       ${this.rows()}
       <listing-pagination

@@ -88,10 +88,10 @@ public sealed class WatchTimeEstimationTests
             Events = [.. snapshot.Events, movie with { Id = "detailed", ConnectionId = "tautulli", ExternalUserId = "42", Evidence = EvidenceKind.DetailedSession, ActiveSeconds = 1800 }]
         };
         var rich = WatchTimeService.Calculate(snapshot, AnalyticsService.SelectEvents(snapshot), Now);
-        Assert.AreEqual(0.5d, rich.Hours);
+        Assert.AreEqual(1d, rich.Hours);
         Assert.AreEqual(0.5d, rich.KnownHours);
-        Assert.IsNull(rich.EstimatedHours);
-        Assert.AreEqual(0, rich.EstimatedPlays);
+        Assert.AreEqual(0.5d, rich.EstimatedHours, "The unmatched episode remains available after the movie's estimate is replaced.");
+        Assert.AreEqual(1, rich.EstimatedPlays);
     }
 
     [TestMethod]

@@ -24,16 +24,30 @@ export class PersonActivityDetail extends ControllerView<PeopleController> {
         <div>
           <h3>${person.name}</h3>
           <p class="field-help">
-            ${this.workspace.days ? `Last ${this.workspace.days} days` : 'All recorded history'} ·
-            Combined linked accounts
+            ${s.activityDays ? `Last ${s.activityDays} days` : 'All recorded history'} · Combined
+            linked accounts
           </p>
+          <label class="field-help">
+            Activity period
+            <select
+              aria-label="Activity period"
+              .value=${s.activityDays}
+              @change=${(event: Event) =>
+                this.controller.changeActivityPeriod((event.target as HTMLSelectElement).value)}
+            >
+              <option value="">All recorded history</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="365">Last year</option>
+            </select>
+          </label>
         </div>
       </div>
       ${personMetrics(person)}
       <div class="person-duration-summary">${watchTimeSummary(person.watchTime)}</div>
       <div class="person-activity-tabs" role="group" aria-label="Activity sections">
         ${[
-          ['history', 'Recent watches'],
+          ['history', 'Watch history'],
           ['sources', 'Sources & calculations'],
           ['accounts', 'Linked accounts'],
         ].map(

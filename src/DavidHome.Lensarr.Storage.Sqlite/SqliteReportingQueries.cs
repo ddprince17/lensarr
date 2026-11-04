@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 namespace DavidHome.Lensarr.Storage.Sqlite;
 
 /// <summary>Indexed, bounded reporting reads. No listing loads a complete document snapshot.</summary>
-public sealed class SqliteReportingQueries : IReportingQueries
+public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQueries
 {
     private readonly string connectionString;
 
@@ -97,33 +97,67 @@ public sealed class SqliteReportingQueries : IReportingQueries
     }
 
     /// <inheritdoc />
-    public async Task<CursorPage<PersonWatchActivity>> ActivityAsync(string personId, ListingRequest request, CancellationToken cancellationToken = default)
+    public Task<CursorPage<PersonWatchActivity>> ActivityAsync(string personId, ListingRequest request, CancellationToken cancellationToken = default) =>
+        ReadActivityAsync(personId, request, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<CursorPage<PersonWatchActivity>> ActivityForSourcesAsync(string personId, ListingRequest request, string[] sourceItemIds,
+        CancellationToken cancellationToken = default)
     {
-        var cursor = new ListingCursor(request, "activity:" + personId, [new("started", true), new("id")]);
+        ArgumentNullException.ThrowIfNull(sourceItemIds);
+        if (sourceItemIds.Length is < 1 or > 200 || string.IsNullOrWhiteSpace(request.TitleKey) ||
+            sourceItemIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 300))
+        {
+            throw new ReportingException("Choose a title and between 1 and 200 exact episode sources.");
+        }
+        return ReadActivityAsync(personId, request, sourceItemIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), cancellationToken);
+    }
+
+    private async Task<CursorPage<PersonWatchActivity>> ReadActivityAsync(string personId, ListingRequest request, string[]? sourceItemIds,
+        CancellationToken cancellationToken)
+    {
+        var scope = "activity:" + personId + (sourceItemIds is null ? "" : ":" + JsonSerializer.Serialize(sourceItemIds));
+        var cursor = new ListingCursor(request, scope, [new("started", true), new("id")]);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, null, "");
+        var sourceFilter = await ReportingActivityScope.PredicateAsync(connection, command, request, sourceItemIds, cancellationToken).ConfigureAwait(false);
         command.CommandText = $"""
             SELECT e.*,e.started AS seek0,e.id AS seek1,
               s.json source,t.json title_json,json_extract(c.json,'$.kind') provider,json_extract(m.json,'$.kind') media_server
             FROM reporting_events e LEFT JOIN documents s ON s.type='SourceItem' AND json_extract(s.json,'$.connectionId')=e.server AND json_extract(s.json,'$.externalId')=e.item
             LEFT JOIN reporting_titles t ON t.id=e.title JOIN documents c ON c.type='Connection' AND c.id=e.connection
             JOIN documents m ON m.type='Connection' AND m.id=e.server
-            WHERE e.person=$person AND ($all OR e.started>=$since) AND {ActivityPredicate(cursor, command)}
+            WHERE e.person=$person {(request.TitleKey is null ? "" : "AND e.title=$title")}
+              {(request.MediaServerId is null ? "" : "AND e.server=$server")}
+              {sourceFilter}
+              AND ($all OR e.started>=$since) AND {ActivityPredicate(cursor, command)}
             ORDER BY e.started DESC,e.id LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$person", personId);
+        if (request.TitleKey is not null)
+        {
+            command.Parameters.AddWithValue("$title", request.TitleKey);
+        }
         return await PageAsync(command, request, cursor, reader =>
         {
             var play = JsonSerializer.Deserialize<PlayEvent>((string)reader["json"], ModelJson.Options)!;
             var source = reader["source"] is string json ? JsonSerializer.Deserialize<SourceItem>(json, ModelJson.Options) : null;
             var title = reader["title_json"] is string titleJson ? JsonSerializer.Deserialize<CatalogTitle>(titleJson, ModelJson.Options) : null;
+            var historical = play.ContentIdentity;
+            var episode = (source?.Kind ?? historical?.Kind) == MediaKind.Episode;
             return new PersonWatchActivity
             {
                 Id = play.Id,
-                Title = source?.Title ?? play.Title ?? title?.Title ?? "Unavailable title",
-                SeriesTitle = source?.Kind == MediaKind.Episode ? title?.Title : null,
-                Kind = source?.Kind ?? title?.Kind,
+                TitleKey = reader["title"] as string,
+                SourceItemId = source is { Available: true } ? source.Id : null,
+                MediaServerConnectionId = play.MediaServerConnectionId,
+                Title = source?.Title ?? (historical?.Title is { Length: > 0 } label ? label : play.Title) ?? title?.Title ?? "Unavailable title",
+                SeriesTitle = episode ? source?.SeriesTitle ?? historical?.SeriesTitle ?? title?.Title : null,
+                Kind = source?.Kind ?? historical?.Kind ?? title?.Kind,
+                SeasonNumber = episode ? source?.SeasonNumber ?? historical?.SeasonNumber : null,
+                EpisodeNumber = episode ? source?.EpisodeNumber ?? historical?.EpisodeNumber : null,
+                ProgressPercent = play.ProgressPercent is >= 0 and <= 100 ? play.ProgressPercent : null,
                 StartedAt = play.StartedAt,
                 Provider = Enum.Parse<ProviderKind>((string)reader["provider"], true),
                 MediaServer = Enum.Parse<ProviderKind>((string)reader["media_server"], true),

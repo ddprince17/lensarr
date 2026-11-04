@@ -32,6 +32,7 @@ export class PeopleController extends FeatureController<PeopleState> {
       activityPerson: null,
       activityReport: null,
       activityTab: 'history',
+      activityDays: '',
       activityLoading: false,
       activityError: '',
       formPerson: null,
@@ -133,6 +134,7 @@ export class PeopleController extends FeatureController<PeopleState> {
     this.state.activityReport = null;
     this.activityListing.reset();
     this.state.activityTab = 'history';
+    this.state.activityDays = '';
     this.state.activityLoading = true;
     this.state.activityError = '';
     await this.workspace.openModal('personActivity');
@@ -146,16 +148,21 @@ export class PeopleController extends FeatureController<PeopleState> {
   }
   async loadActivity(): Promise<void> {
     if (!this.state.activityPerson || this.workspace.modal !== 'personActivity') return;
-    const epoch = this.activityEpoch;
+    const epoch = ++this.activityEpoch;
     this.state.activityLoading = true;
     this.state.activityError = '';
     const query = new URLSearchParams();
-    if (this.workspace.days) query.set('days', this.workspace.days);
+    if (this.state.activityDays) query.set('days', this.state.activityDays);
     await this.activityListing.load(query);
     if (epoch === this.activityEpoch) {
       this.state.activityLoading = false;
       this.state.activityError = this.activityListing.state.error;
     }
+  }
+
+  changeActivityPeriod(days: string): void {
+    this.state.activityDays = days;
+    void this.loadActivity();
   }
 
   async saveProfile(p: Person): Promise<void> {

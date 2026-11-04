@@ -19,7 +19,9 @@ public static class SqliteServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));
-        services.AddSingleton<IReportingQueries>(_ => new SqliteReportingQueries(path));
+        services.AddSingleton(_ => new SqliteReportingQueries(path));
+        services.AddSingleton<IReportingQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
+        services.AddSingleton<IPlaybackScopeQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
         return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>()));

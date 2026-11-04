@@ -14,6 +14,7 @@ export interface PeopleState {
   activityPerson: Person | null;
   activityReport: PersonActivity | null;
   activityTab: string;
+  activityDays: string;
   activityLoading: boolean;
   activityError: string;
   formPerson: Person | null;

@@ -133,8 +133,8 @@ public sealed class CleanupHistoryTests
         Assert.IsTrue(recent.Reasons.Contains("Played within the inactivity window"));
         Assert.AreEqual(0, recent.Warnings.Length);
         Assert.AreEqual(1, recent.Metrics.Plays);
-        Assert.AreEqual(0, recent.Metrics.NativeHistoryPlays);
-        Assert.AreEqual(0, recent.Metrics.WatchTime.EstimatedPlays);
+        Assert.AreEqual(1, recent.Metrics.NativeHistoryPlays, "An unmatched older native record remains visible within Tautulli's queried window.");
+        Assert.AreEqual(1, recent.Metrics.WatchTime.EstimatedPlays);
 
         await fixture.Store.WriteAsync(detailed with
         {
@@ -143,6 +143,8 @@ public sealed class CleanupHistoryTests
         var inactive = (await fixture.Cleanup.PreviewAsync(new())).Single();
         Assert.IsTrue(inactive.Eligible);
         Assert.AreEqual(0, inactive.Warnings.Length);
+        Assert.AreEqual(0, inactive.Metrics.NativeHistoryPlays, "The detailed session replaces the native record when they actually overlap.");
+        Assert.AreEqual(0, inactive.Metrics.WatchTime.EstimatedPlays);
     }
 
     [DataTestMethod]
