@@ -1,6 +1,7 @@
 import '../components/listing-search';
 import '../components/listing-pagination';
 import { html, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
 import { ControllerView } from '../components/controller-view';
 import type { ReportsController } from '../controllers/reports-controller';
 import { avatar } from '../templates/avatar';
@@ -26,7 +27,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
       this.workspace.admin
         ? html`<select
               aria-label="Report batch"
-              .value=${this.controller.state.selectedBatch}
+              .value=${live(this.controller.state.selectedBatch)}
               @change=${(e: Event) => {
                 this.controller.selectBatch((e.target as HTMLSelectElement).value);
               }}
@@ -128,6 +129,9 @@ export class ReportsPage extends ControllerView<ReportsController> {
                           >
                         </div>
                       </div>
+                      <p class="cleanup-guidance">
+                        Plan: ${report.batchName} · Revision ${report.batchRevision}
+                      </p>
                       <h2>Hello, ${report.name.split(' ')[0]}.</h2>
                       <p class="subtitle">
                         We're making space for what's next. These titles are planned for removal
@@ -229,6 +233,16 @@ export class ReportsPage extends ControllerView<ReportsController> {
                   <lens-poster title=${item.title} compact></lens-poster>
                   <div class="flex-1">
                     <div class="text-xs font-medium">${item.title}</div>
+                    ${
+                      (item.episodeLabels ?? []).length
+                        ? html`<details>
+                            <summary>Planned episodes (${item.episodeLabels!.length})</summary>
+                            <ul>
+                              ${item.episodeLabels!.map((label) => html`<li>${label}</li>`)}
+                            </ul>
+                          </details>`
+                        : nothing
+                    }
                     <div class="muted text-xs mt-1">
                       ${item.reason}${item.requestContext ? ' · ' + item.requestContext : ''}
                     </div>

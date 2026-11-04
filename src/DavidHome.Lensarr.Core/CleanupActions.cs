@@ -15,6 +15,7 @@ public static class CleanupActions
         var owners = title.Sources.GroupBy(source => string.Join('|', sets[source.Id].Order()))
             .Select(group => group.First()).OrderBy(source => source.Id);
         var actions = new List<CleanupAction>();
+        var monitoring = new HashSet<(string Connection, string Parent)>();
         foreach (var owner in owners)
         {
             var source = connections[owner.ConnectionId];
@@ -33,10 +34,31 @@ public static class CleanupActions
                 }
                 else
                 {
-                    actions.Add(Action("unmonitor", managers[0], owner));
+                    if (title.ScopeKind == CleanupScopeKind.WholeTitle)
+                    {
+                        actions.Add(Action("unmonitor", managers[0], owner));
+                    }
+                    else if (monitoring.Add((source.Id, owner.SeriesExternalId ?? "")))
+                    {
+                        var parent = title.ParentSources.Single(root => root.ConnectionId == owner.ConnectionId && root.ExternalId == owner.SeriesExternalId);
+                        actions.Add(Action("unmonitor", managers[0], owner) with
+                        {
+                            ParentSourceItemId = parent.Id,
+                            AffectedSourceItemIds = title.Leaves.Where(leaf => leaf.ConnectionId == owner.ConnectionId && leaf.SeriesExternalId == owner.SeriesExternalId)
+                                .Select(leaf => leaf.Id).Order().ToArray()
+                        });
+                    }
                 }
             }
-            actions.Add(Action("delete", source, owner));
+            var affected = title.Leaves.Where(leaf => leaf.ConnectionId == owner.ConnectionId &&
+                (owner.Kind == MediaKind.Series ? leaf.SeriesExternalId == owner.ExternalId :
+                    leaf.Files.Any(file => owner.Files.Any(own => AssetIdentity.Normalize(own.Path) == AssetIdentity.Normalize(file.Path)))))
+                .Select(leaf => leaf.Id).Append(owner.Id).Distinct().Order().ToArray();
+            actions.Add(Action("delete", source, owner) with
+            {
+                AffectedSourceItemIds = affected,
+                Files = title.Leaves.Where(leaf => affected.Contains(leaf.Id)).SelectMany(leaf => leaf.Files).Distinct().OrderBy(file => file.Path).ToArray()
+            });
         }
         return [.. actions];
     }
@@ -48,6 +70,10 @@ public static class CleanupActions
         action.ConnectionId,
         action.Provider,
         action.SourceItemId,
+        action.AffectedSourceItemIds,
+        action.Files,
+        action.ParentSourceItemId,
+        action.EpisodeMonitoring,
         action.ConfigurationStamp
     }));
 

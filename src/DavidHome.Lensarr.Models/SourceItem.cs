@@ -9,6 +9,8 @@ public record SourceItem : Entity
     public string ExternalId { get; set; } = "";
     /// <summary>The provider-scoped library identifier.</summary>
     public string LibraryId { get; set; } = "";
+    /// <summary>The provider's stable library UUID, when discovered independently.</summary>
+    public string? LibraryUuid { get; set; }
     /// <summary>The source library&apos;s display name.</summary>
     public string LibraryName { get; set; } = "";
     /// <summary>The catalog media kind.</summary>
@@ -25,6 +27,10 @@ public record SourceItem : Entity
     public int? SeasonNumber { get; set; }
     /// <summary>The provider-reported episode index, when available.</summary>
     public int? EpisodeNumber { get; set; }
+    /// <summary>A provider-reported multi-episode range end, without inventing missing members.</summary>
+    public int? EpisodeEndNumber { get; set; }
+    /// <summary>Whether deleting this episode item addresses its complete, unambiguous file set.</summary>
+    public bool ItemDeletionVerified { get; set; }
     /// <summary>Genre metadata values; populated values in this group match by OR.</summary>
     public string[] Genres { get; set; } = [];
     /// <summary>Tag metadata values; populated values in this group match by OR.</summary>

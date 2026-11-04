@@ -241,7 +241,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         var id = row.GuidText("Id");
         var providerIds = row.Get("ProviderIds");
         var files = row.Array("MediaSources").Where(x => x.Text("Path").Length > 0)
-            .Select(x => new MediaFile(x.Text("Path"), x.Number("Size") is double size ? (long)size : null, x.Text("Name"))).ToList();
+            .Select(x => new MediaFile(x.Text("Path"), x.Number("Size") is double size ? (long)size : null, x.Text("Name"), x.Text("Id"))).ToList();
         if (files.Count == 0 && row.Text("Type") != "Series" && row.Text("Path").Length > 0)
         {
             files.Add(new MediaFile(row.Text("Path"), null));
@@ -260,6 +260,10 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
             SeriesTitle = row.Text("SeriesName"),
             SeasonNumber = row.Number("ParentIndexNumber") is double season ? (int)season : null,
             EpisodeNumber = row.Number("IndexNumber") is double episode ? (int)episode : null,
+            EpisodeEndNumber = row.Number("IndexNumberEnd") is double end ? (int)end : null,
+            ItemDeletionVerified = files.Count == 1 && row.Text("Path").Length > 0 && files[0].Path == row.Text("Path") &&
+                row.Array("MediaSources").Count() <= 1 && row.Array("LocalAlternateVersions").Count() == 0 &&
+                row.Number("MediaSourceCount") is not > 1 && (files[0].MediaId is null or "" || files[0].MediaId!.Replace("-", "") == id.Replace("-", "")),
             SourceAddedAt = row.Date("DateCreated"),
             ContentRating = row.Text("OfficialRating"),
             Genres = row.Strings("Genres"),
@@ -298,7 +302,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     {
         var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Movie ? "movies" : "tvshows");
         using var root = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path", ct).ConfigureAwait(false);
-        if (root.RootElement.GuidText("Id") != item.ExternalId)
+        if (root.RootElement.GuidText("Id") != item.ExternalId || root.RootElement.Text("Type") != item.Kind.ToString())
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
@@ -307,13 +311,39 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         {
             await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, [MediaKind.Episode], ct).ConfigureAwait(false))
             {
-                if (row.Text("Type") == "Episode")
+                if (row.Text("Type") != "Episode" || row.GuidText("SeriesId") != item.ExternalId)
                 {
-                    items.Add(ParseItem(c, library, row));
+                    throw new ReportingException("Jellyfin returned an episode outside the verified parent. Resync and review this plan.", 409);
                 }
+                items.Add(ParseItem(c, library, row));
             }
         }
+        await VerifyLibraryAsync(c, item, [.. items], ct).ConfigureAwait(false);
         return [.. items];
+    }
+
+    private async Task VerifyLibraryAsync(Connection connection, SourceItem captured, SourceItem[] inventory, CancellationToken ct)
+    {
+        var folders = await Http.GetAsync<JellyfinVirtualFolder?[]>(connection, "Library/VirtualFolders", ct).ConfigureAwait(false);
+        var matches = folders.Where(folder => folder is not null &&
+            (Guid.TryParse(folder.ItemId, out var id) ? id.ToString("N") : folder.ItemId) == captured.LibraryId).ToArray();
+        if (matches.Length != 1 || connection.LibraryIds.Length > 0 && !connection.LibraryIds.Contains(captured.LibraryId))
+        {
+            throw new ReportingException("The exact Jellyfin library is missing, ambiguous or no longer allowed. Resync and review this plan.", 409);
+        }
+        foreach (var group in inventory.GroupBy(source => source.Kind))
+        {
+            var missing = group.Select(source => source.ExternalId).ToHashSet(StringComparer.Ordinal);
+            // ItemIds would bypass recursive folder expansion in Jellyfin; positively enumerate the actual library instead.
+            await foreach (var row in _items.ReadAsync(connection, captured.LibraryId, null, [group.Key], ct).ConfigureAwait(false))
+            {
+                missing.Remove(row.GuidText("Id"));
+            }
+            if (missing.Count > 0)
+            {
+                throw new ReportingException("Fresh Jellyfin library descendants did not contain the complete selected parent/episode inventory. Resync and review the scope; no media operation was started.", 409);
+            }
+        }
     }
 
     /// <inheritdoc />

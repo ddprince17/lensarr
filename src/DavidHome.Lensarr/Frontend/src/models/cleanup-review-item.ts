@@ -3,6 +3,8 @@ import type { CleanupAction } from './cleanup-action';
 export interface CleanupReviewItem {
   itemKey: string;
   title: string;
+  scopeKind?: 'wholeTitle' | 'season' | 'episode';
+  episodeLabels?: string[];
   eligible: boolean;
   reasons: string[];
   actions: CleanupAction[];

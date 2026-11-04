@@ -92,9 +92,9 @@ public sealed class TitleAssetIdentity
     /// <returns>One file-identity set per movie/series source for overlap checks and deletion ownership.</returns>
     public static Dictionary<string, HashSet<string>> SourceSets(CatalogTitle title, IReadOnlyDictionary<string, Connection> connections)
     {
-        var identity = new TitleAssetIdentity(title.Key, title.Leaves, connections);
+        var identity = new TitleAssetIdentity(title.ParentTitleKey ?? title.Key, title.Leaves, connections);
         return title.Sources.ToDictionary(source => source.Id, source => title.Leaves.Where(leaf => leaf.ConnectionId == source.ConnectionId &&
-                (title.Kind == MediaKind.Movie ? leaf.Id == source.Id : leaf.SeriesExternalId == source.ExternalId))
+                (source.Kind is MediaKind.Movie or MediaKind.Episode ? leaf.Id == source.Id : leaf.SeriesExternalId == source.ExternalId))
             .SelectMany(leaf => leaf.Files.Select(file => identity.Key(leaf, file, out _))).ToHashSet(StringComparer.Ordinal));
     }
 

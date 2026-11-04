@@ -50,18 +50,26 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         foreach (var target in batch.Targets.Where(x => x.Status == TargetStatus.Pending))
         {
-            var item = snapshot.Titles.FirstOrDefault(x => x.Key == target.ItemKey);
+            var item = snapshot.Titles.FirstOrDefault(x => x.Key == (target.ParentTitleKey ?? target.ItemKey));
             if (item is null || !person.LibraryAccessConfirmed || !person.AllowedLibraryIds.Contains("*") &&
-                !item.LibraryIds.Intersect(person.AllowedLibraryIds).Any())
+                !(target.LibraryIds.Length > 0 ? target.LibraryIds : item.LibraryIds).Intersect(person.AllowedLibraryIds).Any())
             {
                 continue;
             }
-            var matches = requests.Where(x => x.Kind == item.Kind && item.Sources.Any(s =>
+            var related = requests.Where(x => x.Kind == item.Kind && item.Sources.Any(s =>
                 x.TmdbId is not null && s.ProviderIds.GetValueOrDefault("tmdb") == x.TmdbId ||
                 x.TvdbId is not null && s.ProviderIds.GetValueOrDefault("tvdb") == x.TvdbId)).ToArray();
-            var context = matches.Length == 0 ? null : string.Join("; ", matches.Select(x =>
-                (x.Is4K ? "4K request" : "Request") + (x.Seasons.Length > 0 ? " · seasons " + string.Join(", ", x.Seasons.Order()) : "")));
-            var report = new ReportItem(item.Key, item.Title, target.Reason, target.EstimatedBytes, context);
+            var matches = target.ScopeKind == CleanupScopeKind.WholeTitle ? related : related.Where(request =>
+                target.SeasonNumber is { } season && request.Seasons.Contains(season)).ToArray();
+            var context = related.Length == 0 ? null : string.Join("; ", related.Select(x =>
+                (x.Is4K ? "4K request" : "Request") + (x.Seasons.Length > 0 ? " · seasons " + string.Join(", ", x.Seasons.Order()) :
+                    item.Kind == MediaKind.Series ? " · season scope not recorded" : "")));
+            if (context is not null && target.ScopeKind != CleanupScopeKind.WholeTitle)
+            {
+                context += " · related series/season request; no episode-specific request is inferred";
+            }
+            var report = new ReportItem(target.ItemKey, target.Title, target.Reason, target.EstimatedBytes, context)
+            { EpisodeLabels = target.EpisodeLabels, ScopeKind = target.ScopeKind };
             (matches.Length > 0 ? requested : other).Add(report);
         }
         if (!person.LibraryAccessConfirmed)
@@ -75,7 +83,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         return new RecipientReport(batch.Id, person.Id, person.Name, person.Email, batch.DeleteAfter,
             [.. requested], [.. other], [.. warnings])
-        { NoticeDays = batch.NoticeDays };
+        { NoticeDays = batch.NoticeDays, BatchName = batch.Name, BatchRevision = batch.Revision };
     }
 
     /// <summary>Builds current entitled recipient previews without sending or queuing notices.</summary>

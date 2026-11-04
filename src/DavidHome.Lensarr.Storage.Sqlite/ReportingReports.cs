@@ -28,7 +28,7 @@ internal static class ReportingReports
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
         var people = await SqliteReportingQueries.PageAsync(command, request, cursor,
             reader => JsonSerializer.Deserialize<Person>((string)reader["json"], ModelJson.Options)!, ct).ConfigureAwait(false);
-        var titleKeys = JsonSerializer.Serialize(batch.Targets.Select(target => target.ItemKey));
+        var titleKeys = JsonSerializer.Serialize(batch.Targets.Select(target => target.ParentTitleKey ?? target.ItemKey));
         var titles = await ReportingDb.ReadAsync<CatalogTitle>(connection, transaction,
             "SELECT json FROM reporting_titles WHERE id IN (SELECT value FROM json_each($keys))", ct, ("$keys", titleKeys)).ConfigureAwait(false);
         var personKeys = JsonSerializer.Serialize(people.Items.Select(person => person.Id));

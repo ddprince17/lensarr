@@ -115,10 +115,12 @@ public static class DemoData
                             SeriesTitle = title,
                             SeasonNumber = 1,
                             EpisodeNumber = episode,
+                            ItemDeletionVerified = true,
+                            ContentGuid = "demo://episode/" + id,
                             SourceAddedAt = root.SourceAddedAt,
                             FirstObservedAt = root.FirstObservedAt,
                             LastObservedAt = now,
-                            Files = [new(folder + "/" + external + "/S01E" + episode.ToString("00") + ".mkv", 1_073_741_824)],
+                            Files = [new(folder + "/" + external + "/S01E" + episode.ToString("00") + ".mkv", 1_073_741_824, null, "demo-media-" + id, c.Kind == ProviderKind.Plex ? "demo-part-" + id : null)],
                             RuntimeSeconds = 2700
                         });
                     }

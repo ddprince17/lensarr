@@ -82,9 +82,10 @@ public sealed class CatalogService(IReportingStore store)
                 Fingerprint = Identity.For([
                     .. allItems.Select(x => Identity.For(x.Id, x.Kind.ToString(), x.LibraryId, x.SeriesExternalId ?? "",
                         x.Title, x.Year?.ToString() ?? "", x.SourceAddedAt?.ToString("O") ?? "",
+                        x.SeasonNumber?.ToString() ?? "", x.EpisodeNumber?.ToString() ?? "", x.EpisodeEndNumber?.ToString() ?? "", x.ContentGuid ?? "",
                         string.Join('|', x.ProviderIds.OrderBy(p => p.Key).Select(p => p.Key.ToLowerInvariant() + "=" + p.Value)))).Order(),
 
-                    .. files.Select(x => $"{x.Item.Id}|{AssetIdentity.Normalize(x.File.Path) ?? x.File.Path}|{x.Key}|{x.File.SizeBytes}").Order()
+                    .. files.Select(x => $"{x.Item.Id}|{AssetIdentity.Normalize(x.File.Path) ?? x.File.Path}|{x.Key}|{x.File.SizeBytes}|{x.File.MediaId}|{x.File.PartId}").Order()
                 ])
             });
         }

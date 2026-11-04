@@ -5,6 +5,20 @@ public record CleanupTarget
 {
     /// <summary>The stable logical-title identifier, resolved through retained aliases.</summary>
     public string ItemKey { get; set; } = "";
+    /// <summary>The canonical series/movie identity for entitlement and inherited safeguards.</summary>
+    public string? ParentTitleKey { get; set; }
+    /// <summary>The exact whole-title, season or episode selection.</summary>
+    public CleanupScopeKind ScopeKind { get; set; }
+    /// <summary>The selected season, with zero reserved for Specials.</summary>
+    public int? SeasonNumber { get; set; }
+    /// <summary>The selected episode number when this is a single episode scope.</summary>
+    public int? EpisodeNumber { get; set; }
+    /// <summary>The immutable selected episode source identities, never implicitly expanded.</summary>
+    public string[] EpisodeSourceItemIds { get; set; } = [];
+    /// <summary>Readable selected members retained in notices, review and history.</summary>
+    public string[] EpisodeLabels { get; set; } = [];
+    /// <summary>The exact selected source libraries, rather than a candidate-only policy filter.</summary>
+    public string[] LibraryIds { get; set; } = [];
     /// <summary>The display title supplied by the catalog or approved plan.</summary>
     public string Title { get; set; } = "";
     /// <summary>A hash of approved metadata, source identities and normalized physical file inventory.</summary>

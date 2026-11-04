@@ -13,6 +13,14 @@ public sealed record CleanupAction
     public ProviderKind Provider { get; init; }
     /// <summary>The source inventory owner supplied to the adapter.</summary>
     public string SourceItemId { get; init; } = "";
+    /// <summary>Exact affected leaf identities; parent/sibling items are never implied.</summary>
+    public string[] AffectedSourceItemIds { get; init; } = [];
+    /// <summary>The complete reviewed files/versions addressed by this deletion operation.</summary>
+    public MediaFile[] Files { get; init; } = [];
+    /// <summary>The actual parent used only to resolve selective monitoring.</summary>
+    public string? ParentSourceItemId { get; init; }
+    /// <summary>Exact finite monitoring addresses; null preserves whole-title semantics.</summary>
+    public EpisodeMonitoringPlan? EpisodeMonitoring { get; set; }
     /// <summary>A hash of the exact destination and relevant configuration, without exposing credentials.</summary>
     public string ConfigurationStamp { get; init; } = "";
     /// <summary>Pending, uncertain, succeeded or skipped.</summary>

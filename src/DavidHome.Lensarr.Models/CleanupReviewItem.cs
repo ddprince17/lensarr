@@ -7,6 +7,10 @@ public sealed record CleanupReviewItem
     public string ItemKey { get; init; } = "";
     /// <summary>The title displayed in the plan and final review.</summary>
     public string Title { get; init; } = "";
+    /// <summary>The whole-title, certified season or individual episode scope.</summary>
+    public CleanupScopeKind ScopeKind { get; init; }
+    /// <summary>The exact frozen episode labels retained through final confirmation.</summary>
+    public string[] EpisodeLabels { get; init; } = [];
     /// <summary>Whether current evidence permits a deletion attempt.</summary>
     public bool Eligible { get; init; }
     /// <summary>All current reasons that prevent this title from being changed.</summary>

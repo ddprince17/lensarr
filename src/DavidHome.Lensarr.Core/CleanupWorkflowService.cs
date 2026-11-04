@@ -37,7 +37,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         {
             throw new ReportingException("Configure email in Settings before requesting a readiness email. The in-app ready queue is always available.");
         }
-        var preview = await cleanup.PreviewAsync(batch.Policy, ct).ConfigureAwait(false);
+        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
         if (batch.Targets.Any(target => !preview.Any(candidate => candidate.Eligible &&
             candidate.Metrics.Item.Key == target.ItemKey && candidate.Metrics.Item.Fingerprint == target.Fingerprint)))
         {
@@ -207,9 +207,10 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
 
     private async Task<CleanupExecutionReview> BuildReviewAsync(CleanupBatch batch, CancellationToken ct)
     {
-        var preview = await cleanup.PreviewAsync(batch.Policy, ct).ConfigureAwait(false);
+        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
         var snapshot = await catalog.ReadAsync(ct).ConfigureAwait(false);
-        var items = batch.Targets.Select(target =>
+        var items = new List<CleanupReviewItem>();
+        foreach (var target in batch.Targets)
         {
             var candidate = preview.FirstOrDefault(candidate => candidate.Metrics.Item.Key == target.ItemKey);
             var reasons = candidate?.Reasons.ToList() ?? ["Title is no longer available."];
@@ -217,27 +218,29 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
             {
                 reasons.Add("The title or its files changed after this plan was created. Create a new draft.");
             }
-            var actions = candidate is null ? [] : CleanupActions.Build(candidate.Metrics.Item, snapshot, reasons);
-            return new CleanupReviewItem
+            var actions = candidate is null ? [] : await cleanup.ActionsAsync(candidate.Metrics.Item, snapshot, reasons, ct).ConfigureAwait(false);
+            items.Add(new CleanupReviewItem
             {
                 ItemKey = target.ItemKey,
                 Title = target.Title,
                 Kind = candidate?.Metrics.Item.Kind ?? MediaKind.Movie,
+                ScopeKind = target.ScopeKind,
+                EpisodeLabels = target.EpisodeLabels,
                 FileCount = candidate?.Metrics.Item.AssetKeys.Length ?? 0,
                 EstimatedBytes = candidate?.Metrics.Item.EstimatedBytes,
                 Fingerprint = candidate?.Metrics.Item.Fingerprint,
                 Eligible = candidate is not null && candidate.Eligible && reasons.Count == 0,
                 Reasons = [.. reasons.Distinct()],
                 Actions = actions
-            };
-        }).ToArray();
+            });
+        }
         return new CleanupExecutionReview
         {
             BatchId = batch.Id,
             BatchRevision = batch.Revision,
             CreatedAt = clock.GetUtcNow(),
             ExpiresAt = clock.GetUtcNow().AddMinutes(15),
-            Items = items,
+            Items = [.. items],
             Stamp = CleanupActions.Hash(items.Select(item => new { item.ItemKey, item.Fingerprint, item.Eligible, item.Reasons, Actions = CleanupActions.Stamp(item.Actions) }))
         };
     }

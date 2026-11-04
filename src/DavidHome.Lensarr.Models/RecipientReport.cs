@@ -21,4 +21,8 @@ public record RecipientReport(
 {
     /// <summary>The promised wait after every required notice is complete; it does not schedule deletion.</summary>
     public int NoticeDays { get; init; }
+    /// <summary>The exact cleanup plan name represented by this personalized preview.</summary>
+    public string BatchName { get; init; } = "";
+    /// <summary>The captured notice revision represented by the report contents.</summary>
+    public int BatchRevision { get; init; }
 }

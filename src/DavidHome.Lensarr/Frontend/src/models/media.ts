@@ -3,6 +3,11 @@ import type { WatchTime } from './watch-time';
 
 export interface Media {
   key: string;
+  scopeKind?: 'wholeTitle' | 'season' | 'episode';
+  parentTitleKey?: string | null;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  episodeCount?: number;
   title: string;
   posterUrl: string | null;
   kind: 'movie' | 'series';
