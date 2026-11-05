@@ -9,22 +9,23 @@ public static class DemoSyncHistory
 {
     /// <summary>Creates bounded, simulated import examples when the demo has no recent history.</summary>
     /// <param name="services">The application service provider for the isolated demo.</param>
+    /// <param name="ct">Cancellation requested by application shutdown.</param>
     /// <returns>A task that completes after the diagnostic examples are written.</returns>
-    public static async Task InitializeAsync(IServiceProvider services)
+    public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
         var store = services.GetRequiredService<IReportingStore>();
         var queries = services.GetRequiredService<ISyncHistoryStore>();
         var runtime = services.GetRequiredService<ReportingRuntime>();
         var now = DateTimeOffset.UtcNow;
-        if (!runtime.DemoMode || (await queries.ReadPageAsync(null, null, 1, 1, now.AddDays(-runtime.SyncHistoryRetentionDays), default)).Total > 0)
+        if (!runtime.DemoMode || (await queries.ReadPageAsync(null, null, 1, 1, now.AddDays(-runtime.SyncHistoryRetentionDays), ct)).Total > 0)
         {
             return;
         }
-        var items = await store.ReadAllAsync<SourceItem>();
-        var users = await store.ReadAllAsync<ExternalUser>();
-        var events = await store.ReadAllAsync<PlayEvent>();
-        var requests = await store.ReadAllAsync<MediaRequest>();
-        foreach (var connection in await store.ReadAllAsync<Connection>())
+        var items = await store.ReadAllAsync<SourceItem>(ct);
+        var users = await store.ReadAllAsync<ExternalUser>(ct);
+        var events = await store.ReadAllAsync<PlayEvent>(ct);
+        var requests = await store.ReadAllAsync<MediaRequest>(ct);
+        foreach (var connection in await store.ReadAllAsync<Connection>(ct))
         {
             var sourceItems = items.Where(item => item.ConnectionId == connection.Id).ToArray();
             var accounts = users.Where(user => user.ConnectionId == connection.Id).ToArray();
@@ -57,7 +58,7 @@ public static class DemoSyncHistory
                 ],
                 People = [.. accounts.DistinctBy(user => user.PersonId).Take(100).Select(user => new SyncedPerson(user.PersonId!, user.Name, false))],
                 Warnings = ["Simulated demo import. No external provider was contacted."]
-            });
+            }, ct);
         }
         await store.WriteAsync(new SyncRun
         {
@@ -75,6 +76,6 @@ public static class DemoSyncHistory
             TechnicalDetails = "DavidHome.Lensarr.Models.ProviderHttpException\nThe provider returned HTTP 401.\nHTTP status: 401 (Unauthorized)\nSimulated diagnostic example; no external request was sent.",
             Remediation = ["Verify the Seerr API key in Settings, then retry the connection."],
             Warnings = ["Simulated diagnostic example; the latest Seerr import succeeded."]
-        });
+        }, ct);
     }
 }

@@ -9,17 +9,18 @@ public static class DemoData
 {
     /// <summary>Seeds simulated catalog and viewing data only in the isolated demo database.</summary>
     /// <param name="services">The application&apos;s dependency-injection service collection or service provider.</param>
+    /// <param name="ct">Cancellation requested by application shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public static async Task InitializeAsync(IServiceProvider services)
+    public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
         var store = services.GetRequiredService<IReportingStore>();
-        if ((await store.ReadAllAsync<SourceItem>()).Length > 0)
+        if ((await store.ReadAllAsync<SourceItem>(ct)).Length > 0)
         {
             // Keep demo health current so old seed timestamps do not block demonstrations.
-            foreach (var c in await store.ReadAllAsync<Connection>())
+            foreach (var c in await store.ReadAllAsync<Connection>(ct))
             {
                 c.LastSuccessfulSync = DateTimeOffset.UtcNow;
-                await store.WriteAsync(c);
+                await store.WriteAsync(c, ct);
             }
             return;
         }
@@ -40,15 +41,15 @@ public static class DemoData
             c.LastAttempt = now;
             c.Version = "Demo";
         }
-        await store.WriteManyAsync(connections);
-        await store.WriteAsync(new AppSettings { NoticeDays = 0, RequireNotices = true });
+        await store.WriteManyAsync(connections, ct);
+        await store.WriteAsync(new AppSettings { NoticeDays = 0, RequireNotices = true }, ct);
         var people = new[]
         {
             new Person { Id = "demo-alex", Name = "Alex Morgan", Email = "alex@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] },
             new Person { Id = "demo-sam", Name = "Sam Chen", Email = "sam@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] },
             new Person { Id = "demo-jordan", Name = "Jordan Lee", Email = "jordan@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] }
         };
-        await store.WriteManyAsync(people);
+        await store.WriteManyAsync(people, ct);
         foreach (var c in connections)
         {
             await store.WriteManyAsync(people.Select((p, index) => new ExternalUser
@@ -59,7 +60,7 @@ public static class DemoData
                 PersonId = p.Id,
                 Name = p.Name,
                 Email = p.Email
-            }));
+            }), ct);
         }
         var movieNames = new[] { "Interstellar", "Arrival", "Dune: Part Two", "The Grand Budapest Hotel", "Spider-Man: Into the Spider-Verse", "The Martian",
             "Everything Everywhere All at Once", "Blade Runner 2049", "Parasite", "The Iron Giant", "Knives Out", "The Social Network",
@@ -147,7 +148,7 @@ public static class DemoData
                     ActiveSeconds = isMovie ? 6900 : 2500,
                     ProgressPercent = 96,
                     Evidence = EvidenceKind.DetailedSession
-                });
+                }, ct);
                 await store.WriteAsync(new PlayEvent
                 {
                     Id = Identity.For("demo-plex", eventId),
@@ -158,7 +159,7 @@ public static class DemoData
                     ExternalEventId = eventId,
                     StartedAt = started,
                     Evidence = EvidenceKind.NativeHistory
-                });
+                }, ct);
             }
             await store.WriteAsync(new MediaRequest
             {
@@ -171,10 +172,10 @@ public static class DemoData
                 Seasons = isMovie ? [] : [1],
                 Status = "available",
                 RequestedAt = now.AddDays(-800)
-            });
+            }, ct);
         }
-        await store.WriteManyAsync(items);
-        await store.WriteAsync(new Protection { Id = "demo-family-rule", Name = "Family favourites", CreatedBy = "demo", Rule = new MetadataRule { Genres = ["Family", "Animation"] } });
-        await services.GetRequiredService<CatalogService>().ReconcileAsync();
+        await store.WriteManyAsync(items, ct);
+        await store.WriteAsync(new Protection { Id = "demo-family-rule", Name = "Family favourites", CreatedBy = "demo", Rule = new MetadataRule { Genres = ["Family", "Animation"] } }, ct);
+        await services.GetRequiredService<CatalogService>().ReconcileAsync(ct);
     }
 }

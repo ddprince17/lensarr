@@ -1,7 +1,10 @@
 import { html, nothing } from 'lit';
 import { WorkspaceView } from '../components/workspace-view';
 import { icon } from '../templates/icon';
+import type { StartupController } from '../controllers/startup-controller';
 export class AuthPage extends WorkspaceView {
+  static properties = { ...WorkspaceView.properties, startup: { attribute: false } };
+  startup?: StartupController;
   render() {
     const setup = this.workspace.session!.setupRequired;
     return html`<div class="auth-page">
@@ -28,6 +31,15 @@ export class AuthPage extends WorkspaceView {
         <p class="subtitle">
           ${setup ? 'Set up the first administrator to connect your library.' : 'Sign in to see your media in a new light.'}
         </p>
+        ${
+          this.startup && !this.startup.state?.ready
+            ? html`<startup-status
+                .controller=${this.startup}
+                .compact=${true}
+                .revision=${this.revision}
+              ></startup-status>`
+            : nothing
+        }
         ${this.workspace.error ? html`<div class="error" role="alert">${this.workspace.error}</div>` : nothing}
         <form
           @submit=${(event: SubmitEvent) => {

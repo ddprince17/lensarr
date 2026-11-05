@@ -4,8 +4,8 @@ import { api, setCsrf } from './api-client';
 
 /** Session and background-status requests used by the application shell. */
 export class WorkspaceService {
-  async refreshSession(): Promise<Session> {
-    const session = await api<Session>('/auth/session');
+  async refreshSession(signal?: AbortSignal): Promise<Session> {
+    const session = await api<Session>('/auth/session', 'GET', undefined, signal);
     setCsrf(session.csrf);
     return session;
   }

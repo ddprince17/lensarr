@@ -458,7 +458,9 @@ public sealed class CleanupWorkflowTests
         var batch = await ReadyAsync(fixture);
         var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
         using var services = new ServiceCollection().BuildServiceProvider();
-        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(), NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics);
+        var startup = new StartupState(TimeProvider.System);
+        startup.Finish("ready");
+        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(), NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics, startup);
         for (var index = 0; index < 8; index++)
         {
             operations.Enqueue((_, _) => Task.CompletedTask);

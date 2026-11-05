@@ -44,6 +44,8 @@ fi
 
 docker compose --project-name "$LENSARR_DEPLOY_PROJECT" -f compose.deploy.yaml pull
 docker compose --project-name "$LENSARR_DEPLOY_PROJECT" -f compose.deploy.yaml up --detach --no-build --wait --wait-timeout 120
+ready=$(curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 --retry-max-time 90 "http://127.0.0.1:$LENSARR_PORT/ready")
+printf '%s' "$ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ready"] is True'
 health=$(curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 --retry-max-time 90 "http://127.0.0.1:$LENSARR_PORT/health")
 printf '%s' "$health" | python3 -c 'import json,os,sys; result=json.load(sys.stdin); assert result["status"] == "healthy"; assert result["version"] == os.environ["EXPECTED_VERSION"], result'
 printf 'Deployed %s to %s using volume %s.\n' "$EXPECTED_VERSION" "$LENSARR_DEPLOY_PROJECT" "$LENSARR_DATA_VOLUME"

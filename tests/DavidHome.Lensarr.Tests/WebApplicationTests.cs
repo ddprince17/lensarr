@@ -98,7 +98,7 @@ public sealed class WebApplicationTests
             }
             try
             {
-                ready = (await admin.GetAsync("/health")).IsSuccessStatusCode;
+                ready = (await admin.GetAsync("/ready")).IsSuccessStatusCode;
             }
             catch (HttpRequestException exception)
             {
