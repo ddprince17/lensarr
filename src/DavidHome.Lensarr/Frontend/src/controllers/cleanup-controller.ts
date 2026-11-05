@@ -1,4 +1,9 @@
 import type { TvNode } from '../models/tv-node';
+import type { TvBrowseRow } from '../models/tv-browse-row';
+import { certifyTvScope } from '../services/tv-browse-api';
+import { ApiRequestError } from '../models/api-request-error';
+import type { TvBrowseController } from './tv-browse-controller';
+import type { TvViewMode } from '../models/tv-view-mode';
 import type { Batch } from '../models/batch';
 import type { Candidate } from '../models/candidate';
 import type { CleanupState } from '../models/cleanup-state';
@@ -17,11 +22,30 @@ import type { CleanupSummary } from '../models/cleanup-summary';
 import type { CleanupExecutionReview } from '../models/cleanup-execution-review';
 export class CleanupController extends FeatureController<CleanupState> {
   readonly selectionLimit = 200;
+  private tvBrowseController?: TvBrowseController;
+  private browseModule?: Promise<TvBrowseController>;
+  private viewEpoch = 0;
+  get tvBrowse() {
+    return this.tvBrowseController!;
+  }
+  private async ensureTvBrowse() {
+    if (this.tvBrowseController) return this.tvBrowseController;
+    return (this.browseModule ??= import('./tv-browse-controller').then(
+      ({ TvBrowseController }) =>
+        (this.tvBrowseController = new TvBrowseController(this.workspace, () => ({
+          policy: this.state.policy,
+        }))),
+    ));
+  }
   readonly listing: PagedListing<Candidate>;
   readonly batchListing: PagedListing<Batch>;
   readonly historyListing: PagedListing<Batch>;
   private reviewRequest?: AbortController;
   readonly tvSelections = new Map<string, TvNode>();
+  readonly selectionIssues = new Map<string, string[]>();
+  readonly selectionNames = new Map<string, string>();
+  private readonly selectionRequests = new Map<string, AbortController>();
+  private selectionEpoch = 0;
   readonly keepListing: PagedListing<KeepRequest>;
 
   constructor(
@@ -48,7 +72,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       executionConfirmation: '',
       keepRequests: [],
       showBlocked: false,
-      browseTv: false,
+      view: 'grouped',
       search: '',
       tab: 'candidates',
     });
@@ -87,11 +111,16 @@ export class CleanupController extends FeatureController<CleanupState> {
             .filter((candidate) => !candidate.eligible)
             .map((candidate) => candidate.item.key),
         );
-        this.state.selected = new Set([...this.state.selected].filter((key) => !blocked.has(key)));
+        for (const candidate of page.items) {
+          if (blocked.has(candidate.item.key) && this.state.selected.has(candidate.item.key))
+            this.selectionIssues.set(candidate.item.key, candidate.reasons);
+        }
       },
     );
   }
   override hostDisconnected() {
+    this.cancelSelectionChecks();
+    this.tvBrowseController?.cancel();
     this.listing.cancel();
     this.batchListing.cancel();
     this.historyListing.cancel();
@@ -104,11 +133,15 @@ export class CleanupController extends FeatureController<CleanupState> {
   private query() {
     return new URLSearchParams({
       search: this.state.search,
-      showBlocked: String(this.state.showBlocked || this.state.browseTv),
-      kind: this.state.browseTv ? 'series' : '',
+      showBlocked: String(this.state.showBlocked),
+      includeSeriesParents: 'true',
     });
   }
   async loadCandidates() {
+    if (this.state.view !== 'grouped') {
+      await (await this.ensureTvBrowse()).load();
+      return;
+    }
     await this.listing.load(this.query());
   }
   async loadKeepRequests() {
@@ -119,6 +152,10 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
   searchCandidates(search: string) {
     this.state.search = search;
+    if (this.state.view !== 'grouped') {
+      this.tvBrowse.search(search);
+      return;
+    }
     this.listing.queue(this.query());
   }
   showBlockedCandidates(show: boolean) {
@@ -140,6 +177,8 @@ export class CleanupController extends FeatureController<CleanupState> {
         next.delete(key);
     if (selected && next.size < this.selectionLimit) next.add(candidate.item.key);
     this.state.selected = next;
+    if (selected) this.selectionNames.set(candidate.item.key, candidate.item.title);
+    this.pruneSelectionProofs();
   }
 
   selectCandidatePage(selected: boolean) {
@@ -156,16 +195,128 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   tvSelected(key: string) {
-    const root = key.split('~tv~')[0];
-    const season = key.split(':').slice(0, -1).join(':');
     return (
       this.state.selected.has(key) ||
-      this.state.selected.has(root) ||
-      this.state.selected.has(season)
+      this.state.selected.has(key.split('~tv~')[0]) ||
+      [...this.state.selected].some((parent) =>
+        this.tvSelections.get(parent)?.episodeKeys.includes(key),
+      )
     );
   }
 
+  selectedEpisodes(rootKey: string, season?: number | null) {
+    return [...this.state.selected].reduce((count, key) => {
+      const proof = this.tvSelections.get(key);
+      return (
+        count +
+        (key.startsWith(rootKey + '~tv~') &&
+        proof &&
+        (season === undefined || proof.seasonNumber === season)
+          ? proof.episodeCount
+          : 0)
+      );
+    }, 0);
+  }
+
+  checkingSelection(key: string) {
+    return this.selectionRequests.has(key);
+  }
+  get hasSelectionChecks() {
+    return this.selectionRequests.size > 0;
+  }
+  selectionTitle(key: string) {
+    const proof = this.tvSelections.get(key);
+    const suffix = key.split('~tv~')[1];
+    if (proof && suffix?.includes(':') && proof.item.scopeKind !== 'episode')
+      return `${proof.item.title} / Episode ${suffix.split(':')[1]}`;
+    return proof?.item.title ?? this.selectionNames.get(key) ?? 'Selected title';
+  }
+  removeSelection(key: string) {
+    this.selectionRequests.get(key)?.abort();
+    this.selectionRequests.delete(key);
+    this.state.selected = new Set([...this.state.selected].filter((selected) => selected !== key));
+    this.selectionIssues.delete(key);
+    this.pruneSelectionProofs();
+  }
+
+  cancelSelectionChecks() {
+    ++this.selectionEpoch;
+    for (const request of this.selectionRequests.values()) request.abort();
+    this.selectionRequests.clear();
+  }
+
+  clearSelection() {
+    this.cancelSelectionChecks();
+    this.state.selected = new Set();
+    this.tvSelections.clear();
+    this.selectionNames.clear();
+    this.selectionIssues.clear();
+  }
+
+  async checkTvSelection(row: TvBrowseRow, selected: boolean, revision: string) {
+    this.selectionRequests.get(row.key)?.abort();
+    this.selectionRequests.delete(row.key);
+    this.selectionIssues.delete(row.key);
+    if (!selected) {
+      const proof = this.tvSelections.get(row.key);
+      this.selectTv(
+        proof ??
+          ({
+            key: row.key,
+            episodeKeys:
+              row.kind === 'season'
+                ? [...this.state.selected].filter((key) => key.startsWith(row.key + ':'))
+                : [row.key],
+            episodeCount: row.episodeCount,
+            seasonNumber: row.seasonNumber,
+            episodeNumber: row.episodeNumber,
+            item: row.item,
+          } as TvNode),
+        false,
+      );
+      return;
+    }
+    if (!row.canReview || !revision) return;
+    const request = new AbortController(),
+      epoch = this.selectionEpoch;
+    this.selectionRequests.set(row.key, request);
+    this.workspace.requestUpdate();
+    try {
+      const proof = await certifyTvScope(row, revision, this.state.policy, request.signal);
+      if (request.signal.aborted || epoch !== this.selectionEpoch) return;
+      if (!proof.eligible || !proof.complete) {
+        this.selectionIssues.set(
+          row.key,
+          proof.reasons.length ? proof.reasons : ['This scope cannot be verified for cleanup.'],
+        );
+        return;
+      }
+      this.selectTv(proof, true);
+    } catch (error) {
+      if (!request.signal.aborted && epoch === this.selectionEpoch) {
+        this.selectionIssues.set(row.key, [
+          error instanceof ApiRequestError && error.status === 409
+            ? 'The library changed or this scope cannot be certified. Reload this list and review the selection.'
+            : error instanceof Error
+              ? error.message
+              : 'This selection could not be checked.',
+        ]);
+      }
+    } finally {
+      if (this.selectionRequests.get(row.key) === request) this.selectionRequests.delete(row.key);
+      this.workspace.requestUpdate();
+    }
+  }
+
+  private pruneSelectionProofs() {
+    for (const key of this.tvSelections.keys())
+      if (!this.state.selected.has(key)) this.tvSelections.delete(key);
+    for (const key of this.selectionNames.keys())
+      if (!this.state.selected.has(key)) this.selectionNames.delete(key);
+  }
+
   selectTv(node: TvNode, selected: boolean) {
+    if (selected && (!node.complete || !node.eligible)) return;
     this.tvSelections.set(node.key, node);
     const next = new Set(this.state.selected);
     const root = node.key.split('~tv~')[0];
@@ -201,30 +352,46 @@ export class CleanupController extends FeatureController<CleanupState> {
       .filter((key) => key.includes('~tv~'))
       .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
     if (count > 200 || next.size > this.selectionLimit) {
+      this.pruneSelectionProofs();
       this.workspace.notify('Choose at most 200 finite episodes. This selection was not added.');
       return;
     }
     this.state.selected = next;
+    this.pruneSelectionProofs();
     if (broad)
       this.workspace.notify(
         'Whole-series selection cleared. Only your explicit finite selections remain.',
       );
   }
 
-  browseTv() {
-    this.state.browseTv = !this.state.browseTv;
-    this.listing.reset();
-    void this.loadCandidates();
+  async setView(view: TvViewMode) {
+    const epoch = ++this.viewEpoch;
+    if (view === this.state.view) return;
+    if (view !== 'grouped') await this.ensureTvBrowse();
+    if (epoch !== this.viewEpoch) return;
+    this.listing.cancel();
+    this.tvBrowseController?.cancel();
+    this.state.view = view;
+    if (view === 'grouped') {
+      this.listing.reset();
+      await this.loadCandidates();
+    } else {
+      this.tvBrowse.state.search = this.state.search;
+      this.tvBrowseController?.reset();
+      await this.tvBrowse.view(view);
+    }
   }
 
   public policyUpdate(key: keyof Policy, value: unknown) {
+    this.clearSelection();
     this.state.policy = { ...this.state.policy, [key]: value };
-    this.state.selected = new Set();
     this.listing.reset();
+    this.tvBrowseController?.reset();
   }
   public async previewCleanup() {
-    this.state.selected = new Set();
+    this.clearSelection();
     this.listing.reset();
+    this.tvBrowseController?.reset();
     await this.loadCandidates();
   }
   public resolveOutcome(batchId: string, itemKey: string, filesDeleted: boolean) {
@@ -425,6 +592,6 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.batchListing.reset();
     await this.refreshBatches();
     this.state.tab = 'batches';
-    this.state.selected = new Set();
+    this.clearSelection();
   }
 }

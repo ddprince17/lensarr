@@ -1,4 +1,5 @@
 import type { Media } from '../models/media';
+import type { TvBrowseRow } from '../models/tv-browse-row';
 import type { MediaState } from '../models/media-state';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Watcher } from '../models/watcher';
@@ -17,6 +18,7 @@ export class MediaController extends FeatureController<MediaState> {
   ) {
     super(workspace, {
       detailMedia: null,
+      detailScope: null,
       watchers: [],
       watchersLoading: false,
       watchersError: '',
@@ -38,11 +40,12 @@ export class MediaController extends FeatureController<MediaState> {
   override hostDisconnected(): void {
     this.cancelWatchers();
   }
-  async showMedia(media: Media): Promise<void> {
+  async showMedia(media: Media, scope?: TvBrowseRow): Promise<void> {
     this.cancelWatchers();
     this.listing.reset();
     const epoch = this.epoch;
     this.state.detailMedia = media;
+    this.state.detailScope = scope ?? null;
     this.state.watchers = [];
     this.state.watchersError = '';
     this.state.watchersLoading = this.workspace.admin;

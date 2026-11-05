@@ -223,6 +223,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           await this.dashboard.load();
           break;
         case 'library':
+          await import('../pages/library-page');
           await this.library.load();
           break;
         case 'people':

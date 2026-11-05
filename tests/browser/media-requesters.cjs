@@ -35,7 +35,7 @@ module.exports = async function verifyMediaRequesters(page, artifactPath) {
   const open = async (title = 'Arrival') => {
     await page.goto(origin + '/#library');
     await page.getByLabel('Search library', { exact: true }).fill(title);
-    const button = page.getByRole('button', { name: new RegExp(title) }).first();
+    const button = page.getByRole('button', { name: 'View details for ' + title, exact: true });
     await button.click();
     await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
     return button;

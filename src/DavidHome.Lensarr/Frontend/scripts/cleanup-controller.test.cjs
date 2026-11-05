@@ -28,10 +28,12 @@ function setup(context, count = 72) {
   );
   let records = Array.from({ length: count }, (_, i) => candidate(i, i % 3 !== 0));
   let submitted;
+  let certify;
   const calls = [];
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = new URL(url, 'http://local.test');
     calls.push(request);
+    if (request.pathname.includes('/scopes/') && certify) return certify(request, options);
     if (options.method === 'POST' && request.pathname.endsWith('/cleanup/batches')) {
       submitted = JSON.parse(options.body);
       return Response.json({ id: 'reviewed-batch' });
@@ -57,6 +59,9 @@ function setup(context, count = 72) {
     review,
     calls,
     notifications,
+    setCertification(handler) {
+      certify = handler;
+    },
     setRecords(value) {
       records = value;
     },
@@ -128,7 +133,7 @@ test('caps cross-page selections at 200 and allows replacement', async (context)
   assert.ok(review.state.selected.has('title-200'));
   assert.equal(review.state.selected.size, 200);
 });
-test('refresh drops visible ineligible selections and explicit preview clears the selection', async (context) => {
+test('search refresh preserves selected scope and flags changed eligibility until explicit preview clears it', async (context) => {
   const { review, setRecords } = setup(context);
   setRecords([candidate(1), candidate(2), candidate(3)]);
   await review.loadCandidates();
@@ -136,7 +141,8 @@ test('refresh drops visible ineligible selections and explicit preview clears th
   setRecords([candidate(1), candidate(2, false)]);
   review.state.showBlocked = true;
   await review.loadCandidates();
-  assert.deepEqual([...review.state.selected], ['title-1', 'title-3']);
+  assert.deepEqual([...review.state.selected], ['title-1', 'title-2', 'title-3']);
+  assert.deepEqual(review.selectionIssues.get('title-2'), ['Family animation']);
   await review.previewCleanup();
   assert.equal(review.state.selected.size, 0);
   assert.equal(review.listing.state.page, 1);
@@ -178,6 +184,11 @@ test('finite season narrowing removes the parent and whole-series scope never su
     fingerprint: 'child-inventory',
   };
   review.selectTv(season, true);
+  assert.equal(
+    review.tvSelected(root.item.key + '~tv~1:99'),
+    false,
+    'New children must not join the frozen season.',
+  );
   review.selectTv(child, false);
   assert.deepEqual([...review.state.selected], keys.slice(1));
   assert.equal(review.partialEpisodeCount, 2);
@@ -210,4 +221,95 @@ test('finite selections reject overflow atomically and submit observed inventory
   assert.deepEqual([...review.state.selected], [season.key]);
   await review.createDraft();
   assert.deepEqual(submitted().scopeFingerprints, { [season.key]: 'reviewed-inventory' });
+});
+
+const tvRow = () => ({
+  key: 'series~tv~1:1',
+  rootKey: 'series',
+  rootTitle: 'Harbor',
+  kind: 'episode',
+  seasonNumber: 1,
+  episodeNumber: 1,
+  episodeCount: 1,
+  sourceCount: 1,
+  canReview: true,
+  item: { ...candidate(1).item, key: 'series~tv~1:1', scopeKind: 'episode' },
+});
+const proofFor = (row, eligible = true) => ({
+  ...row,
+  complete: true,
+  eligible,
+  reasons: eligible ? [] : ['Protected: Family'],
+  warnings: [],
+  fingerprint: 'frozen-v1',
+  episodeKeys: [row.key],
+  episodeFingerprints: {},
+  episodeAssets: {},
+  sourceItemIds: ['exact-source'],
+  assetKeys: ['asset'],
+  sourceLabels: {},
+});
+
+test('only a completed eligible explicit certification selects a TV scope', async (context) => {
+  const { review, setCertification, calls } = setup(context);
+  const row = tvRow();
+  let respond;
+  setCertification((request, options) => {
+    assert.equal(request.searchParams.get('revision'), 'browse-v1');
+    assert.equal(options.method, 'POST');
+    return new Promise((resolve) => {
+      respond = resolve;
+    });
+  });
+  const pending = review.checkTvSelection(row, true, 'browse-v1');
+  assert.equal(review.hasSelectionChecks, true);
+  assert.equal(review.state.selected.size, 0);
+  respond(Response.json(proofFor(row)));
+  await pending;
+  assert.deepEqual([...review.state.selected], [row.key]);
+  assert.equal(review.tvSelections.get(row.key).fingerprint, 'frozen-v1');
+  assert.equal(review.hasSelectionChecks, false);
+  assert.equal(calls.filter((call) => call.pathname.includes('/scopes/')).length, 1);
+  review.clearSelection();
+  assert.equal(review.tvSelections.size, 0);
+});
+
+test('blocked certification remains unchecked and keeps the actual reason', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = tvRow();
+  setCertification(() => Response.json(proofFor(row, false)));
+  await review.checkTvSelection(row, true, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(review.tvSelections.size, 0);
+  assert.deepEqual(review.selectionIssues.get(row.key), ['Protected: Family']);
+});
+
+test('policy change and clear selection suppress even late certification responses', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = tvRow();
+  let respond;
+  setCertification(
+    () =>
+      new Promise((resolve) => {
+        respond = resolve;
+      }),
+  );
+  const pending = review.checkTvSelection(row, true, 'browse-v1');
+  review.policyUpdate('inactiveDays', review.state.policy.inactiveDays + 1);
+  respond(Response.json(proofFor(row)));
+  await pending;
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(review.tvSelections.size, 0);
+  assert.equal(review.hasSelectionChecks, false);
+});
+
+test('revision rejection neither stores stale proof nor clears other frozen selections', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = tvRow();
+  review.selectCandidate(candidate(5), true);
+  setCertification(() => Response.json({ error: 'Catalog revision changed.' }, { status: 409 }));
+  await review.checkTvSelection(row, true, 'old-revision');
+  assert.deepEqual([...review.state.selected], ['title-5']);
+  assert.equal(review.tvSelections.has(row.key), false);
+  assert.match(review.selectionIssues.get(row.key)[0], /Reload this list/);
 });

@@ -8,7 +8,6 @@ import '../dialogs/person-duplicate-review';
 import '../dialogs/protection-form';
 import '../pages/auth-page';
 import '../pages/dashboard-page';
-import '../pages/library-page';
 import '../pages/people-page';
 import '../pages/preservation-page';
 import '../pages/reports-page';
