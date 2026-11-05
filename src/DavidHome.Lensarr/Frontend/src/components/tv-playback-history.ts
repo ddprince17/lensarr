@@ -7,10 +7,11 @@ import { LightDomElement } from './light-dom-element';
 import { PagedListing } from '../controllers/paged-listing';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Media } from '../models/media';
-import type { TvNode } from '../models/tv-node';
+import type { TvBrowseRow } from '../models/tv-browse-row';
+import type { TvPlaybackSource } from '../models/tv-playback-source';
 import type { Person } from '../models/person';
 import type { PersonWatchActivity } from '../models/person-watch-activity';
-import { tvPeople, tvActivity } from '../services/tv-api';
+import { tvPeople, tvActivity, tvSources } from '../services/tv-api';
 import { episodeLabel } from '../utils/episode-label';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
 
@@ -20,13 +21,13 @@ export class TvPlaybackHistory extends LightDomElement {
     workspace: { attribute: false },
     root: { attribute: false },
     scope: { attribute: false },
-    sourceLabels: { attribute: false },
     revision: { type: Number },
   };
   workspace!: WorkspaceHost;
   root!: Media;
-  scope?: TvNode;
-  sourceLabels: Record<string, string> = {};
+  scope?: TvBrowseRow;
+  private sourceLabels: Record<string, string> = {};
+  private copies?: PagedListing<TvPlaybackSource>;
   revision = 0;
   private people?: PagedListing<Person>;
   private records?: PagedListing<PersonWatchActivity>;
@@ -34,13 +35,20 @@ export class TvPlaybackHistory extends LightDomElement {
   private personName = '';
   private days = '';
   private source = '';
+  private sourceName = '';
+  private sourceConnection = '';
   private signature = '';
+  private renderRevision = 0;
 
   protected override updated(_changed: PropertyValues) {
     if (!this.root) return;
+    const host = {
+      addController() {},
+      requestUpdate: () => this.requestUpdate(),
+    } as unknown as WorkspaceHost;
     if (!this.people) {
       this.people = new PagedListing<Person>(
-        this.workspace,
+        host,
         (query, signal) => tvPeople(this.workspace.admin, query, signal),
         (page) => {
           if (!this.person && page.items.length) {
@@ -52,17 +60,14 @@ export class TvPlaybackHistory extends LightDomElement {
       );
       void this.people.load();
       this.records = new PagedListing<PersonWatchActivity>(
-        this.workspace,
+        host,
         async (query, signal) => {
           if (!this.person) return { items: [], hasMore: false, nextCursor: null, pageSize: 24 };
-          const group = this.scope?.complete && this.scope.seasonNumber != null;
-          const route = group
-            ? `/tv/${encodeURIComponent(this.root.key)}/seasons/${this.scope!.seasonNumber}/history/${encodeURIComponent(this.person)}`
+          const route = this.scope
+            ? `/tv/${encodeURIComponent(this.root.key)}/scopes/${encodeURIComponent(this.scope.key)}/history/${encodeURIComponent(this.person)}`
             : `/people/${encodeURIComponent(this.person)}/activity`;
           const params = new URLSearchParams(query);
           params.set('titleKey', this.root.key);
-          if (group && this.scope!.episodeNumber != null)
-            params.set('episode', String(this.scope!.episodeNumber));
           if (this.days) params.set('days', this.days);
           if (this.source) params.set('sourceItemId', this.source);
           return tvActivity(route, params, signal);
@@ -73,7 +78,28 @@ export class TvPlaybackHistory extends LightDomElement {
     const signature = this.root.key + ':' + this.scope?.key;
     if (signature !== this.signature) {
       this.signature = signature;
-      this.source = this.scope && !this.scope.complete ? this.scope.sourceItemIds[0] || '' : '';
+      this.source = '';
+      this.sourceName = '';
+      this.sourceConnection = '';
+      this.sourceLabels = {};
+      this.copies?.cancel();
+      this.copies = undefined;
+      if (this.scope) {
+        const root = this.root.key,
+          scope = this.scope.key;
+        this.copies = new PagedListing(
+          host,
+          (query, signal) => tvSources(root, scope, query, signal),
+          (page) => {
+            for (const copy of page.items)
+              this.sourceLabels[copy.connectionId] = copy.connectionName;
+            this.sourceLabels = Object.fromEntries(Object.entries(this.sourceLabels).slice(-64));
+            this.requestUpdate();
+          },
+        );
+        this.copies.state.pageSize = 12;
+        void this.copies.load();
+      }
       this.records?.reset();
       if (this.person) void this.loadRecords();
     }
@@ -81,6 +107,7 @@ export class TvPlaybackHistory extends LightDomElement {
   override disconnectedCallback() {
     this.people?.cancel();
     this.records?.cancel();
+    this.copies?.cancel();
     super.disconnectedCallback();
   }
   private async loadRecords(search = this.records?.searchTerm || '') {
@@ -99,10 +126,11 @@ export class TvPlaybackHistory extends LightDomElement {
   }
 
   render() {
+    const revision = ++this.renderRevision;
     return html`<section class="tv-history" aria-label="Episode playback records">
       <h3>Playback records for ${this.scope?.item.title ?? this.root.title}</h3>
       <p class="cleanup-guidance">
-        ${this.source ? `Exact episode copy on ${this.scope?.sourceLabels[this.scope.item.sources.find((source) => source.id === this.source)?.connectionId || ''] || 'the selected server'}.` : this.scope ? 'All verified catalog copies in this selected scope.' : 'Playback records for this series, including retained historical evidence.'}
+        ${this.source ? `Exact episode copy on ${this.sourceConnection || 'the selected server'}.` : this.scope ? 'Playback records for this exact catalog scope, across its server copies.' : 'Playback records for this series, including retained historical evidence.'}
         Unmapped episode evidence remains in series history. A qualified play is a duration
         threshold; reported progress is shown separately.
       </p>
@@ -138,24 +166,31 @@ export class TvPlaybackHistory extends LightDomElement {
           </select></label
         >
         ${
-          this.scope?.sourceItemIds.length && this.scope.item.sources.length
+          this.copies
             ? html`<label
                 >Episode copy<select
                   aria-label="Episode history copy"
                   .value=${live(this.source)}
                   @change=${(e: Event) => {
                     this.source = (e.target as HTMLSelectElement).value;
+                    const copy = this.copies!.state.items.find(
+                      (copy) => copy.sourceItemId === this.source,
+                    );
+                    this.sourceName = copy ? `${copy.connectionName} / ${copy.title}` : '';
+                    this.sourceConnection = copy?.connectionName ?? '';
                     this.records?.reset();
                     void this.loadRecords();
                   }}
                 >
-                  ${this.scope.complete ? html`<option value="">All verified copies in scope</option>` : nothing}
-                  ${this.scope.item.sources.filter((source) => this.scope!.sourceItemIds.includes(source.id)).map((source) => html`<option value=${source.id}>${this.scope!.sourceLabels[source.connectionId] || source.connectionId} · ${source.libraryName}</option>`)}
+                  <option value="">All copies in this scope</option>
+                  ${this.source && !this.copies.state.items.some((copy) => copy.sourceItemId === this.source) ? html`<option value=${this.source}>${this.sourceName || 'Selected copy'}</option>` : nothing}
+                  ${this.copies.state.items.map((copy) => html`<option value=${copy.sourceItemId}>${copy.connectionName} / ${episodeLabel(copy.seasonNumber, copy.episodeNumber)} / ${copy.title}</option>`)}
                 </select></label
               >`
             : nothing
         }
       </div>
+      ${this.copies ? html`<listing-pagination label="Episode copies" singularLabel="Episode copy" .listing=${this.copies} .revision=${revision}></listing-pagination>` : nothing}
       ${
         this.people
           ? html`<label
@@ -171,7 +206,7 @@ export class TvPlaybackHistory extends LightDomElement {
                 label="People"
                 singularLabel="Person"
                 .listing=${this.people}
-                .revision=${this.revision}
+                .revision=${revision}
               ></listing-pagination>`
           : nothing
       }
@@ -180,6 +215,8 @@ export class TvPlaybackHistory extends LightDomElement {
         @click=${() => {
           this.scope = undefined;
           this.source = '';
+          this.copies?.cancel();
+          this.copies = undefined;
           this.signature = this.root.key + ':undefined';
           this.records?.reset();
           void this.loadRecords();
@@ -227,7 +264,7 @@ export class TvPlaybackHistory extends LightDomElement {
         )}
       </div>
       ${this.person && !this.records?.state.loading && !this.records?.state.items.length ? html`<p>No imported playback records for ${this.scope ? 'this selected episode/season scope' : 'this series'} in this period. This does not prove there was no viewing on other servers or outside imported evidence.</p>` : nothing}
-      ${this.records ? html`<listing-pagination label="Playback records" singularLabel="Playback record" .listing=${this.records} .revision=${this.revision}></listing-pagination>` : nothing}
+      ${this.records ? html`<listing-pagination label="Playback records" singularLabel="Playback record" .listing=${this.records} .revision=${revision}></listing-pagination>` : nothing}
     </section>`;
   }
 }

@@ -1,4 +1,5 @@
 import type { ApiError } from '../models/api-error';
+import { ApiRequestError } from '../models/api-request-error';
 import { apiUrl } from '../utils/api-url';
 
 let csrf = '';
@@ -30,7 +31,8 @@ export async function api<T>(
           ? 'Too many attempts. Wait a minute before trying again.'
           : 'The request failed.',
     }))) as ApiError;
-    throw new Error(
+    throw new ApiRequestError(
+      response.status,
       error.error || error.detail || error.title || `Request failed (${response.status}).`,
     );
   }

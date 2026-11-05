@@ -39,7 +39,7 @@ export class MediaDetail extends ControllerView<MediaController> {
           </div>
         </div>
       </div>
-      ${m.kind === 'series' ? html`<tv-hierarchy .workspace=${this.workspace} .root=${m} .revision=${this.revision}></tv-hierarchy>` : nothing}
+      ${m.kind === 'series' ? html`<tv-hierarchy .workspace=${this.workspace} .root=${m} .scope=${this.controller.state.detailScope} .revision=${this.revision}></tv-hierarchy>` : nothing}
       <div class="report-section">
         <div class="form-grid">
           <div class="field">

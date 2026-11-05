@@ -4,6 +4,7 @@ import type { KeepRequest } from './keep-request';
 import type { Policy } from './policy';
 import type { CleanupSummary } from './cleanup-summary';
 import type { CleanupExecutionReview } from './cleanup-execution-review';
+import type { TvViewMode } from './tv-view-mode';
 export interface CleanupState {
   policy: Policy;
   selected: Set<string>;
@@ -22,7 +23,7 @@ export interface CleanupState {
   executionConfirmation: string;
   keepRequests: KeepRequest[];
   showBlocked: boolean;
-  browseTv: boolean;
+  view: TvViewMode;
   search: string;
   tab: string;
 }

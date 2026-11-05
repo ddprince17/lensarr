@@ -11,11 +11,15 @@ export class ListingPagination extends LightDomElement {
     label: {},
     singularLabel: {},
     revision: { type: Number },
+    retryable: { type: Boolean },
+    reloadLabel: {},
   };
   listing!: PagedListing<unknown>;
   label = 'Results';
   singularLabel = '';
   revision = 0;
+  retryable = true;
+  reloadLabel = 'Start over';
 
   private async navigate(delta: number, event: Event): Promise<void> {
     const button = event.currentTarget as HTMLButtonElement;
@@ -42,15 +46,14 @@ export class ListingPagination extends LightDomElement {
         s.error
           ? html`<div class="listing-error" role="alert">
               <span>${s.error}</span
-              ><button class="button small" @click=${() => void this.listing.load()}>Retry</button
-              ><button
+              >${this.retryable ? html`<button class="button small" @click=${() => void this.listing.load()}>Retry</button>` : nothing}<button
                 class="button small"
                 @click=${() => {
                   this.listing.reset();
                   void this.listing.load();
                 }}
               >
-                Start over
+                ${this.reloadLabel}
               </button>
             </div>`
           : nothing
