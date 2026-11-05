@@ -70,6 +70,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         }
         await ReportingDb.ExecuteAsync(connection, transaction, "PRAGMA user_version=2", cancellationToken).ConfigureAwait(false);
         await new ReportingProjection(connection, transaction).RebuildPersonMatchesAsync(cancellationToken).ConfigureAwait(false);
+        await ReportingTvCatalog.EnsureAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         transaction.Commit();
     }
 
