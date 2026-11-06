@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
@@ -10,16 +11,19 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 public sealed class SqliteReportingStore : IReportingStore, IDisposable
 {
     private readonly ILogger<SqliteReportingStore>? _logger;
+    private readonly IReportingInitializationProgress? _progress;
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writer = new(1, 1);
 
     /// <summary>Creates a SQLite store for the configured database path; directories are created if needed.</summary>
     /// <param name="path">The database location or provider-relative request route.</param>
-    /// <param name="logger">Optional application logging for the one-time reporting index migration.</param>
-    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null)
+    /// <param name="logger">Optional application logging for reporting preparation.</param>
+    /// <param name="progress">Optional database-free startup progress.</param>
+    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null, IReportingInitializationProgress? progress = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _logger = logger;
+        _progress = progress;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -33,6 +37,20 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var cancellation = new ReportingInitializationCancellation(connection, cancellationToken);
+        try
+        {
+            await PrepareAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 9 && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Reporting preparation was cancelled.", exception, cancellationToken);
+        }
+    }
+
+    private async Task PrepareAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var schemaTimer = BeginPreparation("database-schema");
         await using var version = connection.CreateCommand();
         version.CommandText = "PRAGMA user_version";
         var schemaVersion = Convert.ToInt32(await version.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
@@ -61,17 +79,37 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
+        EndPreparation("database-schema", schemaTimer);
+        var reportingTimer = BeginPreparation("reporting-indexes");
         await using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");
         if (await indexed.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null)
         {
-            _logger?.LogInformation("Preparing reporting indexes. Existing playback history is processed in partitions before the application accepts requests.");
+            _logger?.LogInformation("Preparing reporting indexes. Existing playback history is processed in partitions before library operations are enabled.");
             await new ReportingProjection(connection, transaction).RebuildAsync(cancellationToken).ConfigureAwait(false);
             _logger?.LogInformation("Reporting indexes are ready.");
         }
         await ReportingDb.ExecuteAsync(connection, transaction, "PRAGMA user_version=2", cancellationToken).ConfigureAwait(false);
+        EndPreparation("reporting-indexes", reportingTimer);
+        var peopleTimer = BeginPreparation("person-lookups");
         await new ReportingProjection(connection, transaction).RebuildPersonMatchesAsync(cancellationToken).ConfigureAwait(false);
+        EndPreparation("person-lookups", peopleTimer);
+        var tvTimer = BeginPreparation("tv-index");
         await ReportingTvCatalog.EnsureAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         transaction.Commit();
+        EndPreparation("tv-index", tvTimer);
+    }
+
+    private Stopwatch BeginPreparation(string stage)
+    {
+        _progress?.Report(stage);
+        _logger?.LogInformation("Reporting preparation {Stage} started.", stage);
+        return Stopwatch.StartNew();
+    }
+
+    private void EndPreparation(string stage, Stopwatch elapsed)
+    {
+        _logger?.LogInformation("Reporting preparation {Stage} completed in {ElapsedMilliseconds} ms.", stage, elapsed.ElapsedMilliseconds);
     }
 
     /// <inheritdoc />

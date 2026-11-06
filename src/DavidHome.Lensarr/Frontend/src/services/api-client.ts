@@ -31,6 +31,13 @@ export async function api<T>(
           ? 'Too many attempts. Wait a minute before trying again.'
           : 'The request failed.',
     }))) as ApiError;
+    if (
+      response.status === 503 &&
+      ['initializing', 'initialization_failed', 'initialization_cancelled'].includes(
+        error.code || '',
+      )
+    )
+      window.dispatchEvent(new Event('application-preparing'));
     throw new ApiRequestError(
       response.status,
       error.error || error.detail || error.title || `Request failed (${response.status}).`,

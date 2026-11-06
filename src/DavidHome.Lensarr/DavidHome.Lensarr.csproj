@@ -5,6 +5,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DavidHome.Lensarr.Tests" />
     <ProjectReference Include="../DavidHome.Lensarr.Models/DavidHome.Lensarr.Models.csproj" />
     <ProjectReference Include="../DavidHome.Lensarr.Contracts/DavidHome.Lensarr.Contracts.csproj" />
     <ProjectReference Include="../DavidHome.Lensarr.Core/DavidHome.Lensarr.Core.csproj" />
