@@ -64,9 +64,26 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         var items = new List<SourceItem>();
         foreach (var library in libraries)
         {
+            var seasonArt = new Dictionary<string, ArtworkReference>();
             await foreach (var row in _items.ReadAsync(c, library.Id, null, JellyfinMediaTypes.Catalog(library.Type), ct).ConfigureAwait(false))
             {
-                items.Add(ParseItem(c, library, row));
+                if (row.Text("Type") == "Season")
+                {
+                    var seasonId = row.GuidText("Id");
+                    var tag = row.Get("ImageTags").Text("Primary");
+                    if (seasonId.Length > 0 && tag.Length > 0)
+                    {
+                        seasonArt[seasonId] = ArtworkReference.From($"Items/{E(seasonId)}/Images/Primary?tag={E(tag)}&maxWidth=600&quality=85", tag)!;
+                    }
+                }
+                else
+                {
+                    items.Add(ParseItem(c, library, row));
+                }
+            }
+            foreach (var item in items.Where(item => item.LibraryId == library.Id && item.Kind == MediaKind.Episode && item.SeasonExternalId is not null))
+            {
+                item.SeasonPoster = seasonArt.GetValueOrDefault(item.SeasonExternalId!);
             }
         }
         var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
@@ -258,6 +275,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
             Year = row.Number("ProductionYear") is double year ? (int)year : null,
             SeriesExternalId = row.GuidText("SeriesId") is { Length: > 0 } series ? series : null,
             SeriesTitle = row.Text("SeriesName"),
+            SeasonExternalId = row.GuidText("SeasonId") is { Length: > 0 } seasonId ? seasonId : null,
             SeasonNumber = row.Number("ParentIndexNumber") is double season ? (int)season : null,
             EpisodeNumber = row.Number("IndexNumber") is double episode ? (int)episode : null,
             EpisodeEndNumber = row.Number("IndexNumberEnd") is double end ? (int)end : null,

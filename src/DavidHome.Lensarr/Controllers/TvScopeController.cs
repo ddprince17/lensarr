@@ -26,10 +26,14 @@ public sealed class TvScopeController(ITvScopeQueries queries, IMediaRequesterQu
         var overview = await queries.OverviewAsync(rootKey, scopeKey, request, ct);
         return Ok(new
         {
-            overview.Scope, item = ApiResponseMapping.TitleDto(overview.Item, IsAdministrator), overview.Parents, overview.Artwork,
+            overview.Scope,
+            item = ApiResponseMapping.TitleDto(overview.Item, IsAdministrator),
+            overview.Parents,
+            overview.Artwork,
             capabilities = overview.Capabilities with
             {
-                Viewers = IsAdministrator && overview.Capabilities.Viewers, Files = IsAdministrator && overview.Capabilities.Files,
+                Viewers = IsAdministrator && overview.Capabilities.Viewers,
+                Files = IsAdministrator && overview.Capabilities.Files,
                 RelatedRequests = IsAdministrator && overview.Capabilities.RelatedRequests,
                 Preserve = IsAdministrator && scopeKey == rootKey
             }

@@ -99,6 +99,38 @@ internal static class ReportingTvScopeMetadata
                 metrics[row.Key] = rootMetrics[row.Key] with { Item = rootMetrics[row.Key].Item with { EpisodeCount = row.EpisodeCount } };
             }
         }
+        if (request.SourceItemId is not null || request.MediaServerId is not null || policy?.LibraryIds is { Length: > 0 })
+        {
+            var counts = await CountsAsync(connection, transaction, rows, request, policy, ct).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                metrics[row.Key] = metrics[row.Key] with { Item = metrics[row.Key].Item with { EpisodeCount = counts[row.Key].Episodes } };
+            }
+        }
         return metrics;
+    }
+
+    internal static async Task<Dictionary<string, (int Episodes, int Sources, bool Known)>> CountsAsync(SqliteConnection connection,
+        SqliteTransaction transaction, TvScopeRow[] rows, ListingRequest request, CleanupPolicy? policy, CancellationToken ct)
+    {
+        var counts = rows.ToDictionary(row => row.Key, row => (Episodes: row.EpisodeCount, Sources: row.SourceCount, Known: row.Known));
+        if (request.SourceItemId is null && request.MediaServerId is null && policy?.LibraryIds is not { Length: > 0 })
+        {
+            return counts;
+        }
+        await using var command = ReportingDb.Command(connection, transaction, """
+            SELECT n.id,n.kind,count(DISTINCT s.member),count(*),min(s.season>=0 AND s.episode>0)
+            FROM json_each($keys) k JOIN reporting_tv_discovery n ON n.id=k.value JOIN reporting_tv_sources s ON s.root=n.root
+              AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
+            WHERE ($source IS NULL OR s.id=$source) AND ($server IS NULL OR s.connection=$server)
+              AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries))) GROUP BY n.id
+            """, ("$keys", JsonSerializer.Serialize(rows.Select(row => row.Key))), ("$source", request.SourceItemId),
+            ("$server", request.MediaServerId), ("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? [])));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            counts[reader.GetString(0)] = (reader.GetString(1) == "movie" ? 0 : reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4) != 0);
+        }
+        return counts;
     }
 }

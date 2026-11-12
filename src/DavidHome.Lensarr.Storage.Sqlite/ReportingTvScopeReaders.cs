@@ -29,7 +29,7 @@ internal static class ReportingTvScopeReaders
               FROM period GROUP BY person
             ), counters AS (
               SELECT t.person,sum(t.plays) provider FROM chosen c CROSS JOIN reporting_counters t
-              WHERE t.connection=c.connection AND EXISTS(SELECT 1 FROM documents u WHERE u.type='UsageCounter' AND u.id=t.id AND json_extract(u.json,'$.externalItemId')=c.external) GROUP BY t.person
+              WHERE t.connection=c.connection AND EXISTS(SELECT 1 FROM reporting_tv_counter_sources mapping WHERE mapping.id=t.id AND mapping.connection=c.connection AND mapping.item=c.external) GROUP BY t.person
             ), history AS (
               SELECT h.person,max(h.last) last FROM chosen c CROSS JOIN reporting_history_people h
               WHERE h.server=c.connection AND h.item=c.external GROUP BY h.person
@@ -45,10 +45,13 @@ internal static class ReportingTvScopeReaders
         command.Parameters.AddWithValue("$source", (object?)request.SourceItemId ?? DBNull.Value);
         var page = await SqliteReportingQueries.PageAsync(command, request, cursor, reader => new TitleViewerMetrics
         {
-            Id = (string)reader["id"], Name = JsonSerializer.Deserialize<Person>((string)reader["json"], ModelJson.Options)!.Name,
-            Plays = ReportingMetrics.Number(reader, "plays"), NativeHistoryPlays = ReportingMetrics.Number(reader, "native"),
+            Id = (string)reader["id"],
+            Name = JsonSerializer.Deserialize<Person>((string)reader["json"], ModelJson.Options)!.Name,
+            Plays = ReportingMetrics.Number(reader, "plays"),
+            NativeHistoryPlays = ReportingMetrics.Number(reader, "native"),
             ProviderPlayCount = reader["provider"] is DBNull ? null : ReportingMetrics.Number(reader, "provider"),
-            WatchTime = ReportingMetrics.Watch(reader), LastPlayedAt = ReportingMetrics.Last(reader, "last")
+            WatchTime = ReportingMetrics.Watch(reader),
+            LastPlayedAt = ReportingMetrics.Last(reader, "last")
         }, ct).ConfigureAwait(false);
         return page with { NextCursor = ReportingTvCursor.Encode(page.NextCursor, revision) };
     }

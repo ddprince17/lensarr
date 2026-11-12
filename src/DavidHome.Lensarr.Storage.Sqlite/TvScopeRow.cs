@@ -7,6 +7,11 @@ internal sealed record TvScopeRow(string Key, string Root, string? Parent, strin
 {
     internal TvScopeContext Context => new()
     {
-        Key = Key, RootKey = Root, Kind = Kind, Title = Item.Title, SeasonNumber = Item.SeasonNumber, EpisodeNumber = Item.EpisodeNumber
+        Key = Key,
+        RootKey = Root,
+        Kind = Kind,
+        Title = Item.Title,
+        SeasonNumber = Item.SeasonNumber,
+        EpisodeNumber = Item.EpisodeNumber
     };
 }

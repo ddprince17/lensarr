@@ -40,10 +40,27 @@ public sealed class TvDiscoveryController(ITvDiscoveryQueries queries) : Reporti
     {
         items = page.Items.Select(hit => new
         {
-            hit.Key, hit.Kind, hit.RootKey, hit.SeasonNumber, hit.EpisodeNumber, hit.Title, hit.DisplayTitle,
-            root = ApiResponseMapping.TitleDto(hit.Root, IsAdministrator), item = ApiResponseMapping.TitleDto(hit.Item, IsAdministrator),
-            hit.Path, hit.Artwork, hit.Eligibility, hit.CanReview, hit.CanReviewReason, hit.EpisodeCount, hit.SourceCount
+            hit.Key,
+            hit.Kind,
+            hit.RootKey,
+            hit.SeasonNumber,
+            hit.EpisodeNumber,
+            hit.Title,
+            hit.DisplayTitle,
+            root = ApiResponseMapping.TitleDto(hit.Root, IsAdministrator),
+            item = ApiResponseMapping.TitleDto(hit.Item, IsAdministrator),
+            hit.Path,
+            hit.Artwork,
+            hit.Eligibility,
+            hit.CanReview,
+            hit.CanReviewReason,
+            hit.EpisodeCount,
+            hit.SourceCount
         }),
-        page.HasMore, page.NextCursor, page.PageSize, page.TotalCount, page.Revision
+        page.HasMore,
+        page.NextCursor,
+        page.PageSize,
+        page.TotalCount,
+        page.Revision
     });
 }

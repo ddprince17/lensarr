@@ -44,6 +44,51 @@ public sealed class TvCleanupTests
         return batch;
     }
 
+    [DataTestMethod]
+    [DataRow("review")]
+    [DataRow("queue")]
+    [DataRow("execute")]
+    public async Task FreshAncestorPolicyFailureCannotBypassFinalLifecycleGuards(string stage)
+    {
+        await using var fixture = new TestFixture();
+        var root = await SeedAsync(fixture);
+        var batch = await ReadyAsync(fixture, [CleanupScopes.Key(root, 1, 1)]);
+        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        if (stage == "execute")
+        {
+            await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
+        }
+        await fixture.Store.WriteAsync(new PlayEvent
+        {
+            Id = "late-sibling-play",
+            ExternalEventId = "late-sibling-play",
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalItemId = "ep2",
+            ExternalUserId = "someone",
+            StartedAt = fixture.Now.AddMinutes(-1),
+            Evidence = EvidenceKind.NativeHistory
+        });
+        if (stage == "review")
+        {
+            var blocked = await fixture.Workflow.ReviewAsync(batch.Id, default);
+            Assert.IsTrue(blocked.Items.All(item => !item.Eligible));
+        }
+        else if (stage == "queue")
+        {
+            await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
+        }
+        else
+        {
+            await fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
+            var result = await fixture.Cleanup.RequiredAsync(batch.Id, default);
+            Assert.IsTrue(result.Targets.Single().Actions.All(action => action.Status == "skipped" && action.AttemptedAt is null));
+        }
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        Assert.AreEqual(0, fixture.Sonarr.SelectiveUnmonitors);
+        Assert.IsTrue((await fixture.Store.ReadAllAsync<SourceItem>()).All(source => source.Available));
+    }
+
     [TestMethod]
     public async Task KnownSeriesPolicyFailureBlocksOlderEpisodeBeforeDraftOrProviderActions()
     {

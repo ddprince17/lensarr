@@ -46,8 +46,12 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
         {
             items = candidates.Select(candidate => new
             {
-                item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings,
-                candidate.Eligibility, fingerprint = candidate.Metrics.Item.Fingerprint
+                item = ApiResponseMapping.TitleDto(candidate.Metrics, true),
+                candidate.Eligible,
+                candidate.Reasons,
+                candidate.Warnings,
+                candidate.Eligibility,
+                fingerprint = candidate.Metrics.Item.Fingerprint
             })
         });
     }

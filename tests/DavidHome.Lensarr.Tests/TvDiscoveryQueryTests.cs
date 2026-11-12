@@ -20,7 +20,7 @@ public sealed class TvDiscoveryQueryTests
                 SeriesTitle = source.Kind == MediaKind.Episode ? "Rick & Morty" : source.SeriesTitle
             }));
         var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
-        foreach (var text in new[] { "rick and morty season2", "season 2 rick & morty", "season2rickandmorty" })
+        foreach (var text in new[] { "rick and morty season2", "season 2 rick & morty", "season2rickandmorty", "MORTY RICK s2", "rcik morty season2" })
         {
             var page = await query.ReadAsync("grouped", new() { Search = text, Kind = "series" }, null, default);
             Assert.AreEqual(1L, page.TotalCount, text);
@@ -34,7 +34,7 @@ public sealed class TvDiscoveryQueryTests
         var globalSeason = await query.ReadAsync("grouped", new() { Search = "Season1" }, null, default);
         Assert.AreEqual(3L, globalSeason.TotalCount);
         Assert.IsTrue(globalSeason.Items.All(hit => hit.Kind == "season" && hit.SeasonNumber == 1));
-        foreach (var text in new[] { "rick s1e3", "Anatomy Park", "S01E03 rick" })
+        foreach (var text in new[] { "rick s1e3", "Anatomy Park", "S01E03 rick", "anatomy prk" })
         {
             var episode = await query.ReadAsync("grouped", new() { Search = text, Kind = "series" }, null, default);
             Assert.AreEqual(1L, episode.TotalCount, text);
@@ -91,8 +91,14 @@ public sealed class TvDiscoveryQueryTests
         var leaf = seed.Episodes.First(source => source.SeriesExternalId == "show-0");
         await fixture.Store.WriteAsync(new PlayEvent
         {
-            Id = "recent", ExternalEventId = "recent", ConnectionId = "plex", MediaServerConnectionId = "plex",
-            ExternalItemId = leaf.ExternalId, ExternalUserId = "someone", StartedAt = fixture.Now.AddDays(-1), Evidence = EvidenceKind.NativeHistory
+            Id = "recent",
+            ExternalEventId = "recent",
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalItemId = leaf.ExternalId,
+            ExternalUserId = "someone",
+            StartedAt = fixture.Now.AddDays(-1),
+            Evidence = EvidenceKind.NativeHistory
         });
         var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
         var policy = new CleanupPolicy { IncludeNeverPlayed = true };

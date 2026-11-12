@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -22,8 +23,11 @@ internal static class ReportingTvArtwork
                 var image = reader["image"] is string json ? JsonSerializer.Deserialize<CachedImage>(json, ModelJson.Options) : null;
                 var candidate = new TvArtworkCandidate
                 {
-                    Key = key, Url = "/api/v1/artwork/" + key + (image is null ? "" : "?v=" + image.Hash),
-                    OriginScopeKey = (string)reader["scope"], Kind = (string)reader["kind"], AssetIdentity = (string)reader["asset"]
+                    Key = key,
+                    Url = "/api/v1/artwork/" + key + ("?v=" + (image?.Hash ?? Identity.For("artwork-revision", (string)reader["reference"]))),
+                    OriginScopeKey = (string)reader["scope"],
+                    Kind = (string)reader["kind"],
+                    AssetIdentity = (string)reader["asset"]
                 };
                 if (!images.TryGetValue(candidate.OriginScopeKey, out var list))
                 {

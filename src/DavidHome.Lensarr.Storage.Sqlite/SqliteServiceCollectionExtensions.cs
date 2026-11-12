@@ -20,6 +20,7 @@ public static class SqliteServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         services.AddSingleton<ITvBrowseQueries>(_ => new SqliteTvBrowseQueries(path));
         services.AddSingleton<ITvDiscoveryQueries>(_ => new SqliteTvDiscoveryQueries(path));
+        services.AddSingleton<IArtworkOnDemand>(provider => new SqliteArtworkOnDemand(path, provider.GetRequiredService<IArtworkCache>()));
         services.AddSingleton<ITvScopeQueries>(_ => new SqliteTvScopeQueries(path));
         services.AddSingleton<ITvHierarchyQueries>(_ => new SqliteTvHierarchyQueries(path));
         services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));

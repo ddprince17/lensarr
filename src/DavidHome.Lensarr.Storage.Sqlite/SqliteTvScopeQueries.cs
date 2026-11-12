@@ -28,7 +28,9 @@ public sealed class SqliteTvScopeQueries(string path) : ITvScopeQueries
         var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, [row], ct).ConfigureAwait(false);
         return new()
         {
-            Scope = row.Context, Item = metrics[row.Key], Parents = ReportingTvScopeMetadata.Parents(row, contexts),
+            Scope = row.Context,
+            Item = metrics[row.Key],
+            Parents = ReportingTvScopeMetadata.Parents(row, contexts),
             Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
             Capabilities = new() { Viewers = true, Files = true, History = true, RelatedRequests = row.Key == row.Root || row.Item.SeasonNumber is >= 0 }
         };
