@@ -24,6 +24,14 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
     const controller = this.controller,
       state = controller.state,
       browse = controller.tvBrowse;
+    const resultStatus =
+      !browse || browse.listing.state.loading
+        ? state.search.trim()
+          ? 'Searching…'
+          : 'Results updating…'
+        : browse.listing.state.error
+          ? 'Results unavailable.'
+          : `${number(browse.state.totalCount)} ${browse.state.totalCount === 1 ? 'match' : 'matches'}${state.view === 'grouped' ? '' : ` / TV ${state.view}`}.`;
     const hidden = [...state.selected].filter((key) => !this.visible.has(key)).length;
     const whole = [...state.selected].filter((key) => !key.includes('~tv~')).length;
     return html`<section
@@ -63,9 +71,7 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         ${checkbox('Show ineligible titles', state.showBlocked, (show) => controller.showBlockedCandidates(show))}
       </div>
       <p class="tv-browse-caption">
-        ${number(browse?.state.totalCount ?? 0)} matching
-        ${state.view === 'grouped' ? 'titles' : `TV ${state.view}`}. Eligibility is checked when you
-        select an
+        ${resultStatus} Eligibility is checked when you select an
         item.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
         ${state.search ? html`<button class="button small" @click=${() => controller.searchCandidates('')}>Clear search</button>` : nothing}
       </p>

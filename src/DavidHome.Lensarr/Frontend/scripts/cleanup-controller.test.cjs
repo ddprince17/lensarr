@@ -435,3 +435,20 @@ test('whole-series selection uses its own preview contract without finite episod
     false,
   );
 });
+
+test('unknown-number source keys use explicit ancestry when displaying and clearing a whole-series selection', async (context) => {
+  const { review } = setup(context);
+  const root = { ...candidate(1), item: { ...candidate(1).item, key: 'series', kind: 'series' } };
+  review.selectCandidate(root, true);
+  const row = {
+    ...tvRow(),
+    key: 'series~unmapped~exact-source',
+    canReview: false,
+    seasonNumber: null,
+    episodeNumber: null,
+  };
+  assert.equal(review.tvSelected(row.key, row.rootKey), true);
+  await review.checkTvSelection(row, false, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(review.tvSelections.size, 0);
+});

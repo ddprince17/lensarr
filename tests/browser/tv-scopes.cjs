@@ -47,9 +47,10 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   })));
   expect(Math.max(...rails.map(row => row.check)) - Math.min(...rails.map(row => row.check))).toBeLessThan(1);
   expect(rails.every(row => row.check < row.disclosure)).toBe(true);
-  const wholePreview = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cleanup/selections/preview'));
-  const whole = rootRow.locator(':scope > .tv-browser-row > input'); await whole.check();
+  const wholePreview = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cleanup/selections/preview')); wholePreview.catch(() => {});
+  const whole = rootRow.locator(':scope > .tv-browser-row > input'); await whole.click();
   expect((await (await wholePreview).json()).items[0].eligible).toBe(true); await expect(whole).toBeChecked();
+  await expect(episodeRow.locator(':scope > .tv-browser-row > input')).toBeChecked();
   await episodeRow.locator(':scope > .tv-browser-row > input').uncheck(); expect(await selectedKeys()).not.toContain(root.key);
   expect(await selectedKeys()).toEqual([]);
   // Explicit season certification remains a real pending state, independent of timers/global renders.
@@ -57,10 +58,10 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   const hold = async route => { await Promise.race([gate, new Promise(resolve => setTimeout(resolve, 5000))]); await route.continue(); };
   await page.route('**/api/v1/tv/*/scopes/*/preview?*', hold);
   const checked = page.waitForResponse(response => /\/scopes\/[^/]+\/preview$/.test(new URL(response.url()).pathname));
-  const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input'); await seasonCheck.click();
-  await expect(seasonRow.getByText('Checking season…', { exact: true })).toBeVisible(); await expect(seasonCheck).not.toBeChecked();
+  const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input'); await seasonCheck.focus(); await page.keyboard.press('Space');
+  await expect(seasonRow.getByText('Checking season…', { exact: true })).toBeVisible(); await expect(seasonCheck).not.toBeChecked(); await expect(seasonCheck).toBeFocused(); await page.keyboard.press('Space'); await expect(seasonCheck).not.toBeChecked();
   await expect(candidates.getByRole('button', { name: 'Create draft', exact: true })).toBeDisabled(); release();
-  expect((await (await checked).json()).eligible).toBe(true); await expect(seasonCheck).toBeChecked();
+  expect((await (await checked).json()).eligible).toBe(true); await expect(seasonCheck).toBeChecked(); await expect(seasonCheck).toBeFocused();
   await page.unroute('**/api/v1/tv/*/scopes/*/preview?*', hold);
   await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
   await expect.poll(() => seasonCheck.evaluate(element => element.indeterminate)).toBe(true);
@@ -91,6 +92,33 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await expect(candidates.getByRole('alert')).toContainText('The library changed. Reload this list.');
   await page.unroute('**/api/v1/tv/discover/preview?*', stale); await candidates.getByRole('button', { name: 'Reload list', exact: true }).click();
   await expect(flatPager).toContainText('Page 1'); expect(await selectedKeys()).toEqual(selected);
+  // A held read must show pending status, then the actual empty result; a superseded read aborts.
+  let releaseSearch, pendingStarted;
+  const searchGate = new Promise(resolve => { releaseSearch = resolve; });
+  const searchStarted = new Promise(resolve => { pendingStarted = resolve; });
+  const holdSearch = async route => {
+    if (new URL(route.request().url()).searchParams.get('search') !== '__pending_search__') return route.continue();
+    pendingStarted(); await Promise.race([searchGate, new Promise(resolve => setTimeout(resolve, 5000))]); await route.continue();
+  };
+  await page.route('**/api/v1/tv/discover/preview?*', holdSearch);
+  const emptyResult = waitDiscovery('episodes', '__pending_search__');
+  await search.fill('__pending_search__'); await Promise.race([searchStarted, new Promise((_,reject) => setTimeout(() => reject(new Error('Held search did not start')), 5000))]);
+  await expect(candidates.locator('.tv-browse-caption')).toContainText('Searching…'); await expect(candidates.locator('.tv-browse-caption')).not.toContainText('0 matches');
+  releaseSearch(); expect((await (await emptyResult).json()).totalCount).toBe(0); await expect(candidates.locator('.tv-browse-caption')).toContainText('0 matches');
+  await page.unroute('**/api/v1/tv/discover/preview?*', holdSearch);
+  let releaseOld, oldStarted;
+  const oldGate = new Promise(resolve => { releaseOld = resolve; }), oldRequest = new Promise(resolve => { oldStarted = resolve; });
+  const obsolete = async route => {
+    if (new URL(route.request().url()).searchParams.get('search') !== '__obsolete_search__') return route.continue();
+    oldStarted(); await Promise.race([oldGate, new Promise(resolve => setTimeout(resolve, 5000))]);
+    if (!route.request().failure()) await route.continue();
+  };
+  await page.route('**/api/v1/tv/discover/preview?*', obsolete);
+  await search.fill('__obsolete_search__'); await Promise.race([oldRequest,new Promise((_,reject) => setTimeout(() => reject(new Error('Obsolete search did not start')),5000))]);
+  const aborted = page.waitForEvent('requestfailed',{predicate:request => new URL(request.url()).searchParams.get('search') === '__obsolete_search__',timeout:5000});
+  await search.fill(root.title); expect((await aborted).failure().errorText).toContain('ERR_ABORTED'); releaseOld();
+  await expect(candidates.locator('.tv-title-button').first()).toBeVisible(); await expect(candidates.getByRole('alert')).toHaveCount(0);
+  expect(await selectedKeys()).toEqual(selected); await page.unroute('**/api/v1/tv/discover/preview?*', obsolete);
   await view.selectOption('grouped');
   // Global search returns direct child paths in one request; no per-parent search/auto-expansion.
   const searchExamples = [`${root.title} season 1`, `season 1 ${root.title}`, 'Season 1', `${root.title.split(' ')[0]} s1e3`];
@@ -125,13 +153,27 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await expect(records.getByRole('combobox', { name: 'Episode history period', exact: true })).toHaveValue('');
   await expect(records.locator('.tv-playback-row').first()).toBeVisible();
   if (options.fixture) { await expect(records.locator('.tv-playback-row')).toHaveCount(2); await expect(records.locator('.tv-playback-list')).toContainText('2023'); }
+  const personChoice = records.getByRole('combobox', { name: 'Person for episode history', exact: true });
+  const personId = await personChoice.inputValue(); expect(personId).toBeTruthy();
+  const retained = await (await page.request.get(`${origin}/api/v1/tv/${encodeURIComponent(root.key)}/scopes/${encodeURIComponent(overview.scope.key)}/history/${encodeURIComponent(personId)}`)).json();
+  const exactCopy = retained.items.find(record => record.sourceItemId)?.sourceItemId; expect(exactCopy).toBeTruthy();
+  const copyChoice = records.getByRole('combobox', { name: 'Episode history copy', exact: true });
+  await expect(copyChoice.locator('option')).not.toHaveCount(1);
+  const copyResponse = page.waitForResponse(response => response.url().includes('/history/') && new URL(response.url()).searchParams.get('sourceItemId') === exactCopy);
+  await copyChoice.selectOption(exactCopy); const exactRecords = await (await copyResponse).json();
+  expect(exactRecords.items.length).toBeGreaterThan(0); expect(exactRecords.items.every(record => record.sourceItemId === exactCopy)).toBe(true);
+  await expect(records.locator('.tv-playback-row')).toHaveCount(exactRecords.items.length); await expect(copyChoice).toHaveValue(exactCopy);
+  const selectedPersonName = await personChoice.locator('option:checked').textContent();
+  const emptyPeople = page.waitForResponse(response => response.url().includes('/people/') && new URL(response.url()).searchParams.get('search') === '__no_matching_person__');
+  await records.getByRole('searchbox', { name: 'Find person for episode history', exact: true }).fill('__no_matching_person__'); await emptyPeople;
+  await expect(personChoice).toHaveValue(personId); await expect(personChoice.locator('option:checked')).toHaveText(selectedPersonName);
   await take('discovery-history-desktop');
-  await page.setViewportSize({ width: 390, height: 844 }); await take('discovery-episode-overview-mobile', dialog.locator('media-detail')); await take('discovery-history-mobile', records.locator('.tv-playback-row').first()); await page.setViewportSize(viewport);
+  await page.setViewportSize({ width: 390, height: 844 }); await take('discovery-episode-overview-mobile', dialog.locator('.media-scope-overview h2')); await take('discovery-history-mobile', records.locator('.tv-playback-row').first()); await page.setViewportSize(viewport);
   await dialog.locator('[data-evidence="files"] > summary').click(); await expect(dialog.getByRole('navigation', { name: 'Files pages', exact: true })).toBeVisible();
   await page.keyboard.press('Escape'); await expect(detailButton).toBeFocused();
   // Preserve the existing lifecycle: selected episode -> notices -> ready -> fresh typed final review; do not execute.
   await candidates.getByRole('button', { name: 'Clear selection', exact: true }).click();
-  const first = candidates.locator('[data-scope] input[type=checkbox]').first(); await first.check(); await expect(first).toBeChecked();
+  const first = candidates.locator('[data-scope] input[type=checkbox]').first(); await first.click(); await expect(first).toBeChecked();
   const createdResponse = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/cleanup/batches') && response.status() === 200);
   await candidates.getByRole('button', { name: 'Create draft', exact: true }).click(); const created = await (await createdResponse).json();
   const plan = page.locator(`[aria-labelledby="plan-${created.id}"]`); await plan.getByRole('button', { name: 'Prepare notices', exact: true }).click();
@@ -154,6 +196,17 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await expect(page.getByText('Planned episodes (1)', { exact: true }).first()).toBeVisible();
   await page.getByText('Planned episodes (1)', { exact: true }).first().click();
   await expect(page.getByRole('combobox', { name: 'Report batch', exact: true }).locator('option:checked')).toContainText(created.name);
+  await expect(page.getByRole('heading', { name: /Related to your requests/ })).toBeVisible();
+  await expect(page.getByText('These titles match your explicit requests in Seerr.', { exact: true })).toHaveCount(0);
+  const selectedReportKey = await page.evaluate(() => document.querySelector('lensarr-app').reports.state.selectedReport);
+  const selectedReport = noticePage.items.find(report => `${report.batchId}:${report.personId}` === selectedReportKey); expect(selectedReport).toBeTruthy();
+  const relatedCount = selectedReport.requested.length;
+  await expect(page.locator('.report-select.active')).toContainText(`${relatedCount} related item${relatedCount === 1 ? '' : 's'}`);
+  if (options.fixture) expect(relatedCount).toBe(1);
+  const exportUrl = new URL(await page.getByRole('link', { name: 'HTML', exact: true }).getAttribute('href'), origin).href;
+  const exported = await page.request.get(exportUrl); expect(exported.ok()).toBe(true); const exportedNotice = await exported.text();
+  expect(exportedNotice).toContain('Related to your requests'); expect(exportedNotice).not.toContain('Items you requested');
+  if (options.fixture) expect(exportedNotice).toContain('no episode-specific request is inferred');
   await page.screenshot({ path: path.join(artifactPath, 'tv-notices-desktop.png'), fullPage: true });
   await page.unroute('**/api/v1/cleanup/batches?*', otherBatch);
   await page.getByRole('link', { name: 'Back to plans', exact: true }).click();
@@ -168,7 +221,7 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await review.click();
   await expect(dialog.getByText('Selected episode', { exact: false }).first()).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Simulate reviewed cleanup', exact: true })).toBeDisabled();
-  await dialog.getByText('Review 1 file/version addresses', { exact: true }).first().click();
+  await dialog.getByText(/Review \d+ file\/version address(?:es)?/).first().click();
   await page.screenshot({ path: path.join(artifactPath, 'tv-final-review-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await dialog.getByLabel('Type DELETE MEDIA to confirm', { exact: true }).scrollIntoViewIfNeeded();
@@ -189,5 +242,6 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await expect(libraryView).toHaveValue('grouped'); await expect(page.locator('library-page .tv-browser-row').first()).toBeVisible();
   const controls = await page.locator('library-page .tv-filter-control input, library-page .tv-filter-control select').evaluateAll(elements => elements.map(element => { const rect = element.getBoundingClientRect(); return { top: rect.top, height: rect.height }; }));
   expect(controls.every(control => Math.abs(control.height - 40) < 1)).toBe(true); expect(Math.max(...controls.map(control => control.top)) - Math.min(...controls.map(control => control.top))).toBeLessThan(1);
+  if (options.fixture) await require('./tv-rich-scopes.cjs')(page, artifactPath);
   page.off('request', observe); console.log(JSON.stringify({ tvDiscovery: 'passed', requests: requests.length, certificationRequests: certificates() }));
 };

@@ -22,7 +22,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
     return html`${heading(
       'Give people a heads-up',
       this.workspace.admin
-        ? 'Personal notices, with their requested titles first.'
+        ? 'Personal notices, with items related to requests first.'
         : 'See planned removals and ask to keep a favourite.',
       this.workspace.admin
         ? html`<select
@@ -100,7 +100,8 @@ export class ReportsPage extends ControllerView<ReportsController> {
                       <div>
                         <div class="text-xs font-medium">${r.name}</div>
                         <div class="muted text-xs mt-1">
-                          ${r.requested.length} requested · ${r.other.length} other
+                          ${r.requested.length} related
+                          ${r.requested.length === 1 ? 'item' : 'items'} · ${r.other.length} other
                         </div>
                       </div>
                     </div>
@@ -138,7 +139,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                         from your libraries.
                         ${report.deleteAfter ? `Ready for final administrator review: ${date(report.deleteAfter)}. Deletion requires a separate confirmation.` : `The ${report.noticeDays}-day waiting period starts after every required notice is complete.`}
                       </p>
-                      ${report.warnings.map((w) => html`<div class="notice mt-4">${w}</div>`)}${this.reportSection('Items you requested', 'These titles match your explicit requests in Seerr.', report.requested, report)}${this.reportSection('Other planned items', 'Other titles in your libraries included in this plan.', report.other, report)}
+                      ${report.warnings.map((w) => html`<div class="notice mt-4">${w}</div>`)}${this.reportSection('Related to your requests', 'These planned items relate to your recorded Seerr requests. Each item shows the retained request scope.', report.requested, report)}${this.reportSection('Other planned items', 'Other titles in your libraries included in this plan.', report.other, report)}
                       <p class="help-note">
                         ${icon('info')}A pending keep request protects a title until an
                         administrator reviews it.

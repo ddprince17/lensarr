@@ -26,6 +26,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     };
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
     await check('Titles');
+    await expect(nav('Titles').getByLabel('Titles per page', { exact: true })).toHaveValue('24');
     const rows = page.locator('library-page tv-browse-list > .tv-row-list > .tv-row-group'); await expect(rows).toHaveCount(24);
     const first = await rows.locator('.tv-title-button').allTextContents();
     const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/tv/discover' && new URL(r.url()).searchParams.has('cursor'));

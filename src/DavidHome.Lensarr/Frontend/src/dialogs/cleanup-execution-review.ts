@@ -81,7 +81,7 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
                                           ? html`<details>
                                               <summary>
                                                 Review ${action.files!.length} file/version
-                                                addresses
+                                                ${action.files!.length === 1 ? 'address' : 'addresses'}
                                               </summary>
                                               <ul>
                                                 ${action.files!.map((file) => html`<li class="tv-file-address">${file.path}${file.mediaId ? ` · media ${file.mediaId}` : ''}${file.partId ? ` · part ${file.partId}` : ''}</li>`)}

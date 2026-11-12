@@ -359,3 +359,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.tv-browser-row input[aria-disabled='true'],
+.tv-bulk-row input[aria-disabled='true'] {
+  cursor: progress;
+}

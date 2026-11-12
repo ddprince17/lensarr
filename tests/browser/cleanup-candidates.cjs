@@ -8,9 +8,9 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     .concat(Array.from({ length: 72 }, (_, i) => ({ item: { ...base, kind: 'movie', key: `blocked-${i}`, title: `Preserved title ${String(i + 1).padStart(3, '0')}` }, eligible: false, reasons: ['Preservation rule: Family animation'], warnings: [] })));
   const patterns = [];
   const route = async (pattern, handler) => { patterns.push([pattern, handler]); await page.route(pattern, handler); };
-  let requests = 0;
+  const browseQueries = [];
   await route('**/api/v1/tv/discover/preview?*', async route => {
-    requests++; const q = new URL(route.request().url()).searchParams, search = (q.get('search') || '').toLowerCase();
+    const q = new URL(route.request().url()).searchParams; browseQueries.push(q); const search = (q.get('search') || '').toLowerCase();
     const matches = candidates.filter(c => (q.get('showBlocked') === 'true' || c.eligible) && `${c.item.title} ${c.item.year} ${c.reasons.join(' ')}`.toLowerCase().includes(search));
     const offset = Number(q.get('cursor') || 0), size = Number(q.get('pageSize'));
     await route.fulfill({ json: { items: matches.slice(offset, offset + size).map(c => hit(c.item, c.eligible, c.reasons)), totalCount: matches.length, revision: 'fixture', pageSize: size, hasMore: offset + size < matches.length, nextCursor: offset + size < matches.length ? String(offset + size) : null } });
@@ -47,18 +47,18 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
       await page.keyboard.press('Escape'); await expect(button).toBeFocused(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     };
     await expect(rows).toHaveCount(24); await expect(previous).toBeDisabled(); await inspect('Quiet title 001', 'eligible-0');
-    await review.getByRole('checkbox', { name: 'Select Quiet title 001', exact: true }).check(); await expect(selection).toContainText('1 whole title');
-    await next.click(); await expect(rows.first()).toContainText('Quiet title 025'); await expect(selection).toContainText('1 selected targets not shown'); await selectPage.check();
+    await review.getByRole('checkbox', { name: 'Select Quiet title 001', exact: true }).click(); await expect(selection).toContainText('1 whole title');
+    await next.click(); await expect(rows.first()).toContainText('Quiet title 025'); await expect(selection).toContainText('1 selected targets not shown'); await selectPage.click();
     await expect(selection).toContainText('25 whole titles'); await previous.click(); await expect.poll(() => selectPage.evaluate(e => e.indeterminate)).toBe(true);
     await search.fill('Quiet title 048'); await expect(rows).toHaveCount(1); await expect(review.getByRole('checkbox', { name: 'Select Quiet title 048', exact: true })).toBeChecked();
     await search.fill('no match for paging'); await expect(rows).toHaveCount(0); await expect(next).toBeDisabled(); await expect(selection).toContainText('25 whole titles');
     await blocked.check(); await search.fill('Family animation'); await expect(rows).toHaveCount(24); await expect(selectPage).toBeDisabled();
     await expect(review.getByRole('checkbox', { name: 'Select Preserved title 001', exact: true })).toBeDisabled(); await inspect('Preserved title 001', 'blocked-0');
     await pageSize.selectOption('96'); await expect(rows).toHaveCount(72); await search.clear(); await blocked.uncheck(); await expect(rows).toHaveCount(96);
-    await review.getByRole('button', { name: 'Clear selection', exact: true }).click(); await selectPage.check(); await next.click(); await expect(rows.first()).toContainText('Quiet title 097'); await selectPage.check();
+    await review.getByRole('button', { name: 'Clear selection', exact: true }).click(); await selectPage.click(); await next.click(); await expect(rows.first()).toContainText('Quiet title 097'); await selectPage.click();
     await expect(selection).toContainText('192 whole titles'); await next.click(); await expect(rows).toHaveCount(38); await selectPage.click(); await expect(selection).toContainText('192 whole titles');
-    for (const check of await rows.locator('input[type=checkbox]').all().then(all => all.slice(0, 8))) await check.check();
-    await expect(selection).toContainText('200 whole titles'); await inspect('Quiet title 230', 'eligible-229'); expect(requests).toBeGreaterThan(10);
+    for (const check of await rows.locator('input[type=checkbox]').all().then(all => all.slice(0, 8))) { await check.click(); await expect(check).toBeChecked(); }
+    await expect(selection).toContainText('200 whole titles'); await inspect('Quiet title 230', 'eligible-229'); expect(browseQueries.some(query => query.has('cursor') && query.get('pageSize') === '96')).toBe(true); expect(browseQueries.some(query => query.get('showBlocked') === 'true' && query.get('search') === 'Family animation')).toBe(true);
     await pageSize.selectOption('24'); await expect(rows).toHaveCount(24); await page.screenshot({ path: path.join(artifactPath, 'cleanup-pagination-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 }); await search.fill('Quiet title 001'); await expect(rows).toHaveCount(1); await inspect('Quiet title 001', 'eligible-0');
     await page.screenshot({ path: path.join(artifactPath, 'cleanup-pagination-mobile.png'), fullPage: true });

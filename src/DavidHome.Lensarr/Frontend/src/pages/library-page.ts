@@ -15,6 +15,14 @@ export class LibraryPage extends ControllerView<LibraryController> {
     const state = this.controller.state,
       browse = this.controller.tvBrowse,
       flat = state.view !== 'grouped';
+    const resultStatus =
+      !browse || browse.listing.state.loading
+        ? state.search.trim()
+          ? 'Searching…'
+          : 'Results updating…'
+        : browse.listing.state.error
+          ? 'Results unavailable.'
+          : `${number(browse.state.totalCount)} ${browse.state.totalCount === 1 ? 'match' : 'matches'}${flat ? ` / TV ${state.view}` : ''}.`;
     return html`${heading('Every title, in focus', 'Browse popularity, viewing history, and the space your media occupies.', periodPicker(this.workspace))}
       <section
         class="card"
@@ -63,9 +71,8 @@ export class LibraryPage extends ControllerView<LibraryController> {
           >
         </div>
         <p class="tv-browse-caption">
-          ${number(browse?.state.totalCount ?? 0)} matching ${flat ? `TV ${state.view}` : 'titles'}
-          / ${this.workspace.period}
-          metrics.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
+          ${resultStatus} Recorded plays:
+          ${this.workspace.days ? `last ${this.workspace.days} days` : 'all recorded history'}.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
           ${state.search ? html`<button class="button small" @click=${() => this.controller.searchLibrary('')}>Clear search</button>` : nothing}
         </p>
         ${browse ? html`<tv-browse-list .workspace=${this.workspace} .controller=${browse} .grouped=${!flat} .onDetails=${(row: MediaDiscoveryHit) => void this.controller.media.showMedia(row.root, row)} .revision=${this.revision}></tv-browse-list>` : html`<p class="tv-loading" role="status">Loading titles…</p>`}

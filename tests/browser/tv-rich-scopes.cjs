@@ -1,0 +1,82 @@
+const path = require('node:path');
+const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
+/** Additional real-API assertions for the owner's synthetic Rick/Ted/501-episode fixture. */
+module.exports = async function verifyRichScopes(page, artifactPath) {
+  const origin = new URL(page.url()).origin, original = page.viewportSize();
+  const take = async (name, target) => { if (target) await target.scrollIntoViewIfNeeded(); await expect(page.locator('.toast')).not.toBeVisible(); await page.screenshot({ path: path.join(artifactPath, name + '.png'), animations: 'disabled', fullPage: !name.includes('mobile') }); };
+  const read = async route => { const response = await page.request.get(origin + '/api/v1' + route); expect(response.ok()).toBe(true); return response.json(); };
+  await page.goto(origin + '/#library');
+  const view = page.getByRole('combobox', { name: 'Media library view', exact: true }), search = page.getByLabel('Search library', { exact: true });
+  await page.getByRole('combobox', { name: 'Reporting period', exact: true }).selectOption('');
+  await page.getByRole('combobox', { name: 'Media type', exact: true }).selectOption('series'); await view.selectOption('grouped'); await search.fill('Rick and Morty');
+  const roots = await read('/tv/discover?view=grouped&search=Rick%20and%20Morty'), root = roots.items[0];
+  const seasons = await read(`/tv/discover?view=seasons&titleKey=${encodeURIComponent(root.key)}`);
+  const s1 = seasons.items.find(row => row.seasonNumber === 1), s2 = seasons.items.find(row => row.seasonNumber === 2), specials = seasons.items.find(row => row.seasonNumber === 0);
+  await page.getByRole('button', { name: 'Expand seasons in Rick and Morty', exact: true }).click();
+  const scopeRow = key => page.locator(`[data-scope="${key}"]`).first();
+  expect(s1.artwork.hasDistinctOwn).toBe(true); expect(s2.artwork.hasDistinctOwn).toBe(false);
+  await expect(scopeRow(s1.key).locator(':scope > .tv-browser-row lens-poster img')).toBeVisible();
+  for (const row of [s2, specials]) { await expect(scopeRow(row.key).locator(':scope > .tv-browser-row lens-poster img')).toHaveCount(0); await expect(scopeRow(row.key).locator(':scope > .tv-browser-row .poster-empty')).toBeVisible(); }
+  await take('artwork-grouped-distinct-desktop');
+  await view.selectOption('seasons'); await expect(scopeRow(s2.key).locator('img')).toBeVisible();
+  await expect(scopeRow(s1.key).locator('.tv-title-button')).toContainText('Rick and Morty — Season 1');
+  await take('artwork-flat-seasons-desktop');
+  await page.setViewportSize({ width:390, height:844 }); await expect(page.locator('.sidebar')).not.toBeInViewport(); await take('artwork-flat-seasons-mobile-390', scopeRow(s1.key)); await page.setViewportSize(original);
+  await view.selectOption('episodes'); await search.fill('rick s1e3');
+  const episode = (await read('/tv/discover?view=episodes&search=rick%20s1e3')).items[0];
+  await expect(scopeRow(episode.key).locator('.tv-title-button')).toHaveText(episode.displayTitle);
+  await expect(scopeRow(episode.key).locator('img')).toBeVisible();
+  await expect.poll(() => scopeRow(episode.key).locator('img').evaluate(image => image.naturalWidth)).toBe(128); // broken own frame -> actual season poster, not fabricated episode art
+  await take('artwork-episode-fallback-desktop');
+  // Child own metrics differ from root; lazy request evidence remains its actual retained season scope.
+  const detail = page.getByRole('dialog'); await scopeRow(episode.key).locator('.tv-title-button').click();
+  await expect(detail.locator('tv-browse-list, tv-hierarchy')).toHaveCount(0); await expect(detail.getByRole('button', { name: 'Preserve this title', exact:true })).toHaveCount(0);
+  await detail.locator('[data-evidence="requests"] > summary').click();
+  const related = detail.getByRole('region', { name:'Related requests',exact:true });
+  await expect(related.locator('.requester-row')).toHaveCount(1); await expect(related).toContainText('Season 1 requested'); await expect(related).not.toContainText('Season scope unavailable'); await expect(related).not.toContainText('Season 2 requested');
+  await take('episode-related-season-requests-desktop'); await page.keyboard.press('Escape');
+  await view.selectOption('seasons'); await search.fill('rick season 1');
+  const ownOverview = await read(`/tv/${encodeURIComponent(root.key)}/scopes/${encodeURIComponent(s1.key)}/overview`);
+  expect(ownOverview.item.estimatedBytes).toBe(60*1024**3); expect(ownOverview.item.estimatedBytes).not.toBe(root.item.estimatedBytes);
+  await scopeRow(s1.key).locator('.tv-title-button').click();
+  await expect(detail.locator('.media-scope-overview')).toContainText('60 GB'); await expect(detail.locator('.media-scope-overview')).not.toContainText('84 GB');
+  await take('season-own-overview-desktop'); await page.setViewportSize({width:390,height:844}); await take('season-own-overview-mobile-390',detail.locator('.media-scope-overview h2')); await page.setViewportSize(original); await page.keyboard.press('Escape');
+  await search.fill('quiet archive season 1'); const large = (await read('/tv/discover?view=seasons&search=quiet%20archive%20season%201')).items[0];
+  expect(large.episodeCount).toBe(501); expect(large.canReviewReason).toBe('selection-limit');
+  await scopeRow(large.key).locator('.tv-title-button').click();
+  await expect(detail.locator('.media-scope-overview')).toContainText('501 GB'); await expect(detail.getByRole('button',{name:'Preserve this title',exact:true})).toHaveCount(0);
+  await detail.locator('[data-evidence="files"] > summary').click(); await expect(detail.getByRole('navigation',{name:'Files pages',exact:true})).toContainText('12 files on this page');
+  await expect(detail.getByRole('navigation',{name:'Files pages',exact:true}).getByRole('button',{name:'Next',exact:true})).toBeEnabled();
+  await take('large-season-read-only-overview-desktop'); await page.keyboard.press('Escape');
+  // Latest user rule applies to every presentation and to the direct certification route.
+  await page.getByRole('link',{name:/Library cleanup/}).click(); await page.getByRole('button',{name:/^Cleanup candidates/}).click();
+  await page.getByRole('checkbox',{name:'Include never-played titles',exact:true}).check();
+  await page.getByRole('button',{name:'Refresh preview',exact:true}).click();
+  const candidates=page.getByRole('region',{name:'Cleanup candidates',exact:true}), checkView=candidates.getByLabel('Cleanup view',{exact:true}), checkSearch=candidates.getByLabel('Search cleanup titles',{exact:true});
+  await candidates.getByRole('checkbox',{name:'Show ineligible titles',exact:true}).uncheck(); await checkView.selectOption('grouped'); await checkSearch.fill('Ted Lasso');
+  await expect(candidates.locator('[data-scope]')).toHaveCount(0); await expect(candidates.locator('.tv-browse-caption')).toContainText('0 matches');
+  await candidates.getByRole('checkbox',{name:'Show ineligible titles',exact:true}).check();
+  await expect(candidates.getByRole('checkbox',{name:'Select whole series Ted Lasso',exact:true})).toBeDisabled();
+  await candidates.getByRole('button',{name:'Expand seasons in Ted Lasso',exact:true}).click(); await candidates.getByRole('button',{name:'Expand Season 1',exact:true}).click();
+  const policyChecks=candidates.locator('[data-scope] > .tv-browser-row > input'); await expect(policyChecks).toHaveCount(8);
+  expect(await policyChecks.evaluateAll(inputs=>inputs.every(input=>input.disabled))).toBe(true);
+  await take('policy-inherited-read-only-desktop');
+  for(const width of [390,320]) { await page.setViewportSize({width,height:844}); await take('policy-inherited-mobile-'+width,candidates); expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true); }
+  await page.setViewportSize(original); await checkView.selectOption('episodes');
+  await expect(candidates.locator('[data-scope] > .tv-browser-row > input')).toHaveCount(6); expect(await candidates.locator('[data-scope] > .tv-browser-row > input').evaluateAll(inputs=>inputs.every(input=>input.disabled))).toBe(true);
+  const session=await read('/auth/session'), policy=await page.evaluate(()=>document.querySelector('lensarr-app').cleanup.state.policy);
+  const tedPage=await page.request.post(origin+'/api/v1/tv/discover/preview?view=episodes&search=Ted%20Lasso&showBlocked=true',{data:policy,headers:{'X-CSRF-TOKEN':session.csrf}}); const ted=await tedPage.json();
+  const refused=await page.request.post(`${origin}/api/v1/tv/${encodeURIComponent(ted.items[0].rootKey)}/scopes/${encodeURIComponent(ted.items[0].key)}/preview?revision=${encodeURIComponent(ted.revision)}`,{data:policy,headers:{'X-CSRF-TOKEN':session.csrf}});
+  expect(refused.ok()).toBe(true); expect((await refused.json()).eligible).toBe(false);
+  await candidates.getByRole('checkbox',{name:'Show ineligible titles',exact:true}).uncheck(); await expect(candidates.locator('[data-scope]')).toHaveCount(0);
+  await checkView.selectOption('seasons'); await checkSearch.fill('quiet archive'); await expect(candidates.getByText('Over 200 episodes; choose individual episodes',{exact:true})).toBeVisible();
+  await expect(candidates.locator('[data-scope] > .tv-browser-row > input')).toBeDisabled(); await expect(candidates.locator('.tv-title-button')).toBeEnabled();
+  await take('policy-distinct-selection-limit-desktop');
+  await checkView.selectOption('episodes'); await checkSearch.fill('quiet archive s1e1'); const finite=candidates.locator('[data-scope] > .tv-browser-row > input'); await expect(finite).toBeEnabled(); await finite.click(); await expect(finite).toBeChecked();
+  await candidates.getByRole('button',{name:'Clear selection',exact:true}).click();
+  await page.getByRole('link',{name:'Media library',exact:true}).click(); await view.selectOption('grouped'); await search.fill('rick s1e3');
+  await expect(page.locator('library-page .tv-title-button').last()).toContainText('S01E03 Anatomy Park'); await expect(page.locator('library-page .tv-browse-caption')).toContainText('1 match.');
+  await page.getByLabel('Theme',{exact:true}).selectOption('dark'); await take('discovery-search-dark-desktop'); await page.setViewportSize({width:390,height:844}); await take('discovery-search-dark-mobile-390',page.locator('library-page .tv-row-list').first()); await page.setViewportSize({width:320,height:844}); await take('discovery-search-dark-mobile-320',page.locator('library-page .tv-row-list').first());
+  await page.getByLabel('Theme',{exact:true}).selectOption('light'); await page.setViewportSize(original);
+  console.log('Rich actual-provider-fixture UI checks passed: artwork/provenance/fallback, exact scopes/501 reads/related requests, policy inheritance and finite-child distinction.');
+};

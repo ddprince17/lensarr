@@ -165,10 +165,10 @@ export class CleanupController extends FeatureController<CleanupState> {
       .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
   }
 
-  tvSelected(key: string) {
+  tvSelected(key: string, rootKey = key.split('~tv~')[0]) {
     return (
       this.state.selected.has(key) ||
-      this.state.selected.has(key.split('~tv~')[0]) ||
+      this.state.selected.has(rootKey) ||
       [...this.state.selected].some((parent) =>
         this.tvSelections.get(parent)?.episodeKeys.includes(key),
       )
@@ -232,7 +232,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       for (const row of rows) await this.checkTvSelection(row, false, revision);
       return;
     }
-    const additions = reviewable.filter((row) => !this.tvSelected(row.key));
+    const additions = reviewable.filter((row) => !this.tvSelected(row.key, row.rootKey));
     const finite = additions.reduce(
       (count, row) => count + (row.kind === 'episode' ? row.episodeCount : 0),
       0,
@@ -331,6 +331,7 @@ export class CleanupController extends FeatureController<CleanupState> {
             item: row.item,
           } as TvNode),
         false,
+        row.rootKey,
       );
       return;
     }
@@ -354,7 +355,7 @@ export class CleanupController extends FeatureController<CleanupState> {
         );
         return;
       }
-      if (review.node) this.selectTv(review.node, true);
+      if (review.node) this.selectTv(review.node, true, row.rootKey);
       else this.selectCandidate(review.candidate, true);
     } catch (error) {
       if (!request.signal.aborted && epoch === this.selectionEpoch) {
@@ -382,11 +383,11 @@ export class CleanupController extends FeatureController<CleanupState> {
       if (!this.state.selected.has(key)) this.selectionNames.delete(key);
   }
 
-  selectTv(node: TvNode, selected: boolean) {
+  selectTv(node: TvNode, selected: boolean, parentKey?: string) {
     if (selected && (!node.complete || !node.eligible)) return;
     this.tvSelections.set(node.key, node);
     const next = new Set(this.state.selected);
-    const root = node.key.split('~tv~')[0];
+    const root = parentKey ?? node.item.parentTitleKey ?? node.key.split('~tv~')[0];
     const broad = next.delete(root);
     for (const key of [...next]) {
       const parent = this.tvSelections.get(key);

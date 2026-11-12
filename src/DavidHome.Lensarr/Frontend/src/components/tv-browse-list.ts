@@ -10,6 +10,7 @@ import type { CleanupController } from '../controllers/cleanup-controller';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
 import type { MediaDiscoveryTreeNode } from '../models/media-discovery-tree-node';
+import { mediaPrimaryTitle } from '../utils/media-primary-title';
 import { mediaDiscoveryTree } from '../utils/media-discovery-tree';
 import { mediaArtworkSources } from '../utils/media-artwork';
 import { date, number, size } from '../utils/formatting';
@@ -161,10 +162,8 @@ export class TvBrowseList extends LightDomElement {
       <span class="tv-art-slot" aria-hidden="true"></span>
       <div class="tv-row-name" style=${`--tv-depth:${depth}`}>
         <button class="tv-title-button" @click=${() => this.onDetails?.(row)}>
-          ${context.title}</button
-        ><span class="tv-row-context"
-          >Matching path / ${context.kind === 'series' ? 'Series' : 'Season'} context</span
-        >
+          ${context.title}
+        </button>
       </div>
     </div>`;
   }
@@ -178,7 +177,7 @@ export class TvBrowseList extends LightDomElement {
   private row(row: MediaDiscoveryHit, depth: number, pathNode?: MediaDiscoveryTreeNode) {
     const state = this.controller.listing.state,
       child = this.childPages.get(row.key),
-      selected = !!this.cleanup?.tvSelected(row.key);
+      selected = !!this.cleanup?.tvSelected(row.key, row.rootKey);
     const count =
       this.cleanup?.selectedEpisodes(
         row.rootKey,
@@ -190,6 +189,12 @@ export class TvBrowseList extends LightDomElement {
     const policyReasons = row.eligibility
       ? [...row.eligibility.ancestorReasons, ...row.eligibility.ownReasons]
       : [];
+    const ancestor = row.eligibility?.ancestorReasons[0];
+    const inheritedReason =
+      this.nested && row.eligibility?.ancestorPolicyEligible === false && ancestor;
+    const parentPolicy =
+      ancestor?.kind === 'series' ? 'series' : ancestor?.kind === 'season' ? 'season' : 'parent';
+    const episodeNoun = row.episodeCount === 1 ? 'episode' : 'episodes';
     const descriptionId = `scope-${row.key}`,
       parent = row.kind === 'series' || row.kind === 'season';
     const closedPath = this.collapsedPaths.has(row.key),
@@ -205,10 +210,14 @@ export class TvBrowseList extends LightDomElement {
             ? html`<input
                 type="checkbox"
                 aria-label=${row.kind === 'series' ? `Select whole series ${row.title}` : row.kind === 'season' ? `Select entire ${row.title} of ${row.root.title}` : `Select ${row.displayTitle}`}
-                aria-describedby=${descriptionId}
+                aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${checking || this.workspace.busy || state.loading || policyBlocked || (!selected && (!row.canReview || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                ?disabled=${this.workspace.busy || state.loading || policyBlocked || (!selected && (!row.canReview || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                aria-disabled=${checking}
+                @click=${(event: Event) => {
+                  if (checking) event.preventDefault();
+                }}
                 @change=${(e: Event) => void this.choose(row, (e.target as HTMLInputElement).checked)}
               />`
             : nothing
@@ -229,12 +238,12 @@ export class TvBrowseList extends LightDomElement {
             aria-label=${`View details for ${row.displayTitle}`}
             @click=${() => this.onDetails?.(row)}
           >
-            ${this.grouped ? row.title : row.displayTitle}
+            ${mediaPrimaryTitle(row, this.grouped)}
           </button>
           ${!this.grouped && row.kind === 'episode' && (row.seasonNumber == null || row.episodeNumber == null) ? html`<span class="tv-row-context">${episodeLabel(row.seasonNumber, row.episodeNumber)}</span>` : nothing}
           <span id=${descriptionId} class="tv-row-context"
-            >${this.cleanup && parent ? (row.kind === 'series' ? (selected ? 'Whole series selected' : `Select whole series${count ? ` / ${number(count)} episodes selected` : ''}`) : `${selected ? 'Entire season selected' : 'Select entire season'} / ${count && !selected ? `${number(count)} of ` : ''}${number(row.episodeCount)} episodes${count && !selected ? ' selected' : ''}`) : row.kind === 'season' ? `${number(row.episodeCount)} episodes` : nothing}
-            ${policyBlocked ? html`<span class="tv-short-reason">Read-only: ${row.eligibility.ancestorPolicyEligible === false ? 'ancestor excluded by cleanup policy' : 'excluded by cleanup policy'}${policyReasons[0] ? ` / ${policyReasons[0].message}` : ''}</span>` : this.cleanup ? html`<span class="tv-short-reason">${this.unavailable(row)}</span>` : nothing}
+            >${this.cleanup && parent ? (row.kind === 'series' ? (selected ? 'Whole series selected' : `Select whole series${count ? ` / ${number(count)} ${count === 1 ? 'episode' : 'episodes'} selected` : ''}`) : `${selected ? 'Entire season selected' : 'Select entire season'} / ${count && !selected ? `${number(count)} of ` : ''}${number(row.episodeCount)} ${episodeNoun}${count && !selected ? ' selected' : ''}`) : row.kind === 'season' ? `${number(row.episodeCount)} ${episodeNoun}` : nothing}
+            ${policyBlocked ? html`<span class="tv-short-reason">Read-only: ${inheritedReason ? `${parentPolicy} policy` : `${row.eligibility.ancestorPolicyEligible === false ? `${parentPolicy} excluded by cleanup policy` : 'excluded by cleanup policy'}${policyReasons[0] ? ` / ${policyReasons[0].message}` : ''}`}</span>` : this.cleanup ? html`<span class="tv-short-reason">${this.unavailable(row)}</span>` : nothing}
           </span>
           ${checking ? html`<span role="status" class="tv-selection-state">Checking ${row.kind}…</span>` : nothing}
           ${
@@ -249,7 +258,9 @@ export class TvBrowseList extends LightDomElement {
         <div class="tv-row-facts">
           <span
             >${row.item.lastPlayedAt ? `Last activity: ${date(row.item.lastPlayedAt)}` : 'No recorded activity'}</span
-          ><span>${number(row.item.recordedPlays)} recorded plays</span
+          ><span
+            >${number(row.item.recordedPlays)} recorded
+            ${row.item.recordedPlays === 1 ? 'play' : 'plays'}</span
           ><span>${size(row.item.estimatedBytes)}</span>
         </div>
       </div>
@@ -271,9 +282,28 @@ export class TvBrowseList extends LightDomElement {
     const bulkRows = state.items.filter(
       (row) => row.canReview && !this.cleanup?.policyBlocked(row),
     );
-    const bulkSelected = bulkRows.filter((row) => this.cleanup?.tvSelected(row.key)).length;
+    const bulkSelected = bulkRows.filter((row) =>
+      this.cleanup?.tvSelected(row.key, row.rootKey),
+    ).length;
     return html`<div class="tv-row-list" aria-busy=${state.loading}>
-      ${this.cleanup && bulkKind ? html`<label class="tv-bulk-row"><input type="checkbox" aria-label=${`Check and select ${bulkKind} on this page`} ?disabled=${state.loading || this.workspace.busy || this.cleanup.hasSelectionChecks || !bulkRows.length} .checked=${live(bulkRows.length > 0 && bulkSelected === bulkRows.length)} .indeterminate=${live(bulkSelected > 0 && bulkSelected < bulkRows.length)} @change=${(e: Event) => void this.cleanup?.checkPageSelections(state.items, this.controller.state.revision, (e.target as HTMLInputElement).checked)} /><span>Check and select ${bulkKind} on this page</span></label>` : nothing}
+      ${
+        this.cleanup && bulkKind
+          ? html`<label class="tv-bulk-row"
+              ><input
+                type="checkbox"
+                aria-label=${`Check and select ${bulkKind} on this page`}
+                aria-disabled=${this.cleanup.hasSelectionChecks}
+                @click=${(event: Event) => {
+                  if (this.cleanup?.hasSelectionChecks) event.preventDefault();
+                }}
+                ?disabled=${state.loading || this.workspace.busy || !bulkRows.length}
+                .checked=${live(bulkRows.length > 0 && bulkSelected === bulkRows.length)}
+                .indeterminate=${live(bulkSelected > 0 && bulkSelected < bulkRows.length)}
+                @change=${(e: Event) => void this.cleanup?.checkPageSelections(state.items, this.controller.state.revision, (e.target as HTMLInputElement).checked)}
+              /><span>Check and select ${bulkKind} on this page</span></label
+            >`
+          : nothing
+      }
       ${state.loading ? html`<p class="tv-loading" role="status">Loading ${this.controller.state.view === 'grouped' ? 'matching titles' : this.controller.state.view}…</p>` : nothing}
       ${
         matched

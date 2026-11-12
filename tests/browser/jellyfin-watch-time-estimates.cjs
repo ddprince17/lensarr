@@ -118,7 +118,8 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await expect(page.getByRole('dialog')).toContainText('Elapsed time includes pauses');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
-    const row = page.locator('library-page .tv-title-button').first();
+    await page.getByLabel('Search library', { exact: true }).fill('Arrival');
+    const row = page.getByRole('button', { name: 'View details for Arrival', exact: true });
     await row.click();
     await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('Incomplete or ambiguous pairs stay unknown');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();

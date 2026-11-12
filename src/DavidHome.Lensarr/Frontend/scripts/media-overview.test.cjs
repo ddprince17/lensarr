@@ -188,3 +188,15 @@ test('policy-only inheritance excludes known ancestors without treating unknown/
     true,
   );
 });
+
+test('grouped episodes expose coordinates once while flat names retain the server series prefix', () => {
+  const { mediaPrimaryTitle } = load(
+    path.resolve(__dirname, '../src/utils/media-primary-title.ts'),
+  );
+  const row = hit();
+  assert.equal(mediaPrimaryTitle(row, true), 'S01E01 Crossing');
+  assert.equal(mediaPrimaryTitle({ ...row, title: 'S01E01 Crossing' }, true), 'S01E01 Crossing');
+  assert.equal(mediaPrimaryTitle(row, false), row.displayTitle);
+  assert.equal(mediaPrimaryTitle({ ...row, seasonNumber: null }, true), 'E01 Crossing');
+  assert.equal(mediaPrimaryTitle({ ...row, episodeNumber: null }, true), row.title);
+});

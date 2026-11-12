@@ -84,7 +84,8 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
-    const row = page.locator('library-page .tv-title-button').first();
+    await page.getByLabel('Search library', { exact: true }).fill('Arrival');
+    const row = page.getByRole('button', { name: 'View details for Arrival', exact: true });
     await row.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('.watch-time-estimate').first()).toContainText('2 estimated hrs');

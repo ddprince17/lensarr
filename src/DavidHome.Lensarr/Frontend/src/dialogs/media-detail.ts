@@ -54,7 +54,19 @@ export class MediaDetail extends ControllerView<MediaController> {
       item = overview?.item;
     return html`<article class="media-scope-overview" aria-busy=${state.overviewLoading}>
       <nav class="scope-breadcrumbs" aria-label="Media parents">
-        ${overview?.parents.map((parent) => html`<button class="button small" @click=${() => void this.controller.showScope(parent)}>${parent.title}</button>`)}
+        ${overview?.parents.map(
+          (parent) =>
+            html`<button
+              class="button small"
+              @click=${async () => {
+                await this.controller.showScope(parent);
+                await this.updateComplete;
+                this.querySelector<HTMLElement>('.media-scope-overview h2')?.focus();
+              }}
+            >
+              ${parent.title}
+            </button>`,
+        )}
       </nav>
       <div class="media-detail-heading">
         <lens-poster
@@ -74,15 +86,17 @@ export class MediaDetail extends ControllerView<MediaController> {
                     ${item.genres.map((text) => html`<span class="tag">${text}</span>`)}${item.ratings.map((text) => html`<span class="tag">${text}</span>`)}
                   </div>
                   <p>
-                    ${number(item.recordedPlays)} recorded plays /
-                    ${watchHours(item.watchHours, item.watchTime)} watch hours /
-                    ${number(item.uniqueViewers)} viewers
+                    ${number(item.recordedPlays)} recorded
+                    ${item.recordedPlays === 1 ? 'play' : 'plays'} /
+                    ${watchHours(item.watchHours, item.watchTime)} watch
+                    ${item.watchHours === 1 ? 'hour' : 'hours'} / ${number(item.uniqueViewers)}
+                    ${item.uniqueViewers === 1 ? 'viewer' : 'viewers'}
                   </p>
                   ${watchTimeDetails(item.watchTime)}
                   <p class="text-xs">
-                    ${number(item.plays)} qualified plays / ${number(item.nativeHistoryPlays)}
-                    native history
-                    records${item.providerPlayCount != null ? ` / ${item.providerPlayCount} provider counter` : ''}
+                    ${number(item.plays)} qualified ${item.plays === 1 ? 'play' : 'plays'} /
+                    ${number(item.nativeHistoryPlays)} native history
+                    ${item.nativeHistoryPlays === 1 ? 'record' : 'records'}${item.providerPlayCount != null ? ` / ${item.providerPlayCount} provider counter` : ''}
                   </p>`
               : nothing
           }
@@ -127,55 +141,59 @@ export class MediaDetail extends ControllerView<MediaController> {
                     >
                       <summary>Who watched</summary>
                       ${
-                this.sections.has('viewers')
-                  ? html`<section
-                      aria-label="Viewer activity"
-                      aria-busy=${this.controller.listing.state.loading}
-                    >
-                      ${this.controller.listing.state.loading ? html`<p role="status">Loading viewer activity…</p>` : nothing}
-                      ${
-                  state.watchers.length
-                    ? html`<div class="table-wrap">
-                        <table class="viewer-table scope-viewers" aria-label="Who watched">
-                          <thead>
-                            <tr>
-                              <th>Person</th>
-                              <th>Recorded plays</th>
-                              <th>Evidence</th>
-                              <th>Hours</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            ${state.watchers.map(
-                              (w) =>
-                                html`<tr>
-                                  <td>
-                                    ${overview.capabilities.history ? html`<button class="button small" aria-label=${`View episodes watched by ${w.name}`} @click=${() => void this.personHistory(w.id, w.name)}>${w.name}</button>` : w.name}
-                                  </td>
-                                  <td>${number(w.recordedPlays)}</td>
-                                  <td>
-                                    ${number(w.plays)} qualified / ${number(w.nativeHistoryPlays)}
-                                    native${w.providerPlayCount != null ? ` / ${w.providerPlayCount} counter` : ''}
-                                  </td>
-                                  <td>
-                                    ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime, true)}
-                                  </td>
-                                </tr>`,
-                            )}
-                          </tbody>
-                        </table>
-                      </div>`
-                    : nothing
-                }
-                      ${!this.controller.listing.state.loading && !this.controller.listing.state.error && !state.watchers.length ? html`<p>No linked viewer activity in this reporting period.</p>` : nothing}
-                      <listing-pagination
-                        label="Viewers"
-                        .listing=${this.controller.listing}
-                        .revision=${this.revision}
-                      ></listing-pagination>
-                    </section>`
-                  : nothing
-              }
+                        this.sections.has('viewers')
+                          ? html`<section
+                              aria-label="Viewer activity"
+                              aria-busy=${this.controller.listing.state.loading}
+                            >
+                              ${this.controller.listing.state.loading ? html`<p role="status">Loading viewer activity…</p>` : nothing}
+                              ${
+                                state.watchers.length
+                                  ? html`<div class="table-wrap">
+                                      <table
+                                        class="viewer-table scope-viewers"
+                                        aria-label="Who watched"
+                                      >
+                                        <thead>
+                                          <tr>
+                                            <th>Person</th>
+                                            <th>Recorded plays</th>
+                                            <th>Evidence</th>
+                                            <th>Hours</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          ${state.watchers.map(
+                                            (w) =>
+                                              html`<tr>
+                                                <td>
+                                                  ${overview.capabilities.history ? html`<button class="button small" aria-label=${`View episodes watched by ${w.name}`} @click=${() => void this.personHistory(w.id, w.name)}>${w.name}</button>` : w.name}
+                                                </td>
+                                                <td>${number(w.recordedPlays)}</td>
+                                                <td>
+                                                  ${number(w.plays)} qualified /
+                                                  ${number(w.nativeHistoryPlays)}
+                                                  native${w.providerPlayCount != null ? ` / ${w.providerPlayCount} counter` : ''}
+                                                </td>
+                                                <td>
+                                                  ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime, true)}
+                                                </td>
+                                              </tr>`,
+                                          )}
+                                        </tbody>
+                                      </table>
+                                    </div>`
+                                  : nothing
+                              }
+                              ${!this.controller.listing.state.loading && !this.controller.listing.state.error && !state.watchers.length ? html`<p>No linked viewer activity in this reporting period.</p>` : nothing}
+                              <listing-pagination
+                                label="Viewers"
+                                .listing=${this.controller.listing}
+                                .revision=${this.revision}
+                              ></listing-pagination>
+                            </section>`
+                          : nothing
+                      }
                     </details>`
                   : nothing
               }
