@@ -7,6 +7,64 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class TvDiscoveryQueryTests
 {
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ExplicitSeasonIntersectsSearchBeforePagingAndBindsCursor(bool cleanup)
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 2, 65);
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var policy = cleanup ? new CleanupPolicy { IncludeNeverPlayed = true } : null;
+        var request = new ListingRequest { TitleKey = seed.Roots[0], Season = "1", PageSize = 2 };
+        var first = await query.ReadAsync("episodes", request, policy, default);
+        Assert.AreEqual(30L, first.TotalCount);
+        Assert.AreEqual(2, first.Items.Length);
+        Assert.IsTrue(first.HasMore);
+        Assert.IsTrue(first.Items.All(hit => hit.SeasonNumber == 1 && hit.RootKey == seed.Roots[0]));
+        var next = await query.ReadAsync("episodes", request with { Cursor = first.NextCursor }, policy, default);
+        Assert.AreEqual(30L, next.TotalCount);
+        Assert.IsFalse(next.Items.Any(hit => first.Items.Any(previous => hit.Key == previous.Key)));
+        foreach (var season in new string?[] { null, "0", "unknown", "2" })
+        {
+            await Assert.ThrowsExceptionAsync<ReportingException>(() => query.ReadAsync("episodes",
+                request with { Season = season, Cursor = first.NextCursor }, policy, default));
+        }
+        var specials = await query.ReadAsync("episodes", request with { Season = "0" }, policy, default);
+        Assert.AreEqual(30L, specials.TotalCount);
+        Assert.IsTrue(specials.Items.All(hit => hit.SeasonNumber == 0));
+        var unknown = await query.ReadAsync("episodes", request with { Season = "unknown" }, policy, default);
+        Assert.AreEqual(1L, unknown.TotalCount);
+        Assert.IsNull(unknown.Items.Single().SeasonNumber);
+        var unknownSeries = await query.ReadAsync("series", request with { TitleKey = null, Season = "unknown" }, policy, default);
+        Assert.AreEqual(1L, unknownSeries.TotalCount);
+        Assert.AreEqual(seed.Roots[0], unknownSeries.Items.Single().Key);
+        var all = await query.ReadAsync("episodes", request with { Season = null }, policy, default);
+        Assert.AreEqual(66L, all.TotalCount);
+        var conflict = await query.ReadAsync("episodes", request with { Search = "s2e3" }, policy, default);
+        Assert.AreEqual(0L, conflict.TotalCount);
+        Assert.AreEqual(0, conflict.Items.Length);
+        var conflictingSeries = await query.ReadAsync("series", request with { Search = "season2" }, policy, default);
+        Assert.AreEqual(0L, conflictingSeries.TotalCount);
+        var matching = await query.ReadAsync("episodes", request with { Search = "s1e3" }, policy, default);
+        Assert.AreEqual(1L, matching.TotalCount);
+        Assert.AreEqual(CleanupScopes.Key(seed.Roots[0], 1, 3), matching.Items.Single().Key);
+        var wrongCopy = await query.ReadAsync("episodes", request with
+        {
+            SourceItemId = seed.Episodes.First(e => e.SeasonNumber == 2 && e.SeriesExternalId == "show-0").Id
+        }, policy, default);
+        Assert.AreEqual(0L, wrongCopy.TotalCount);
+        var wrongRootCopy = await query.ReadAsync("series", request with
+        {
+            SourceItemId = seed.Episodes.First(e => e.SeasonNumber == 2 && e.SeriesExternalId == "show-0").Id
+        }, policy, default);
+        Assert.AreEqual(0L, wrongRootCopy.TotalCount);
+        foreach (var invalid in new[] { "-1", "invalid", "2147483648" })
+        {
+            await Assert.ThrowsExceptionAsync<ReportingException>(() => query.ReadAsync("episodes", request with { Season = invalid }, policy, default));
+        }
+    }
+
     [TestMethod]
     public async Task CapturedLibraryAncestorPolicyRetainsValidatedActivityFromUnavailableEpisode()
     {
