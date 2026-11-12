@@ -1,5 +1,9 @@
 @model DavidHome.Lensarr.ViewModels.RemovalSectionViewModel
 <h2>@Model.Heading</h2>
+@if (Model.Description is not null)
+{
+    <p>@Model.Description</p>
+}
 <ul>
     @foreach (var item in Model.Items)
     {

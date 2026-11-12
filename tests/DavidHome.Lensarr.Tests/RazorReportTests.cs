@@ -22,7 +22,7 @@ public sealed class RazorReportTests
         Assert.IsFalse(html.Contains("<a href=bad>"));
         Assert.IsTrue(html.Contains("&lt;script&gt;"));
         Assert.AreEqual(2, System.Text.RegularExpressions.Regex.Matches(html, "<h2>").Count);
-        Assert.IsTrue(html.Contains("Items you requested"));
+        Assert.IsTrue(html.Contains("Related to your requests"));
         Assert.IsTrue(html.Contains("Other planned items"));
         Assert.IsTrue(html.Contains("2026-10-20 12:30 UTC"));
         Assert.IsTrue(html.Contains("https://local.test/library/#reports?batch=batch%26detail"));

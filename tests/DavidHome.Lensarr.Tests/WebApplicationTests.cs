@@ -944,7 +944,7 @@ public sealed class WebApplicationTests
             Assert.AreEqual("text/html", htmlResponse.Content.Headers.ContentType!.MediaType);
             Assert.IsTrue(htmlResponse.Content.Headers.ContentDisposition!.ToString().Contains("library-notice.html"));
             Assert.IsTrue(html.Contains("<!doctype html>", StringComparison.OrdinalIgnoreCase));
-            Assert.IsTrue(html.Contains("<h2>Items you requested</h2>"));
+            Assert.IsTrue(html.Contains("<h2>Related to your requests</h2>"));
             Assert.IsTrue(html.Contains("<h2>Other planned items</h2>"));
 
             using var csvResponse = await admin.GetAsync(path + "?format=csv");
