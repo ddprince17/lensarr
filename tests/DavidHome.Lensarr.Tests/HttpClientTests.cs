@@ -317,6 +317,9 @@ public sealed class HttpClientTests
         services.AddLensarrCore();
         services.AddMediaPlatformIntegrations();
         services.AddOpenAiExceptionRules();
+        var startup = new StartupState(TimeProvider.System);
+        startup.Finish("ready");
+        services.AddSingleton(startup);
         services.AddSingleton<BackgroundOperations>();
         services.AddScoped<ScopeProbe>();
         SetHandler<PlatformHttp>(services, handler);

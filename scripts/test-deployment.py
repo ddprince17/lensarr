@@ -12,6 +12,7 @@ image = "ghcr.io/example/lensarr@sha256:" + "a" * 64
 with tempfile.TemporaryDirectory(prefix="lensarr-deployment-") as temporary:
     directory = Path(temporary)
     log = directory / "commands"
+    http_log = directory / "http-calls"
     docker = directory / "docker"
     docker.write_text('''#!/usr/bin/env python3
 import json,os,sys
@@ -25,25 +26,34 @@ if sys.argv[1:3] == ["image", "inspect"]:
 ''')
     curl = directory / "curl"
     curl.write_text('''#!/usr/bin/env python3
-import json,os
-print(json.dumps({"status": "healthy", "version": os.environ["DEPLOY_TEST_HEALTH_VERSION"]}))
+import json,os,sys
+from urllib.parse import urlsplit
+path = urlsplit(sys.argv[-1]).path
+with open(os.environ["DEPLOY_TEST_HTTP_LOG"], "a") as stream:
+    stream.write(path + "\\n")
+if path == "/ready":
+    print(json.dumps({"ready": os.environ.get("DEPLOY_TEST_READY", "true") == "true"}))
+else:
+    print(json.dumps({"status": "healthy", "version": os.environ["DEPLOY_TEST_HEALTH_VERSION"]}))
 ''')
     docker.chmod(0o700)
     curl.chmod(0o700)
     base = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"],
-                DEPLOY_TEST_LOG=str(log), LENSARR_IMAGE=image, EXPECTED_VERSION="0.2.1",
+                DEPLOY_TEST_LOG=str(log), DEPLOY_TEST_HTTP_LOG=str(http_log), LENSARR_IMAGE=image, EXPECTED_VERSION="0.2.1",
                 DEPLOY_ENVIRONMENT="production", LENSARR_DATA_VOLUME="existing-private-data",
                 LENSARR_DEPLOY_PROJECT="", LENSARR_PORT="", LENSARR_SECURE_COOKIES="false", LENSARR_SYNC_HISTORY_RETENTION_DAYS="", LENSARR_APPLICATION_URL="",
                 DEPLOY_TEST_CHANNEL_IMAGE=image, DEPLOY_TEST_HEALTH_VERSION="0.2.1")
 
     def execute(overrides=None, expected=0):
         log.write_text("")
+        http_log.write_text("")
         result = subprocess.run(["bash", "scripts/deploy-container.sh"], cwd=ROOT, env=base | (overrides or {}),
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == expected, (result.returncode, result.stdout, result.stderr)
         return [json.loads(row) for row in log.read_text().splitlines()], result.stdout
 
     commands, _ = execute()
+    assert http_log.read_text().splitlines() == ["/ready", "/health"]
     updates = [call for call in commands if "up" in call["args"]]
     assert len(updates) == 1 and updates[0]["image"] == image
     assert updates[0]["volume"] == "existing-private-data"
@@ -74,5 +84,7 @@ print(json.dumps({"status": "healthy", "version": os.environ["DEPLOY_TEST_HEALTH
     commands, _ = execute({"LENSARR_PORT": "99999"}, expected=1)
     assert not commands
     execute({"DEPLOY_TEST_HEALTH_VERSION": "0.1.0"}, expected=1)
+    execute({"DEPLOY_TEST_READY": "false"}, expected=1)
+    assert http_log.read_text().splitlines() == ["/ready"]
 
-print("Deployment digest, superseded-job, existing-volume, beta-isolation and health safeguards passed.")
+print("Deployment digest, superseded-job, existing-volume, beta-isolation readiness and health safeguards passed.")

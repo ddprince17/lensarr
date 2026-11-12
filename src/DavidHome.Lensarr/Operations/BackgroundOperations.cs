@@ -11,7 +11,8 @@ namespace DavidHome.Lensarr.Operations;
 /// <param name="scopes">Creates fresh service scopes for deferred work and periodic provider operations.</param>
 /// <param name="logger">Structured, credential-safe operation logging.</param>
 /// <param name="diagnostics">Removes saved credentials before logging background failures.</param>
-public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger, IExceptionDiagnostics diagnostics)
+/// <param name="startup">Closes every operation until preparation and ordered recovery finish.</param>
+public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger, IExceptionDiagnostics diagnostics, StartupState startup)
     : BackgroundService
 {
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -30,6 +31,10 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
     public void Enqueue(Func<IServiceProvider, CancellationToken, Task> operation)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        if (!startup.Snapshot.Ready)
+        {
+            throw new ReportingException("Lensarr preparation must finish before operations can be queued.", 503);
+        }
         if (!queue.Writer.TryWrite(operation))
         {
             throw new ReportingException("The operation queue is full. Wait for current operations to finish.", 429);
@@ -39,6 +44,18 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            if (!await startup.WaitAsync(stoppingToken))
+            {
+                return;
+            }
+        }
+        catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
+        {
+            _logger.LogDebug(await _diagnostics.SanitizeAsync(exception, stoppingToken), "Background operations stopped while waiting for application preparation.");
+            return;
+        }
         var nextSync = DateTimeOffset.UtcNow;
         var nextSample = DateTimeOffset.UtcNow;
         var nextPrune = DateTimeOffset.UtcNow.AddHours(1);

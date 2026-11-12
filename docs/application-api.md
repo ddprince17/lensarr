@@ -6,13 +6,25 @@ Base path: `/api/v1`. JSON uses camelCase properties and string enums. JSON API 
 
 ## Versioning and routing
 
-The host uses [`Asp.Versioning.Mvc`](https://github.com/dotnet/aspnet-api-versioning) with MVC integration and a URL-segment version reader. Controllers declare `[ApiVersion("1.0")]` and an explicit resource prefix, such as `[Route("api/v{version:apiVersion}/library")]`; action routes are relative, such as `[HttpGet]` and `[HttpGet("{key}/watchers")]`. Explicit resource names keep public URLs stable when controller classes are renamed. API controllers inherit `[ApiController]` and `ControllerBase` through the shared authenticated controller base.
+The host uses [`Asp.Versioning.Mvc`](https://github.com/dotnet/aspnet-api-versioning) with MVC integration and a URL-segment version reader. Controllers declare `[ApiVersion("1.0")]` and an explicit resource prefix, such as `[Route("api/v{version:apiVersion}/library")]`; action routes are relative, such as `[HttpGet]` and `[HttpGet("{key}/watchers")]`. Explicit resource names keep public URLs stable when controller classes are renamed. Data API controllers inherit `[ApiController]` and `ControllerBase` through the shared authenticated controller base. The explicitly anonymous health and startup controllers use plain `ControllerBase` so routing can safely short-circuit cookie validation.
 
 Version `1.0` can be requested as `/api/v1` or `/api/v1.0`. Responses advertise `api-supported-versions: 1.0`. The version must be present in the URL; query strings and headers do not select another version, and legacy `/api/...` URLs are not aliases. Unsupported URL versions return 404 and do not execute the requested action. The API fallback preserves the application's `{ error }` response shape for these unmatched requests. The frontend uses one URL helper for requests and HTML/CSV download links.
 
 The API contract version is independent of the application's GitVersion release version. `/health` is version-neutral and returns the application's release version. Resource IDs remain strings because imported identities and demo/account IDs are not uniformly integers or GUIDs; the URL version uses the library's `apiVersion` route constraint. Reporting filters and export formats remain query parameters.
 
-All table paths below are relative to `/api/v1`, except `/health`.
+All table paths below are relative to `/api/v1`, except `/health` and `/ready`.
+
+## Startup availability
+
+HTTP listening does not await long database/index preparation or recovery. An owned, cancellable hosted job runs Identity schema/roles, reporting storage (including schema, reporting indexes, person lookups and TV indexes), optional demo preparation, then sync-history, cleanup, report-delivery and readiness-notification recovery in that order. It does not dispatch provider operations or send mail. The normal operation worker and its queue remain closed until every step commits successfully; initial provider sync is not a readiness prerequisite.
+
+Public `GET /startup` always returns 200 with `{status,phase,message,identityReady,ready,completedSteps,totalSteps,elapsedMilliseconds,phaseElapsedMilliseconds,errorCode}`. Status is `pending`, `running`, `ready`, `failed` or `cancelled`. Phase identifiers and messages are fixed application labels. Step counts describe preparation steps, never catalog size or a predicted percentage. No paths, SQL, user/connection names, raw errors or credentials are returned. Responses are `no-store`.
+
+`GET /health` remains a database-free liveness/version response. `GET /ready` returns the startup snapshot with 200 only when `ready=true`; pending, failed and cancelled states return 503 with `Retry-After`. Shell/static, health, readiness and startup endpoints bypass cookie validation even when a request includes an existing session cookie. Other endpoints default to full readiness and return bounded 503 JSON `{error,code,startup}` before authentication, controller activation, body effects or CSRF processing. Codes are `initializing`, `initialization_failed` or `initialization_cancelled`. Once admitted, normal authentication, rate limits, authorization and antiforgery remain unchanged. GET/HEAD data routes are not exemptions.
+
+Only the explicit Identity-only auth endpoints open after `identityReady=true`. During reporting preparation, `/auth/session` returns `personLinkPending:true` and `personId:null`, meaning enrichment has not run rather than the account being unlinked. Refresh the session after full readiness to obtain canonical person aliases. Sign-in/setup/logout do not grant access to reporting or operations early.
+
+Failure/cancellation keeps the listener and public progress available, closes dependent work and never replays interrupted deletion/monitoring or uncertain sends. There is no preparation-retry endpoint. Client Check again only rereads status. Phase start/completion/elapsed logs identify the slow stage; unexpected failures use sanitized exception snapshots. Shutdown cancels the owned work, including long native SQLite initialization statements. Existing TV marker/revision reuse is unchanged.
 
 ## Authentication
 
@@ -23,6 +35,8 @@ First-run setup accepts the chosen username and password and signs in the new ad
 | Method and route | Access | Purpose |
 | --- | --- | --- |
 | GET `/health` (outside API versioning) | Public | Runtime liveness, status and application release version |
+| GET `/ready` (outside API versioning) | Public | Operational readiness; 503 until preparation/recovery commit |
+| GET `/startup` | Public | Database-free preparation status, phase and safe failure code |
 | GET `/auth/session` | Public | Session/setup state and antiforgery token |
 | POST `/auth/setup` | Public during first run, rate limited | `{username,password}`; create and sign in the first admin |
 | POST `/auth/login` | Public, rate limited | `{username,password}` |

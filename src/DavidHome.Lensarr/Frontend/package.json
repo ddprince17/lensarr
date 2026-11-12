@@ -8,6 +8,7 @@
     "watch": "webpack --mode development --watch",
     "typecheck": "tsc --noEmit",
     "test:build": "node --test --test-isolation=none scripts/minify-lit-loader.test.cjs",
+    "test:startup": "node --test --test-isolation=none scripts/startup-controller.test.cjs",
     "test:artwork": "node --test --test-isolation=none --test-concurrency=1 scripts/artwork-loader.test.cjs",
     "test:cleanup": "node --test --test-isolation=none scripts/cleanup-controller.test.cjs",
     "test:dashboard": "node --test --test-isolation=none scripts/dashboard-controller.test.cjs",
