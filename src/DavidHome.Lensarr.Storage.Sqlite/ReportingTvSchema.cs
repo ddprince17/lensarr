@@ -50,5 +50,5 @@ internal static class ReportingTvSchema
           DELETE FROM reporting_tv_search WHERE rowid=old.rowid;
           INSERT INTO reporting_tv_search(rowid,search) VALUES(new.rowid,new.search);
         END;
-        """;
+        """ + ReportingTvDiscoverySchema.Sql;
 }

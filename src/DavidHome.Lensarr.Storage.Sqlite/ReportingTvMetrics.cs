@@ -34,6 +34,7 @@ internal static class ReportingTvMetrics
               JOIN reporting_tv_sources s ON s.id=m.source
               WHERE ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
                 AND ($server IS NULL OR s.connection=$server)
+                AND ($source IS NULL OR s.id=$source)
             ), period AS MATERIALIZED (
               SELECT c.node,t.* FROM chosen c CROSS JOIN reporting_totals t WHERE t.server=c.connection AND t.item=c.external AND $all
               UNION ALL
@@ -58,6 +59,7 @@ internal static class ReportingTvMetrics
             LEFT JOIN stats s ON s.node=n.value LEFT JOIN facts f ON f.node=n.value LEFT JOIN sizes z ON z.node=n.value
             """, ("$nodes", JsonSerializer.Serialize(nodes)), ("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? [])));
         cursor.AddPeriod(command, request);
+        command.Parameters.AddWithValue("$source", (object?)request.SourceItemId ?? DBNull.Value);
         var metrics = new Dictionary<string, TitleMetrics>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))

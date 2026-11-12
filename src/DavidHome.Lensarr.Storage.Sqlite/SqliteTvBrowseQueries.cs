@@ -61,7 +61,7 @@ public sealed class SqliteTvBrowseQueries(string path) : ITvBrowseQueries
         }
         var exact = kind == "episode" ? season + ":" + episode : season.ToString(CultureInfo.InvariantCulture);
         var page = await SqliteTvHierarchyQueries.ReadPageAsync(connection, transaction, rootKey, season, kind == "episode",
-            new() { PageSize = 1 }, policy, ct, exact).ConfigureAwait(false);
+            new() { PageSize = 1, ShowBlocked = true }, policy, ct, exact).ConfigureAwait(false);
         var node = page.Items.SingleOrDefault() ?? throw new ReportingException("Scope not found.", 404);
         return new(node, current);
     }
@@ -95,6 +95,11 @@ public sealed class SqliteTvBrowseQueries(string path) : ITvBrowseQueries
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
+        if (rootKey == scopeKey)
+        {
+            await ReportingTvScopeMetadata.RequireAsync(connection, transaction, rootKey, scopeKey, request, ct).ConfigureAwait(false);
+            return await new SqliteReportingQueries(path).ActivityAsync(personId, request with { TitleKey = rootKey }, ct).ConfigureAwait(false);
+        }
         return await ReportingTvHistory.ActivityAsync(connection, transaction, rootKey, scopeKey, personId, request, ct).ConfigureAwait(false);
     }
 }
