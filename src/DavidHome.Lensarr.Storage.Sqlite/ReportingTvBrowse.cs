@@ -29,6 +29,24 @@ internal static class ReportingTvBrowse
                 throw new ReportingException("Cleanup uses all retained playback evidence.");
             }
         }
+        if (policy is not null)
+        {
+            var discovered = await ReportingTvDiscovery.ReadAsync(connection, transaction, view, request, policy, ct, season).ConfigureAwait(false);
+            var rows = discovered.Items.Select(hit => new TvBrowseNode
+            {
+                Key = hit.Key,
+                Kind = hit.Kind == "season" ? CleanupScopeKind.Season : CleanupScopeKind.Episode,
+                Root = hit.Root,
+                Metrics = hit.Item,
+                EpisodeCount = hit.EpisodeCount,
+                SourceCount = hit.SourceCount,
+                NumberingKnown = hit.CanReviewReason != "numbering-unavailable",
+                CanReview = hit.CanReview,
+                CanReviewReason = hit.CanReviewReason,
+                Eligibility = hit.Eligibility
+            }).ToArray();
+            return new(rows, discovered.HasMore, discovered.NextCursor, discovered.PageSize, discovered.TotalCount, discovered.Revision);
+        }
         var seasonNumber = season is null ? (int?)null : season == "unknown" ? -1 : int.TryParse(season, out var number) && number >= 0 ? number :
             throw new ReportingException("Choose a nonnegative season or unknown.");
         var revision = await ReportingTvCatalog.RevisionAsync(connection, transaction, ct).ConfigureAwait(false);

@@ -22,7 +22,8 @@
     {
         <p>Ready for administrator review from @Model.Report.DeleteAfter.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'"). This is not an automatic deletion date.</p>
     }
-    @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Items you requested", Model.Report.Requested))
+    @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Related to your requests", Model.Report.Requested,
+        "These planned items relate to your recorded Seerr requests. Each item shows the retained request scope."))
     @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Other planned items", Model.Report.Other))
     @foreach (var warning in Model.Report.Warnings)
     {

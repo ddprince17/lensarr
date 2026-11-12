@@ -50,7 +50,15 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         var settings = (await ReportingDb.ReadAsync<AppSettings>(connection, transaction,
             "SELECT json FROM documents WHERE type='AppSettings' AND id='settings'", ct).ConfigureAwait(false)).SingleOrDefault() ?? new();
         await using var command = ReportingDb.Command(connection, transaction, "");
-        command.CommandText = "WITH children AS (" + Children + """
+        if (policy is not null)
+        {
+            ReportingTvPolicy.Configure(connection, policy, cursor.AsOf);
+        }
+        var policyPrefix = policy is null ? "" : ReportingTvPolicy.ForRoots("root=$root") + ",";
+        var policyFilter = policy is null || request.ShowBlocked ? "" : " AND EXISTS(SELECT 1 FROM reporting_tv_nodes catalog_node JOIN policy_rows p ON p.id=catalog_node.id " +
+            "WHERE catalog_node.root=$root AND catalog_node.season=groups.season AND catalog_node.kind='" + (episodes ? "episode" : "season") + "' " +
+            (episodes ? "AND catalog_node.member=groups.node " : "") + "AND " + ReportingTvPolicy.Visible("p") + ")";
+        command.CommandText = "WITH " + policyPrefix + " children AS (" + Children + """
             AND json_extract(s.json,'$.available')=1
             AND ($libraries='[]' OR i.connection||':'||json_extract(s.json,'$.libraryId') IN (SELECT value FROM json_each($libraries)))
             ), groups AS (
@@ -64,7 +72,7 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
             """) + $"""
             ) SELECT *,{cursor.Columns} FROM groups WHERE {cursor.Predicate(command)} AND ($exact IS NULL OR node=$exact)
               AND ($search='' OR matches OR instr(upper(CASE WHEN season=0 THEN 'Specials' WHEN season<0 THEN 'Season not provided' ELSE 'Season '||season END),$search)>0)
-            ORDER BY {cursor.OrderBy} LIMIT $limit
+            {policyFilter} ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$exact", (object?)exactNode ?? DBNull.Value);
@@ -88,6 +96,25 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         var uncertain = (await ReportingDb.KeysAsync(connection, transaction, "SELECT DISTINCT item FROM reporting_uncertain", ct).ConfigureAwait(false)).ToHashSet();
         var duplicates = (await ReportingDb.KeysAsync(connection, transaction,
             "SELECT a.asset FROM reporting_assets a WHERE a.title=$root AND EXISTS(SELECT 1 FROM reporting_assets b WHERE b.asset=a.asset AND b.title<>a.title)", ct, ("$root", titleKey)).ConfigureAwait(false)).ToHashSet();
+        var scopeRows = new List<TvScopeRow>();
+        var groupScopes = new Dictionary<(int Season, string Member), string>();
+        await using (var metadata = ReportingDb.Command(connection, transaction, """
+            SELECT d.*,n.member FROM json_each($groups) g JOIN reporting_tv_nodes n
+              ON n.root=$root AND n.season=json_extract(g.value,'$.season') AND n.kind=$kind
+                AND ($episodes=0 OR n.member=json_extract(g.value,'$.member'))
+            JOIN reporting_tv_discovery d ON d.id=n.id
+            """, ("$groups", JsonSerializer.Serialize(groups.Take(request.PageSize).Select(group => new { season = group.Season, member = group.Node }))),
+            ("$root", titleKey), ("$kind", episodes ? "episode" : "season"), ("$episodes", episodes)))
+        {
+            await using var reader = await metadata.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var row = ReportingTvScopeMetadata.Read(reader);
+                scopeRows.Add(row);
+                groupScopes[(Convert.ToInt32(reader["season"]), episodes ? (string)reader["member"] : Convert.ToString(reader["season"], System.Globalization.CultureInfo.InvariantCulture)!)] = row.Key;
+            }
+        }
+        var policyDecisions = await ReportingTvPolicy.ReadAsync(connection, transaction, [.. scopeRows], policy, cursor.AsOf, ct).ConfigureAwait(false);
         foreach (var group in groups.Take(request.PageSize))
         {
             var selected = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
@@ -140,8 +167,26 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
                 item = item with { ScopeReasons = [.. item.ScopeReasons, "This media kind is excluded by the captured policy."] };
             }
             var metric = await MetricsAsync(connection, transaction, selected, item, request, cursor, ct).ConfigureAwait(false);
+            if (groupScopes.TryGetValue((group.Season, group.Node), out var indexedKey))
+            {
+                var completeMetrics = await ReportingTvMetrics.ReadAsync(connection, transaction, [indexedKey], request, policy, cursor, ct).ConfigureAwait(false);
+                metric = completeMetrics[indexedKey] with { Item = item with { EstimatedBytes = completeMetrics[indexedKey].Item.EstimatedBytes } };
+            }
             var candidate = policy is null ? new CleanupCandidate(metric, false, item.ScopeReasons) :
                 CleanupService.Assess(metric, connections, protections, settings, policy, keeps, cursor.AsOf, duplicates, uncertain);
+            var policyKey = groupScopes.GetValueOrDefault((group.Season, group.Node)) ?? "";
+            if (policy is not null && policyDecisions.TryGetValue(policyKey, out var policyDecision))
+            {
+                candidate = candidate with { Eligibility = policyDecision };
+                if (policyDecision.PolicyEligible == false || policyDecision.AncestorPolicyEligible == false)
+                {
+                    candidate = candidate with
+                    {
+                        Eligible = false,
+                        Reasons = [.. candidate.Reasons, .. policyDecision.AncestorReasons.Select(reason => "Excluded by ancestor cleanup policy: " + reason.Message)]
+                    };
+                }
+            }
             result.Add(new TvHierarchyNode
             {
                 Key = item.Key,

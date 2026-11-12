@@ -19,7 +19,8 @@
     "test:preservation": "node --test --test-isolation=none --test-concurrency=1 scripts/preservation*.test.cjs",
     "check:organization": "node scripts/check-organization.cjs",
     "format": "prettier --write src scripts *.json *.js",
-    "format:check": "prettier --check src scripts *.json *.js"
+    "format:check": "prettier --check src scripts *.json *.js",
+    "test:media": "node --test --test-isolation=none scripts/media-overview.test.cjs"
   },
   "dependencies": {
     "lit": "^3.3.2"

@@ -10,6 +10,9 @@ public sealed record ListingRequest
     public string? Search { get; init; }
     /// <summary>Optional movie or series filter.</summary>
     public string? Kind { get; init; }
+    /// <summary>An optional explicit TV season scope: nonnegative numbering or unknown, intersected with parsed search.</summary>
+    [MaxLength(32)]
+    public string? Season { get; init; }
     /// <summary>The supported ordering for this listing.</summary>
     public string? Sort { get; init; }
     /// <summary>Optional linked-account provider filter.</summary>
@@ -34,6 +37,6 @@ public sealed record ListingRequest
     public int PageSize { get; init; } = 24;
     /// <summary>Whether cleanup includes ineligible titles.</summary>
     public bool ShowBlocked { get; init; }
-    /// <summary>Retains ineligible TV parent rows for child discovery without changing captured cleanup criteria.</summary>
+    /// <summary>Retains uncertified TV parents for discovery unless their captured policy is known to fail.</summary>
     public bool IncludeSeriesParents { get; init; }
 }

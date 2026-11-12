@@ -2,7 +2,7 @@ const path = require('path');
 const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyMediaLoading(page, artifactPath) {
-  const pattern = '**/api/v1/library/*/watchers*';
+  const pattern = '**/api/v1/tv/*/scopes/*/viewers*';
   const pending = [];
   let calls = 0;
   const handler = async route => {
@@ -27,26 +27,28 @@ module.exports = async function verifyMediaLoading(page, artifactPath) {
       await route.fulfill({ json: { items: [], hasMore: false, nextCursor: null, pageSize: 24 } });
     }
   };
-  const title = page.getByRole('button', { name: /Arrival/ }).first();
+  const title = page.getByRole('button', { name: 'View details for Arrival', exact: true });
   const dialog = page.getByRole('dialog');
   const activity = dialog.getByRole('region', { name: 'Viewer activity', exact: true });
   const empty = activity.getByText('No linked viewer activity in this reporting period.', { exact: true });
   await page.route(pattern, handler);
   try {
     await title.click();
+    await dialog.locator('[data-evidence="viewers"] > summary').click();
     await expect.poll(() => calls).toBe(1);
     await expect(activity).toHaveAttribute('aria-busy', 'true');
     await expect(activity.getByText('Loading viewer activity…', { exact: true })).toBeVisible();
     await expect(empty).not.toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeEnabled();
     await page.screenshot({ path: path.join(artifactPath, 'media-viewers-loading.png'), fullPage: true });
-    const aborted = page.waitForEvent('requestfailed', { predicate: request => request.url().includes('/watchers'), timeout: 5000 });
+    const aborted = page.waitForEvent('requestfailed', { predicate: request => request.url().includes('/viewers'), timeout: 5000 });
     await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await expect(dialog).not.toBeVisible();
     expect((await aborted).failure().errorText).toContain('ERR_ABORTED');
     await expect(title).toBeFocused();
 
     await title.click();
+    await dialog.locator('[data-evidence="viewers"] > summary').click();
     await expect.poll(() => calls).toBe(2);
     await expect(empty).not.toBeVisible();
     pending[1].release();
@@ -60,6 +62,7 @@ module.exports = async function verifyMediaLoading(page, artifactPath) {
     await expect(dialog).not.toBeVisible();
 
     await title.click();
+    await dialog.locator('[data-evidence="viewers"] > summary').click();
     await expect(activity.getByRole('alert')).toContainText('Viewer activity is temporarily unavailable.');
     await expect(empty).not.toBeVisible();
     await activity.getByRole('button', { name: 'Retry', exact: true }).click();

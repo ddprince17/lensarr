@@ -7,13 +7,14 @@ using Microsoft.Net.Http.Headers;
 
 namespace DavidHome.Lensarr.Controllers;
 
-/// <summary>Serves authorized cached images without requesting remote provider content.</summary>
+/// <summary>Serves authorized cached images with bounded lazy loading of retained TV artwork.</summary>
 /// <param name="queries">Indexed image ownership and canonical account links.</param>
 /// <param name="accounts">The caller's reviewed person association.</param>
 /// <param name="files">Persistent, validated local image files.</param>
+/// <param name="onDemand">Bounded lazy loading of retained private TV references.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/artwork")]
-public sealed class ArtworkController(IReportingQueries queries, CurrentPersonService accounts, IArtworkFiles files) : ReportingControllerBase
+public sealed class ArtworkController(IReportingQueries queries, CurrentPersonService accounts, IArtworkFiles files, IArtworkOnDemand onDemand) : ReportingControllerBase
 {
     private const int CacheSeconds = 86400;
     private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
@@ -35,6 +36,10 @@ public sealed class ArtworkController(IReportingQueries queries, CurrentPersonSe
             return NotFound();
         }
 
+        if (!HttpMethods.IsHead(Request.Method))
+        {
+            await onDemand.LoadAsync(key, ct);
+        }
         var image = await _files.OpenAsync(key, ct);
         if (image is null)
         {

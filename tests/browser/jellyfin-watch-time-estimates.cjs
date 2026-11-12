@@ -45,12 +45,16 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     const data = await response.json();
     await route.fulfill({ response, json: Array.isArray(data) ? data.map(item => annotate(item)) : data.person
       ? { ...data, person: annotate(data.person), sources: data.sources.map(source => ({ ...source, watchTime: estimated })) }
-      : { ...data, items: data.items.map(item => annotate(item)) } });
+      : { ...data, items: data.items.map(row => row.item ? ({ ...row, item: annotate(row.item) }) : annotate(row)) } });
   };
   const library = async route => {
     const response = await route.fetch();
     const data = await response.json();
-    await route.fulfill({ response, json: { ...data, items: data.items.map(item => annotate(item)) } });
+    await route.fulfill({ response, json: { ...data, items: data.items.map(row => row.item ? ({ ...row, item: annotate(row.item) }) : annotate(row)) } });
+  };
+  const scopeOverview = async route => {
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ response, json: { ...data, item: annotate(data.item) } });
   };
   const cleanup = async route => {
     const response = await route.fetch();
@@ -59,8 +63,8 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
   };
   const routes = [['**/api/v1/auth/session', session], ['**/api/v1/connections', connections],
     ['**/api/v1/connections/*', save], ['**/api/v1/dashboard*', dashboard],
-    ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people], ['**/api/v1/library?*', library],
-    ['**/api/v1/library/*/watchers*', people], ['**/api/v1/cleanup/preview?*', cleanup]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
+    ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people], ['**/api/v1/tv/discover?*', library], ['**/api/v1/tv/*/scopes/*/overview?*', scopeOverview],
+    ['**/api/v1/tv/*/scopes/*/viewers*', people], ['**/api/v1/tv/discover/preview?*', cleanup]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -114,13 +118,15 @@ module.exports = async function verifyJellyfinWatchTimeEstimates(page, artifactP
     await expect(page.getByRole('dialog')).toContainText('Elapsed time includes pauses');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
-    const row = page.locator('library-page tbody tr').first();
-    await expect(row.locator('td').nth(2)).toContainText('≈ 3');
-    await row.locator('.title-cell').click();
+    await page.getByLabel('Search library', { exact: true }).fill('Arrival');
+    const row = page.getByRole('button', { name: 'View details for Arrival', exact: true });
+    await row.click();
     await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('Incomplete or ambiguous pairs stay unknown');
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
     await page.getByRole('link', { name: /Library cleanup/ }).click();
-    await expect(page.locator('cleanup-page tbody tr').first().locator('td').nth(4)).toContainText('≈ 3');
+    await page.locator('cleanup-candidates .tv-title-button').first().click();
+    await expect(page.getByRole('dialog').locator('.watch-time-estimate').first()).toContainText('2 matched Jellyfin playback intervals');
+    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await page.getByLabel('Reporting period', { exact: true }).selectOption('30');

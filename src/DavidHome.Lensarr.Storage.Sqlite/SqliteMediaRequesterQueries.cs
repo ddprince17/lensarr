@@ -23,7 +23,14 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
     }
 
     /// <inheritdoc />
-    public async Task<MediaRequesterReport> ReadAsync(string titleKey, ListingRequest request, CancellationToken cancellationToken = default)
+    public Task<MediaRequesterReport> ReadAsync(string titleKey, ListingRequest request, CancellationToken cancellationToken = default) =>
+        ReadCoreAsync(titleKey, null, request, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<MediaRequesterReport> ReadScopeAsync(string rootKey, string scopeKey, ListingRequest request, CancellationToken cancellationToken = default) =>
+        ReadCoreAsync(rootKey, scopeKey, request, cancellationToken);
+
+    private async Task<MediaRequesterReport> ReadCoreAsync(string titleKey, string? scopeKey, ListingRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(titleKey) || titleKey.Length > 300)
         {
@@ -33,11 +40,15 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
         {
             throw new ReportingException("Request history uses all retained dates and a fixed newest-first order.");
         }
-        var cursor = new ListingCursor(request, "requesters:" + titleKey, [new("r.requested", true), new("r.id")], clock.GetUtcNow());
+
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
+        var scope = scopeKey is null ? null : await ReportingTvScopeMetadata.RequireAsync(connection, transaction, titleKey, scopeKey, request, cancellationToken).ConfigureAwait(false);
+        int? season = scope is null || scope.Key == scope.Root ? null : scope.Item.SeasonNumber ?? -1;
+        var cursor = new ListingCursor(request, "requesters:" + titleKey + ":" + scopeKey + ":" + season,
+            [new("r.requested", true), new("r.id")], clock.GetUtcNow());
         var title = (await ReportingDb.ReadAsync<CatalogTitle>(connection, transaction,
             "SELECT json FROM reporting_titles WHERE id=$key", cancellationToken, ("$key", titleKey)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Title not found.", 404);
@@ -51,7 +62,7 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
             "SELECT json FROM documents WHERE type='AppSettings' AND id='settings'", cancellationToken).ConfigureAwait(false)).SingleOrDefault() ?? new();
         var tmdb = ProviderIds(title, "tmdb");
         var tvdb = title.Kind == MediaKind.Series ? ProviderIds(title, "tvdb") : [];
-        var requests = await ReadPageAsync(connection, transaction, title, request, cursor, tmdb, tvdb, cancellationToken).ConfigureAwait(false);
+        var requests = await ReadPageAsync(connection, transaction, title, request, cursor, tmdb, tvdb, season, cancellationToken).ConfigureAwait(false);
         return new(title.Key, title.Kind, requests,
             [.. sources.Select(source => new MediaRequestSource(source.Id, string.IsNullOrWhiteSpace(source.Name) ? "Seerr" : source.Name,
                 source.LastSuccessfulSync, SourceState(source, settings.SyncMinutes, cursor.AsOf)))], tmdb.Length > 0 || tvdb.Length > 0);
@@ -84,7 +95,7 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
     }
 
     private static async Task<CursorPage<MediaRequester>> ReadPageAsync(SqliteConnection connection, SqliteTransaction transaction,
-        CatalogTitle title, ListingRequest request, ListingCursor cursor, string[] tmdb, string[] tvdb, CancellationToken ct)
+        CatalogTitle title, ListingRequest request, ListingCursor cursor, string[] tmdb, string[] tvdb, int? season, CancellationToken ct)
     {
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = $$"""
@@ -98,6 +109,7 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
               SELECT m.id,m.json,coalesce(julianday(json_extract(m.json,'$.requestedAt')),-1e100) requested
               FROM matched m JOIN documents c ON c.type='Connection' AND c.id=json_extract(m.json,'$.connectionId')
               WHERE json_extract(c.json,'$.kind')='seerr'
+                AND ($season IS NULL OR EXISTS(SELECT 1 FROM json_each(m.json,'$.seasons') s WHERE s.value=$season AND s.value>=0))
                 AND ($tmdb='[]' OR coalesce(json_extract(m.json,'$.tmdbId'),'')=''
                   OR json_extract(m.json,'$.tmdbId') IN (SELECT value FROM json_each($tmdb)))
                 AND ($tvdb='[]' OR coalesce(json_extract(m.json,'$.tvdbId'),'')=''
@@ -112,6 +124,7 @@ public sealed class SqliteMediaRequesterQueries : IMediaRequesterQueries
             WHERE {{cursor.Predicate(command)}}
             ORDER BY {{cursor.OrderBy}} LIMIT $limit
             """;
+        command.Parameters.AddWithValue("$season", (object?)season ?? DBNull.Value);
         command.Parameters.AddWithValue("$kind", title.Kind.ToString().ToLowerInvariant());
         command.Parameters.AddWithValue("$tmdb", JsonSerializer.Serialize(tmdb));
         command.Parameters.AddWithValue("$tvdb", JsonSerializer.Serialize(tvdb));

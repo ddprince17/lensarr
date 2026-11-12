@@ -8,13 +8,16 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 internal static class ReportingTvCatalog
 {
-    internal static Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, """
+    internal static async Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct)
+    {
+        await ReportingTvDiscoveryProjection.RemoveAsync(connection, transaction, root, ct).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_tv_members WHERE node IN (SELECT id FROM reporting_tv_nodes WHERE root=$root);
             DELETE FROM reporting_tv_nodes WHERE root=$root;
             DELETE FROM reporting_tv_sources WHERE root=$root;
             DELETE FROM reporting_tv_files WHERE root=$root;
-            """, ct, ("$root", root));
+            """, ct, ("$root", root)).ConfigureAwait(false);
+    }
 
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         SourceItem[] inventory, Connection[] connections, CancellationToken ct)
@@ -22,6 +25,7 @@ internal static class ReportingTvCatalog
         await RemoveAsync(connection, transaction, root.Key, ct).ConfigureAwait(false);
         if (root.Kind != MediaKind.Series)
         {
+            await ReportingTvDiscoveryProjection.RefreshAsync(connection, transaction, root, inventory, connections, ct).ConfigureAwait(false);
             return;
         }
         var map = connections.ToDictionary(c => c.Id);
@@ -59,6 +63,7 @@ internal static class ReportingTvCatalog
         {
             await AddNodeAsync(connection, transaction, root, episode.ToArray(), true, identity, ct).ConfigureAwait(false);
         }
+        await ReportingTvDiscoveryProjection.RefreshAsync(connection, transaction, root, inventory, connections, ct).ConfigureAwait(false);
     }
 
     private static async Task AddNodeAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
@@ -107,13 +112,25 @@ internal static class ReportingTvCatalog
 
     internal static async Task EnsureAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
     {
-        await using var command = ReportingDb.Command(connection, transaction, "SELECT ready FROM reporting_tv_state WHERE id=1");
-        if (Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0)
+        await using var command = ReportingDb.Command(connection, transaction,
+            "SELECT t.ready,d.ready FROM reporting_tv_state t JOIN reporting_tv_discovery_state d ON d.id=t.id WHERE t.id=1");
+        bool tvReady;
+        bool discoveryReady;
+        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            return;
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            tvReady = reader.GetInt32(0) != 0;
+            discoveryReady = reader.GetInt32(1) != 0;
         }
-        await RebuildAsync(connection, transaction, ct).ConfigureAwait(false);
-        await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_state SET ready=1 WHERE id=1", ct).ConfigureAwait(false);
+        if (!tvReady)
+        {
+            await RebuildAsync(connection, transaction, ct).ConfigureAwait(false);
+            await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_state SET ready=1 WHERE id=1", ct).ConfigureAwait(false);
+        }
+        if (!discoveryReady)
+        {
+            await ReportingTvDiscoveryProjection.EnsureAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
     }
 
     internal static async Task RebuildAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
@@ -146,8 +163,9 @@ internal static class ReportingTvCatalog
         await AdvanceAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
-    internal static Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, """
+    internal static async Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct)
+    {
+        await ReportingDb.ExecuteAsync(connection, transaction, """
             UPDATE reporting_tv_sources AS s SET
               recorded=coalesce((SELECT sum(t.title_plays)+sum(t.native) FROM reporting_totals t WHERE t.server=s.connection AND t.item=s.external),0),
               provider=(SELECT sum(json_extract(u.json,'$.playCount')) FROM documents u WHERE u.type='UsageCounter'
@@ -162,7 +180,9 @@ internal static class ReportingTvCatalog
               recorded=coalesce((SELECT sum(s.recorded) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),0),
               last=coalesce((SELECT max(s.last) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),-1e100)
             WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
-            """, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots)));
+            """, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots))).ConfigureAwait(false);
+        await ReportingTvDiscoveryProjection.RefreshFactsAsync(connection, transaction, roots, ct).ConfigureAwait(false);
+    }
 
     internal static Task AdvanceAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct) =>
         ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_state SET revision=revision+1 WHERE id=1", ct);

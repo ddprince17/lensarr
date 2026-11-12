@@ -55,6 +55,10 @@ public record SourceItem : Entity
     public double? RuntimeSeconds { get; set; }
     /// <summary>The provider's poster location and image revision, kept private from browser responses.</summary>
     public ArtworkReference? Poster { get; set; }
+    /// <summary>The provider season container identity, never inferred from display numbering.</summary>
+    public string? SeasonExternalId { get; set; }
+    /// <summary>The retained season container poster reference; downloaded only when requested.</summary>
+    public ArtworkReference? SeasonPoster { get; set; }
     /// <summary>The locally cached poster, when successfully imported.</summary>
     public CachedImage? PosterImage { get; set; }
     /// <summary>The provider-reported physical file inventory for this source item.</summary>

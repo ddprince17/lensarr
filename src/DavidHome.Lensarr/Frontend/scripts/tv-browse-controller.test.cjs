@@ -39,7 +39,8 @@ test('flat browsing passes 200 items with one bounded request per page and no pa
   assert.ok(
     requests.every(
       (request) =>
-        request.pathname.endsWith('/tv/browse') && request.searchParams.get('view') === 'episodes',
+        request.pathname.endsWith('/tv/discover') &&
+        request.searchParams.get('view') === 'episodes',
     ),
   );
   assert.ok(
@@ -77,7 +78,7 @@ test('root children keep Specials and unknown distinct and policy browse does no
   assert.ok(
     requests.every(
       (request) =>
-        request.url.pathname.endsWith('/tv/browse/preview') && request.options.method === 'POST',
+        request.url.pathname.endsWith('/tv/discover/preview') && request.options.method === 'POST',
     ),
   );
   assert.equal(

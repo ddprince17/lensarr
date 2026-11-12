@@ -1,6 +1,6 @@
+import { cleanupPolicyBlock } from '../utils/cleanup-policy-block';
 import type { TvNode } from '../models/tv-node';
-import type { TvBrowseRow } from '../models/tv-browse-row';
-import { certifyTvScope } from '../services/tv-browse-api';
+import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
 import { ApiRequestError } from '../models/api-request-error';
 import type { TvBrowseController } from './tv-browse-controller';
 import type { TvViewMode } from '../models/tv-view-mode';
@@ -32,20 +32,27 @@ export class CleanupController extends FeatureController<CleanupState> {
     if (this.tvBrowseController) return this.tvBrowseController;
     return (this.browseModule ??= import('./tv-browse-controller').then(
       ({ TvBrowseController }) =>
-        (this.tvBrowseController = new TvBrowseController(this.workspace, () => ({
-          policy: this.state.policy,
-        }))),
+        (this.tvBrowseController = new TvBrowseController(
+          this.workspace,
+          () => ({
+            policy: this.state.policy,
+            showBlocked: this.state.showBlocked,
+          }),
+          24,
+          (page) => this.observeDiscovery(page.items),
+        )),
     ));
   }
-  readonly listing: PagedListing<Candidate>;
   readonly batchListing: PagedListing<Batch>;
   readonly historyListing: PagedListing<Batch>;
   private reviewRequest?: AbortController;
+  private readonly policyDecisions = new Map<string, MediaDiscoveryHit>();
   readonly tvSelections = new Map<string, TvNode>();
   readonly selectionIssues = new Map<string, string[]>();
   readonly selectionNames = new Map<string, string>();
   private readonly selectionRequests = new Map<string, AbortController>();
   private selectionEpoch = 0;
+  private readonly selectionRows = new Map<string, MediaDiscoveryHit>();
   readonly keepListing: PagedListing<KeepRequest>;
 
   constructor(
@@ -57,7 +64,6 @@ export class CleanupController extends FeatureController<CleanupState> {
     super(workspace, {
       policy: defaultPolicy(),
       selected: new Set(),
-      candidates: [],
       batches: [],
       history: [],
       activeStatus: 'active',
@@ -100,28 +106,11 @@ export class CleanupController extends FeatureController<CleanupState> {
         this.state.keepRequests = page.items;
       },
     );
-    this.listing = new PagedListing(
-      workspace,
-      (query, signal) =>
-        api<CursorPage<Candidate>>(`/cleanup/preview?${query}`, 'POST', this.state.policy, signal),
-      (page) => {
-        this.state.candidates = page.items;
-        const blocked = new Set(
-          page.items
-            .filter((candidate) => !candidate.eligible)
-            .map((candidate) => candidate.item.key),
-        );
-        for (const candidate of page.items) {
-          if (blocked.has(candidate.item.key) && this.state.selected.has(candidate.item.key))
-            this.selectionIssues.set(candidate.item.key, candidate.reasons);
-        }
-      },
-    );
   }
+
   override hostDisconnected() {
     this.cancelSelectionChecks();
     this.tvBrowseController?.cancel();
-    this.listing.cancel();
     this.batchListing.cancel();
     this.historyListing.cancel();
     this.cancelReview();
@@ -130,47 +119,36 @@ export class CleanupController extends FeatureController<CleanupState> {
   async load() {
     await Promise.all([this.loadCandidates(), this.refreshBatches(), this.loadKeepRequests()]);
   }
-  private query() {
-    return new URLSearchParams({
-      search: this.state.search,
-      showBlocked: String(this.state.showBlocked),
-      includeSeriesParents: 'true',
-    });
-  }
   async loadCandidates() {
-    if (this.state.view !== 'grouped') {
-      await (await this.ensureTvBrowse()).load();
-      return;
-    }
-    await this.listing.load(this.query());
+    const browse = await this.ensureTvBrowse();
+    browse.state.view = this.state.view;
+    browse.state.search = this.state.search;
+    await browse.load();
   }
   async loadKeepRequests() {
     await this.keepListing.load();
   }
-  get candidatePage() {
-    return { items: this.listing.state.items };
-  }
   searchCandidates(search: string) {
     this.state.search = search;
-    if (this.state.view !== 'grouped') {
-      this.tvBrowse.search(search);
-      return;
-    }
-    this.listing.queue(this.query());
+    void this.ensureTvBrowse().then((browse) => {
+      browse.state.view = this.state.view;
+      browse.search(this.state.search);
+    });
   }
   showBlockedCandidates(show: boolean) {
+    this.cancelSelectionChecks();
     this.state.showBlocked = show;
+    this.tvBrowseController?.reset();
     void this.loadCandidates();
   }
-  changePageSize(pageSize: number) {
-    void this.listing.resize(pageSize);
-  }
-  changePage(delta: number) {
-    void this.listing.navigate(delta);
-  }
-
   selectCandidate(candidate: Candidate, selected: boolean) {
-    if (!candidate.eligible && selected) return;
+    if (
+      selected &&
+      (!candidate.eligible ||
+        candidate.eligibility?.policyEligible === false ||
+        candidate.eligibility?.ancestorPolicyEligible === false)
+    )
+      return;
     const next = new Set(this.state.selected);
     for (const key of next)
       if (key === candidate.item.key || key.startsWith(candidate.item.key + '~tv~'))
@@ -181,23 +159,16 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.pruneSelectionProofs();
   }
 
-  selectCandidatePage(selected: boolean) {
-    for (const candidate of this.candidatePage.items) {
-      if (!candidate.eligible) continue;
-      this.selectCandidate(candidate, selected);
-    }
-  }
-
   get partialEpisodeCount() {
     return [...this.state.selected]
       .filter((key) => key.includes('~tv~'))
       .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
   }
 
-  tvSelected(key: string) {
+  tvSelected(key: string, rootKey = key.split('~tv~')[0]) {
     return (
       this.state.selected.has(key) ||
-      this.state.selected.has(key.split('~tv~')[0]) ||
+      this.state.selected.has(rootKey) ||
       [...this.state.selected].some((parent) =>
         this.tvSelections.get(parent)?.episodeKeys.includes(key),
       )
@@ -243,20 +214,107 @@ export class CleanupController extends FeatureController<CleanupState> {
     ++this.selectionEpoch;
     for (const request of this.selectionRequests.values()) request.abort();
     this.selectionRequests.clear();
+    this.selectionRows.clear();
   }
 
   clearSelection() {
     this.cancelSelectionChecks();
     this.state.selected = new Set();
     this.tvSelections.clear();
+    this.policyDecisions.clear();
     this.selectionNames.clear();
     this.selectionIssues.clear();
   }
 
-  async checkTvSelection(row: TvBrowseRow, selected: boolean, revision: string) {
+  async checkPageSelections(rows: MediaDiscoveryHit[], revision: string, selected: boolean) {
+    const reviewable = rows.filter((row) => row.canReview && !this.policyBlocked(row));
+    if (!selected) {
+      for (const row of rows) await this.checkTvSelection(row, false, revision);
+      return;
+    }
+    const additions = reviewable.filter((row) => !this.tvSelected(row.key, row.rootKey));
+    const finite = additions.reduce(
+      (count, row) => count + (row.kind === 'episode' ? row.episodeCount : 0),
+      0,
+    );
+    if (
+      this.partialEpisodeCount + finite > this.selectionLimit ||
+      this.state.selected.size + additions.length > this.selectionLimit
+    ) {
+      this.workspace.notify(
+        'This page exceeds the 200-item selection limit. Choose fewer items. No items from this page were added.',
+      );
+      return;
+    }
+    const epoch = this.selectionEpoch;
+    for (const row of additions) {
+      if (epoch !== this.selectionEpoch) return;
+      await this.checkTvSelection(row, true, revision);
+    }
+  }
+
+  policyBlocked(row: MediaDiscoveryHit): boolean {
+    if (
+      row.eligibility?.policyEligible === false ||
+      row.eligibility?.ancestorPolicyEligible === false
+    )
+      return true;
+    return [...this.policyDecisions.values()].some((decision) => cleanupPolicyBlock(row, decision));
+  }
+  observeDiscovery(rows: MediaDiscoveryHit[]) {
+    let changed = false;
+    for (const row of rows) {
+      if (!row.eligibility) continue;
+      const blocked =
+        row.eligibility.policyEligible === false ||
+        row.eligibility.ancestorPolicyEligible === false;
+      if (blocked) this.policyDecisions.set(row.key, row);
+      else this.policyDecisions.delete(row.key);
+      // Bounded display observations; selected issues remain until explicitly rechecked/removed.
+      while (this.policyDecisions.size > 128)
+        this.policyDecisions.delete(this.policyDecisions.keys().next().value!);
+      if (!blocked) continue;
+      for (const [key, request] of this.selectionRequests) {
+        const pending = this.selectionRows.get(key);
+        if (pending && cleanupPolicyBlock(pending, row)) {
+          request.abort();
+          this.selectionRequests.delete(key);
+          this.selectionRows.delete(key);
+          this.selectionIssues.set(key, [
+            'This scope is read-only because its ancestor or own policy decision changed.',
+          ]);
+          changed = true;
+        }
+      }
+      for (const selected of this.state.selected) {
+        const proof = this.tvSelections.get(selected);
+        const target = {
+          key: selected,
+          rootKey: selected.split('~tv~')[0],
+          seasonNumber: proof?.seasonNumber ?? null,
+        };
+        if (selected === row.rootKey || cleanupPolicyBlock(target, row)) {
+          this.selectionIssues.set(selected, [
+            'This selection is read-only because its scope or ancestor is excluded by the cleanup policy. Remove it or refresh and review the policy.',
+          ]);
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.workspace.requestUpdate();
+  }
+  get hasBlockedSelections() {
+    return [...this.state.selected].some((key) => this.selectionIssues.has(key));
+  }
+
+  async checkTvSelection(row: MediaDiscoveryHit, selected: boolean, revision: string) {
     this.selectionRequests.get(row.key)?.abort();
     this.selectionRequests.delete(row.key);
     this.selectionIssues.delete(row.key);
+    if (!selected && (row.kind === 'movie' || row.kind === 'series')) {
+      this.selectCandidate({ item: row.item, eligible: false, reasons: [], warnings: [] }, false);
+      return;
+    }
     if (!selected) {
       const proof = this.tvSelections.get(row.key);
       this.selectTv(
@@ -273,25 +331,32 @@ export class CleanupController extends FeatureController<CleanupState> {
             item: row.item,
           } as TvNode),
         false,
+        row.rootKey,
       );
       return;
     }
-    if (!row.canReview || !revision) return;
+    if (!row.canReview || !revision || this.policyBlocked(row)) return;
     const request = new AbortController(),
       epoch = this.selectionEpoch;
     this.selectionRequests.set(row.key, request);
+    this.selectionRows.set(row.key, row);
     this.workspace.requestUpdate();
     try {
-      const proof = await certifyTvScope(row, revision, this.state.policy, request.signal);
-      if (request.signal.aborted || epoch !== this.selectionEpoch) return;
-      if (!proof.eligible || !proof.complete) {
+      const { reviewMediaSelection } = await import('../services/review-media-selection');
+      const review = await reviewMediaSelection(row, revision, this.state.policy, request.signal);
+      if (request.signal.aborted || epoch !== this.selectionEpoch || this.policyBlocked(row))
+        return;
+      if (!review.verified) {
         this.selectionIssues.set(
           row.key,
-          proof.reasons.length ? proof.reasons : ['This scope cannot be verified for cleanup.'],
+          review.candidate.reasons.length
+            ? review.candidate.reasons
+            : ['This scope cannot be verified for cleanup.'],
         );
         return;
       }
-      this.selectTv(proof, true);
+      if (review.node) this.selectTv(review.node, true, row.rootKey);
+      else this.selectCandidate(review.candidate, true);
     } catch (error) {
       if (!request.signal.aborted && epoch === this.selectionEpoch) {
         this.selectionIssues.set(row.key, [
@@ -303,7 +368,10 @@ export class CleanupController extends FeatureController<CleanupState> {
         ]);
       }
     } finally {
-      if (this.selectionRequests.get(row.key) === request) this.selectionRequests.delete(row.key);
+      if (this.selectionRequests.get(row.key) === request) {
+        this.selectionRequests.delete(row.key);
+        this.selectionRows.delete(row.key);
+      }
       this.workspace.requestUpdate();
     }
   }
@@ -315,11 +383,11 @@ export class CleanupController extends FeatureController<CleanupState> {
       if (!this.state.selected.has(key)) this.selectionNames.delete(key);
   }
 
-  selectTv(node: TvNode, selected: boolean) {
+  selectTv(node: TvNode, selected: boolean, parentKey?: string) {
     if (selected && (!node.complete || !node.eligible)) return;
     this.tvSelections.set(node.key, node);
     const next = new Set(this.state.selected);
-    const root = node.key.split('~tv~')[0];
+    const root = parentKey ?? node.item.parentTitleKey ?? node.key.split('~tv~')[0];
     const broad = next.delete(root);
     for (const key of [...next]) {
       const parent = this.tvSelections.get(key);
@@ -365,32 +433,21 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   async setView(view: TvViewMode) {
-    const epoch = ++this.viewEpoch;
-    if (view === this.state.view) return;
-    if (view !== 'grouped') await this.ensureTvBrowse();
+    const epoch = ++this.viewEpoch,
+      browser = await this.ensureTvBrowse();
     if (epoch !== this.viewEpoch) return;
-    this.listing.cancel();
-    this.tvBrowseController?.cancel();
     this.state.view = view;
-    if (view === 'grouped') {
-      this.listing.reset();
-      await this.loadCandidates();
-    } else {
-      this.tvBrowse.state.search = this.state.search;
-      this.tvBrowseController?.reset();
-      await this.tvBrowse.view(view);
-    }
+    browser.state.search = this.state.search;
+    await browser.view(view);
   }
 
   public policyUpdate(key: keyof Policy, value: unknown) {
     this.clearSelection();
     this.state.policy = { ...this.state.policy, [key]: value };
-    this.listing.reset();
     this.tvBrowseController?.reset();
   }
   public async previewCleanup() {
     this.clearSelection();
-    this.listing.reset();
     this.tvBrowseController?.reset();
     await this.loadCandidates();
   }
@@ -579,6 +636,8 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   async createDraft(): Promise<void> {
+    if (this.hasSelectionChecks || this.hasBlockedSelections)
+      throw new Error('Review the selected scopes before creating a draft.');
     await api<Batch>('/cleanup/batches', 'POST', {
       name: '',
       policy: this.state.policy,

@@ -6,10 +6,8 @@ import { field } from '../templates/field';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
 
-import { number, size } from '../utils/formatting';
 export class CleanupPage extends ControllerView<CleanupController> {
   render() {
-    const eligible = this.controller.listing.state.items.filter((x) => x.eligible);
     return html`${heading('Make room, thoughtfully', 'Review quiet titles, give people notice, and preserve the things that matter.')}
       <div class="cleanup-tab-strip">
         <div
@@ -111,28 +109,6 @@ export class CleanupPage extends ControllerView<CleanupController> {
                   </div>
                 </section>
                 <div>
-                  ${
-                    this.controller.state.view === 'grouped'
-                      ? html`<div
-                          class="stats"
-                          style="grid-template-columns:repeat(2,minmax(0,1fr))"
-                        >
-                          <lens-stat
-                            label="Eligible whole titles"
-                            value=${number(eligible.length)}
-                            detail="After history and preservation checks"
-                            symbol="cleanup"
-                          ></lens-stat
-                          ><lens-stat
-                            label="Whole-title space"
-                            value=${size(eligible.reduce((s, x) => s + (x.item.estimatedBytes ?? 0), 0))}
-                            detail="Shared files counted once"
-                            symbol="library"
-                            accent
-                          ></lens-stat>
-                        </div>`
-                      : nothing
-                  }
                   <cleanup-candidates
                     .controller=${this.controller}
                     .revision=${this.revision}

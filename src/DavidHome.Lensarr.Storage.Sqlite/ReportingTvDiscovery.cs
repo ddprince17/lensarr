@@ -1,0 +1,160 @@
+using System.Text.Json;
+using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Models;
+using Microsoft.Data.Sqlite;
+
+namespace DavidHome.Lensarr.Storage.Sqlite;
+
+internal static class ReportingTvDiscovery
+{
+    internal static async Task<TvDiscoveryPage> ReadAsync(SqliteConnection connection, SqliteTransaction transaction, string view,
+        ListingRequest request, CleanupPolicy? policy, CancellationToken ct, string? exactSeason = null)
+    {
+        if (view is not ("grouped" or "movies" or "series" or "seasons" or "episodes") || request.Kind is not (null or "" or "movie" or "series"))
+        {
+            throw new ReportingException("Choose grouped, movies, series, seasons or episodes and an optional movie/series type.");
+        }
+        if (policy is not null)
+        {
+            CleanupService.Validate(policy);
+            if (request.Days is not null)
+            {
+                throw new ReportingException("Cleanup uses all retained playback evidence.");
+            }
+        }
+        var parsed = TvSearchParser.Parse(request.Search);
+        var selectedSeason = Season(exactSeason ?? request.Season);
+        var revision = await ReportingTvCatalog.RevisionAsync(connection, transaction, ct).ConfigureAwait(false);
+        ListingOrder[] identity = [new("root_name"), new("root"), new("level"), new("season"), new("episode"), new("id")];
+        var order = request.Sort switch
+        {
+            null or "title" => identity,
+            "recent" => [new ListingOrder("last", true), .. identity],
+            "most" => [new ListingOrder("recorded", true), .. identity],
+            "least" => [new ListingOrder("recorded"), .. identity],
+            _ => throw new ReportingException("Choose title, recent, most or least ordering.")
+        };
+        var cursor = ReportingTvCursor.Create(request, "discover:" + view + ":" + selectedSeason + ":" + JsonSerializer.Serialize(policy, ModelJson.Options), order, revision);
+        var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, parsed, ct).ConfigureAwait(false);
+        var policyRootFilter = (request.TitleKey is null ? "1=1" : "root=$root") + (parsed.HasTerms ?
+            " AND root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))" : "");
+        var prefix = policy is null ? "" : ReportingTvPolicy.ForRoots(policyRootFilter) + ",";
+        var source = policy is null ? "reporting_tv_discovery" : "policy_rows";
+        if (policy is not null)
+        {
+            ReportingTvPolicy.Configure(connection, policy, cursor.AsOf);
+        }
+        var matching = parsed.HasTerms ? "n.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match)" : "1=1";
+        var cte = "WITH " + prefix + " matches AS (SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
+            View(view, parsed) + """
+              AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
+              AND ($root IS NULL OR n.root=$root)
+              AND ($selectedSeason IS NULL OR $season IS NULL OR $selectedSeason=$season)
+              AND ($selectedSeason IS NULL OR n.level>0 AND n.season=$selectedSeason OR n.level=0 AND n.kind='series' AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$selectedSeason))
+              AND ($season IS NULL OR n.season=$season OR n.level=0 AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$season))
+              AND ($episode IS NULL OR n.episode=$episode OR n.level=0 AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='episode' AND child.season=$season AND child.episode=$episode))
+              AND (($source IS NULL AND $server IS NULL AND $libraries='[]') OR EXISTS(
+                SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root
+                  AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
+                  AND ($source IS NULL OR s.id=$source) AND ($server IS NULL OR s.connection=$server)
+                  AND ($selectedSeason IS NULL OR s.season=$selectedSeason) AND ($season IS NULL OR s.season=$season)
+                  AND ($episode IS NULL OR s.episode=$episode)
+                  AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries))))
+                OR n.level=0 AND $source IS NULL AND $selectedSeason IS NULL AND $season IS NULL AND $episode IS NULL
+                  AND EXISTS(SELECT 1 FROM reporting_tv_root_sources s WHERE s.root=n.root
+                  AND ($server IS NULL OR s.connection=$server) AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))))
+            """ + (policy is not null && !request.ShowBlocked ? " AND " + ReportingTvPolicy.Visible("n") : "") + ")";
+        await using var command = ReportingDb.Command(connection, transaction, "");
+        command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
+        Parameters(command, request, policy, parsed, selectedSeason, search);
+        command.Parameters.AddWithValue("$limit", request.PageSize + 1);
+        var page = await SqliteReportingQueries.PageAsync(command, request, cursor, ReportingTvScopeMetadata.Read, ct).ConfigureAwait(false);
+        await using var count = ReportingDb.Command(connection, transaction, cte + " SELECT count(*) FROM visible");
+        Parameters(count, request, policy, parsed, selectedSeason, search);
+        var total = Convert.ToInt64(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
+        var metrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, page.Items, request, policy, cursor, ct).ConfigureAwait(false);
+        var rootRows = contexts.Values.Where(row => row.Key == row.Root).ToArray();
+        var rootMetrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, rootRows, request with { SourceItemId = null }, policy, cursor, ct).ConfigureAwait(false);
+        var eligibility = await ReportingTvPolicy.ReadAsync(connection, transaction, page.Items, policy, cursor.AsOf, ct).ConfigureAwait(false);
+        var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
+        var counts = await ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct).ConfigureAwait(false);
+        var hits = page.Items.Select(row =>
+        {
+            var count = counts[row.Key];
+            var reason = row.Key == row.Root ? null : !count.Known ? "numbering-unavailable" :
+                count.Sources > CleanupScopes.EpisodeLimit || count.Episodes > CleanupScopes.EpisodeLimit ? "selection-limit" : null;
+            return new TvDiscoveryHit
+            {
+                Key = row.Key,
+                Kind = row.Kind,
+                RootKey = row.Root,
+                SeasonNumber = row.Item.SeasonNumber,
+                EpisodeNumber = row.Item.EpisodeNumber,
+                Title = row.Item.Title,
+                DisplayTitle = row.DisplayTitle,
+                Item = metrics[row.Key],
+                Root = rootMetrics[row.Root],
+                Path = ReportingTvScopeMetadata.Parents(row, contexts),
+                Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
+                Eligibility = eligibility[row.Key],
+                CanReview = reason is null,
+                CanReviewReason = reason,
+                EpisodeCount = count.Episodes,
+                SourceCount = count.Sources
+            };
+        }).ToArray();
+        return new(hits, page.HasMore, ReportingTvCursor.Encode(page.NextCursor, revision), page.PageSize, total, revision);
+    }
+
+    private static string View(string view, TvSearchQuery query) => view switch
+    {
+        "movies" => "n.kind='movie'",
+        "series" => "n.kind='series'",
+        "seasons" => "n.kind='season'",
+        "episodes" => "n.kind='episode'",
+        _ when query.EpisodeNumber is not null => "n.kind='episode'",
+        _ when query.SeasonNumber is not null => "n.kind='season'",
+        _ when !query.HasTerms => "n.level=0",
+        _ => """
+            (n.level=0 OR n.hit_rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $own)
+              AND NOT EXISTS(SELECT 1 FROM matches root WHERE root.level=0 AND root.root=n.root))
+            """
+    };
+
+    private static void Parameters(SqliteCommand command, ListingRequest request, CleanupPolicy? policy, TvSearchQuery query,
+        int? selectedSeason, (string Full, string Own) search)
+    {
+        command.Parameters.AddWithValue("$match", search.Full);
+        command.Parameters.AddWithValue("$own", search.Own);
+        command.Parameters.AddWithValue("$kind", (object?)request.Kind ?? DBNull.Value);
+        command.Parameters.AddWithValue("$source", (object?)request.SourceItemId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$root", (object?)request.TitleKey ?? DBNull.Value);
+        command.Parameters.AddWithValue("$server", (object?)request.MediaServerId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? []));
+        command.Parameters.AddWithValue("$season", (object?)query.SeasonNumber ?? DBNull.Value);
+        command.Parameters.AddWithValue("$selectedSeason", (object?)selectedSeason ?? DBNull.Value);
+        command.Parameters.AddWithValue("$episode", (object?)query.EpisodeNumber ?? DBNull.Value);
+    }
+
+    private static int? Season(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+        value = value.Trim();
+        if (value.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return -1;
+        }
+        if (int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var season) && season >= 0)
+        {
+            return season;
+        }
+        throw new ReportingException("Choose a nonnegative season or unknown.");
+    }
+}

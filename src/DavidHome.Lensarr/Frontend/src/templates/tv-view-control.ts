@@ -8,8 +8,9 @@ export function tvViewControl(
   change: (mode: TvViewMode) => void,
   accessibleName: string,
 ) {
-  return html`<label class="tv-view-control"
-    >View<select
+  return html`<label class="tv-filter-control tv-view-control"
+    ><span>View</span
+    ><select
       aria-label=${accessibleName}
       .value=${live(mode)}
       @change=${(event: Event) => change((event.target as HTMLSelectElement).value as TvViewMode)}

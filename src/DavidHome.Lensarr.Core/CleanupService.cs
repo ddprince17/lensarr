@@ -68,6 +68,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var duplicates = snapshot.Titles.SelectMany(title => title.AssetKeys.Concat(title.FileReferenceKeys).Select(asset => (asset, title.Key)))
             .GroupBy(pair => pair.asset).Where(group => group.Select(pair => pair.Key).Distinct().Count() > 1).Select(group => group.Key).ToHashSet();
         var result = new List<CleanupCandidate>();
+        var ancestorPolicies = new Dictionary<string, CleanupEligibility>();
         foreach (var key in keys)
         {
             if (!snapshot.Titles.Any(title => title.Key == CleanupScopes.ParentKey(key)))
@@ -99,7 +100,10 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 scope = scope with { ScopeReasons = [.. scope.ScopeReasons, "This media kind is excluded by the captured policy."] };
             }
             var metric = _analytics.Titles(CleanupScopes.ForMetrics(snapshot, scope), settings, now).Single();
-            result.Add(Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keeps, now, duplicates, uncertain));
+            var candidate = Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keeps, now, duplicates, uncertain);
+            candidate = candidate with { Eligibility = CleanupAncestorPolicies.Own(snapshot, scope, metric, _analytics, settings, policy, now) };
+            result.Add(CleanupAncestorPolicies.Apply(candidate,
+                CleanupAncestorPolicies.Evaluate(snapshot, catalog, scope, _analytics, settings, policy, now, ancestorPolicies)));
         }
         return [.. result];
     }
@@ -175,45 +179,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             reasons.Add("Media-server editions partially overlap; resolve the file mapping before deleting whole items");
         }
-        if (item.LatestAddedAt > now.AddDays(-policy.MinimumAgeDays))
-        {
-            reasons.Add("Item or episode was added recently");
-        }
-        if (metric.LastPlayedAt.HasValue)
-        {
-            if (metric.LastPlayedAt > needed)
-            {
-                reasons.Add("Played within the inactivity window");
-            }
-        }
-        else
-        {
-            if (!policy.IncludeNeverPlayed)
-            {
-                reasons.Add("Never-played items are excluded by this policy");
-            }
-            if (item.LatestAddedAt > now.AddDays(-policy.NeverPlayedAgeDays))
-            {
-                reasons.Add("Never-played item is too new");
-            }
-            if (metric.ProviderPlayCount > 0 || metric.Plays + metric.NativeHistoryPlays > 0)
-            {
-                reasons.Add("Recorded plays have no reliable last-played timestamp");
-            }
-        }
-        if (metric.HasResumePosition)
-        {
-            reasons.Add("A viewer has an unfinished playback position");
-        }
-        if (policy.MaximumPlays.HasValue && Math.Max(metric.Plays + metric.NativeHistoryPlays, metric.ProviderPlayCount ?? 0) > policy.MaximumPlays)
-        {
-            reasons.Add("Play count exceeds the policy maximum");
-        }
-        if (policy.MinimumSizeBytes.HasValue && (item.EstimatedBytes is null || item.EstimatedBytes < policy.MinimumSizeBytes))
-        {
-            reasons.Add("Size is unknown or below the policy minimum");
-        }
-        return new CleanupCandidate(metric, reasons.Count == 0, [.. reasons]) { Warnings = historyAssessment.Warnings };
+        var eligibility = CleanupPolicyRules.Evaluate(metric, policy, now);
+        reasons.AddRange(eligibility.OwnReasons.Select(reason => reason.Message));
+        return new CleanupCandidate(metric, reasons.Count == 0, [.. reasons]) { Warnings = historyAssessment.Warnings, Eligibility = eligibility };
     }
 
     private static Dictionary<string, HashSet<string>> SourceAssetSets(CatalogTitle item, Dictionary<string, Connection> connections) =>

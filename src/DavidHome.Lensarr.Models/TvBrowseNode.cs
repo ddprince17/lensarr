@@ -3,6 +3,8 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>A lightweight TV catalog row whose display facts never certify a destructive selection.</summary>
 public sealed record TvBrowseNode
 {
+    /// <summary>Structured captured-policy facts, independent of finite action proof.</summary>
+    public CleanupEligibility Eligibility { get; init; } = new();
     /// <summary>The stable scope key, or a source-qualified key for unknown coordinates.</summary>
     public string Key { get; init; } = "";
     /// <summary>Whether the row describes a season or an episode.</summary>

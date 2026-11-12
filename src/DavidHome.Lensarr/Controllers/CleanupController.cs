@@ -23,10 +23,36 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
         var page = await queries.CleanupAsync(policy, request, ct);
         return Ok(new
         {
-            items = page.Items.Select(candidate => new { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings }),
+            items = page.Items.Select(candidate => new { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings, candidate.Eligibility }),
             page.HasMore,
             page.NextCursor,
             page.PageSize
+        });
+    }
+
+    /// <summary>Reviews explicit whole-title or finite child selections without creating drafts or provider actions.</summary>
+    /// <param name="input">Captured policy and exact canonical keys; whole-series membership is not capped to 200 episodes.</param>
+    /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <returns>Current authoritative action eligibility and independent policy states for each selected scope.</returns>
+    [HttpPost("selections/preview")]
+    public async Task<IActionResult> SelectionPreviewAsync([FromBody] CleanupSelectionInput input, CancellationToken ct)
+    {
+        if (input.ItemKeys is not { Length: > 0 and <= 200 } || input.ItemKeys.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ReportingException("Choose between 1 and 200 explicit catalog scopes.");
+        }
+        var candidates = await cleanup.PreviewSelectionsAsync(input.Policy, input.ItemKeys, ct);
+        return Ok(new
+        {
+            items = candidates.Select(candidate => new
+            {
+                item = ApiResponseMapping.TitleDto(candidate.Metrics, true),
+                candidate.Eligible,
+                candidate.Reasons,
+                candidate.Warnings,
+                candidate.Eligibility,
+                fingerprint = candidate.Metrics.Item.Fingerprint
+            })
         });
     }
 

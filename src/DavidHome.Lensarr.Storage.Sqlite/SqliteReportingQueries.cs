@@ -209,7 +209,7 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, null, """
-                                                                        SELECT EXISTS(SELECT 1 FROM reporting_posters WHERE key=$key) OR EXISTS(
+                                                                        SELECT EXISTS(SELECT 1 FROM reporting_posters WHERE key=$key) OR EXISTS(SELECT 1 FROM reporting_tv_artwork WHERE key=$key) OR EXISTS(
                                                                           SELECT 1 FROM documents u JOIN reporting_accounts a ON a.account=u.id
                                                                           JOIN documents c ON c.type='Connection' AND c.id=a.connection
                                                                           WHERE u.type='ExternalUser' AND json_extract(u.json,'$.avatarImage.key')=$key

@@ -6,6 +6,10 @@ export class ArtworkController implements ReactiveController {
   url = '';
   failed = false;
   private source = '';
+  private sources: string[] = [];
+  private signature = '';
+  private sourceIndex = 0;
+  private connected = true;
   private visible = false;
   private target?: Element;
   private observer?: IntersectionObserver;
@@ -13,22 +17,35 @@ export class ArtworkController implements ReactiveController {
 
   constructor(
     private readonly host: HTMLElement & ReactiveControllerHost,
-    private readonly getSource: () => string,
+    private readonly getSource: () => string | readonly string[],
     private readonly selector: string,
   ) {
     host.addController(this);
   }
 
+  hostConnected(): void {
+    this.connected = true;
+    this.host.requestUpdate();
+  }
+
   hostUpdate(): void {
-    const source = this.getSource();
-    if (source !== this.source) {
+    const value = this.getSource();
+    const sources = [
+      ...new Set((typeof value === 'string' ? [value] : value).filter(Boolean)),
+    ].slice(0, 6);
+    const signature = JSON.stringify(sources);
+    if (signature !== this.signature) {
       this.cancel();
-      this.source = source;
+      this.signature = signature;
+      this.sources = sources;
+      this.sourceIndex = 0;
+      this.source = sources[0] ?? '';
       this.failed = false;
     }
   }
 
   hostUpdated(): void {
+    if (!this.connected) return;
     // Light-DOM hosts use display: contents; observe their visible image box instead.
     const target = this.host.querySelector(this.selector);
     if (target && target !== this.target) {
@@ -52,6 +69,7 @@ export class ArtworkController implements ReactiveController {
   }
 
   hostDisconnected(): void {
+    this.connected = false;
     this.observer?.disconnect();
     this.target = undefined;
     this.visible = false;
@@ -60,9 +78,14 @@ export class ArtworkController implements ReactiveController {
 
   rejectImage(source: string): void {
     if (source !== this.url) return;
+    this.nextSource('Artwork could not be decoded; showing initials.');
+  }
+
+  private nextSource(message: string, error?: unknown): void {
     this.cancel();
-    this.failed = true;
-    console.warn('Artwork could not be decoded; showing initials.');
+    this.source = this.sources[++this.sourceIndex] ?? '';
+    this.failed = !this.source;
+    if (this.failed) console.warn(message, ...(error ? [error] : []));
     this.host.requestUpdate();
   }
 
@@ -77,7 +100,7 @@ export class ArtworkController implements ReactiveController {
   }
 
   private async load(): Promise<void> {
-    if (!this.source || this.request || this.url || this.failed) return;
+    if (!this.connected || !this.source || this.request || this.url || this.failed) return;
     const request = (this.request = new AbortController());
     try {
       const image = await artworkLoader.load(this.source, request.signal);
@@ -87,9 +110,7 @@ export class ArtworkController implements ReactiveController {
       }
     } catch (error) {
       if (!request.signal.aborted) {
-        this.failed = true;
-        console.warn('Artwork could not be loaded; showing initials.', error);
-        this.host.requestUpdate();
+        this.nextSource('Artwork could not be loaded; showing initials.', error);
       }
     } finally {
       if (this.request === request) this.request = undefined;

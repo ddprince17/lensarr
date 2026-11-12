@@ -281,7 +281,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     public static string RenderCsv(RecipientReport report)
     {
         var result = new StringBuilder("Section,Title,Reason,Estimated bytes,Request context\r\n");
-        foreach (var item in report.Requested.Select(x => (Section: "Items you requested", Item: x))
+        foreach (var item in report.Requested.Select(x => (Section: "Related to your requests", Item: x))
             .Concat(report.Other.Select(x => (Section: "Other planned items", Item: x))))
         {
             result.AppendJoin(',', new[] { item.Section, item.Item.Title, item.Item.Reason,

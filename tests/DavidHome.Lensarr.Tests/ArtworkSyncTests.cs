@@ -3,6 +3,7 @@ using System.Text.Json;
 using DavidHome.Lensarr.Controllers;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
+using DavidHome.Lensarr.Storage.Sqlite;
 using DavidHome.Lensarr.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -75,7 +76,7 @@ public sealed class ArtworkSyncTests
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "login")], "test"))
         };
         var accounts = fixture.CurrentPerson;
-        var controller = new ArtworkController(fixture.Queries, accounts, images.Files) { ControllerContext = new() { HttpContext = context } };
+        var controller = new ArtworkController(fixture.Queries, accounts, images.Files, new SqliteArtworkOnDemand(fixture.DatabasePath, images.Cache)) { ControllerContext = new() { HttpContext = context } };
         Assert.IsInstanceOfType<NotFoundResult>(await controller.ImageAsync(images.Key, default));
         await fixture.Store.WriteAsync(new Person { Id = "other", MergedIntoId = "own" });
         var own = (FileStreamResult)await controller.ImageAsync(images.Key, default);
