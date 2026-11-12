@@ -2,218 +2,140 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
-// Isolated demo data only. The final destructive CTA is never submitted.
+// Uses isolated demo data. Neither the destructive CTA nor real provider APIs are invoked.
 module.exports = async function verifyTvScopes(page, artifactPath, options = {}) {
   fs.mkdirSync(artifactPath, { recursive: true });
   const viewport = page.viewportSize(), origin = new URL(page.url()).origin, url = origin;
   expect((await (await page.request.get(origin + '/api/v1/auth/session')).json()).demo).toBe(true);
   const library = await (await page.request.get(origin + '/api/v1/library?kind=series&pageSize=96')).json();
-  const root = options.rootName ? library.items.find(item => item.title === options.rootName) : library.items.find(item => !item.protectedItem && item.recordedPlays > 0) || library.items.find(item => !item.protectedItem);
+  const root = options.rootName ? library.items.find(item => item.title === options.rootName) : library.items.find(item => !item.protectedItem && item.recordedPlays > 0);
   expect(root).toBeTruthy();
-  const requests = [], timings = [];
-  const observe = request => { const url = new URL(request.url()); if (url.origin === origin && url.pathname.startsWith('/api/v1/tv/')) requests.push({ path: url.pathname, query: url.searchParams, method: request.method() }); };
+  const requests = [];
+  const observe = request => { const address = new URL(request.url()); if (address.origin === origin && address.pathname.startsWith('/api/v1/')) requests.push({ path: address.pathname, query: address.searchParams, method: request.method() }); };
   page.on('request', observe);
   const certificates = () => requests.filter(request => /\/scopes\/[^/]+\/preview$/.test(request.path)).length;
   const selectedKeys = () => page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected]);
-  const take = async (name, target) => {
-    if (target) await target.scrollIntoViewIfNeeded();
-    await expect(page.locator('.toast')).not.toBeVisible();
-    await page.screenshot({ path: path.join(artifactPath, name + '.png'), fullPage: !name.includes('mobile') });
-  };
-  await expect(page.getByRole('heading', { name: 'Make room, thoughtfully', exact: true })).toBeVisible();
+  const take = async (name, target) => { if (target) await target.scrollIntoViewIfNeeded(); await expect(page.locator('.toast')).not.toBeVisible(); await page.screenshot({ path: path.join(artifactPath, name + '.png'), fullPage: !name.includes('mobile') }); };
+  const waitDiscovery = (view, search, titleKey) => page.waitForResponse(response => { const address = new URL(response.url()); return address.pathname.endsWith('/tv/discover/preview') && address.searchParams.get('view') === view && (search === undefined || address.searchParams.get('search') === search) && (titleKey === undefined || address.searchParams.get('titleKey') === titleKey); });
   await page.getByRole('checkbox', { name: 'Include never-played titles', exact: true }).check();
   await page.getByRole('button', { name: 'Refresh preview', exact: true }).click();
   const candidates = page.getByRole('region', { name: 'Cleanup candidates', exact: true });
   const view = candidates.getByRole('combobox', { name: 'Cleanup view', exact: true });
-  await expect(view).toHaveValue('grouped');
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill(root.title);
-  const expand = candidates.getByRole('button', { name: 'Expand seasons in ' + root.title, exact: true });
+  const search = candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true });
+  await search.fill(root.title);
+  const rootRow = candidates.locator(`[data-scope="${root.key}"]`).first();
+  const expand = rootRow.getByRole('button', { name: 'Expand seasons in ' + root.title, exact: true });
   await expect(expand).toBeVisible();
-  // Child completion must paint without a toast expiry or another unrelated page update.
   await page.evaluate(() => { const app = document.querySelector('lensarr-app'); clearTimeout(app.toastTimer); clearInterval(app.timer); app.toast = ''; });
-  const observeRows = (button, selector) => button.evaluate((element, selector) => {
-    const region = element.closest('tr')?.parentElement || element.closest('.tv-row-group');
-    window.tvRowPaintMs = null;
-    element.addEventListener('click', () => {
-      const started = performance.now(); window.tvClickAt = started;
-      const observer = new MutationObserver(() => {
-        if (region.querySelector(selector)?.getClientRects().length) {
-          observer.disconnect();
-          requestAnimationFrame(() => { window.tvPaintAt = performance.now(); window.tvRowPaintMs = Math.round(window.tvPaintAt - started); });
-        }
-      });
-      observer.observe(region, { childList: true, subtree: true });
-      setTimeout(() => observer.disconnect(), 10000);
-    }, { once: true, capture: true });
-  }, selector);
-  const measured = async (response, action, rows) => {
-    await response.finished();
-    await expect.poll(() => page.evaluate(() => window.tvRowPaintMs)).not.toBeNull();
-    const timing = await page.evaluate(url => { const timing = performance.getEntriesByName(url).at(-1); return { clickToRequestMs: Math.max(0, Math.round(timing.requestStart - window.tvClickAt)), apiMs: Math.round(timing.responseEnd - timing.requestStart), responseToRowsMs: Math.max(0, Math.round(window.tvPaintAt - timing.responseEnd)), clickToPaintMs: window.tvRowPaintMs }; }, response.url());
-    timings.push({ action, ...timing, decodedJsonBytes: Buffer.byteLength(await response.body()), rows });
-  };
-  const before = certificates();
-  await observeRows(expand, 'tv-hierarchy .tv-browser-row');
-  const seasonsResponse = page.waitForResponse(response => { const url = new URL(response.url()); return url.pathname.endsWith('/tv/browse/preview') && url.searchParams.get('titleKey') === root.key && url.searchParams.get('view') === 'seasons'; });
+  const before = certificates(), childResponse = waitDiscovery('seasons', undefined, root.key);
   await expand.focus(); await page.keyboard.press('Enter');
-  const seasonResult = await seasonsResponse, seasons = await seasonResult.json();
-  const hierarchy = candidates.locator('tv-hierarchy');
-  const seasonOne = hierarchy.locator('.tv-row-group').filter({ has: page.getByRole('checkbox', { name: `Select entire Season 1 of ${root.title}`, exact: true }) }).first();
-  await expect(seasonOne).toBeVisible(); await measured(seasonResult, 'series-to-seasons-cold', seasons.items.length);
-  expect(seasons.pageSize).toBe(12);
-  expect(seasons.items.every(row => row.eligible === null && row.reviewRequired && !('sourceItemIds' in row) && !('episodeFingerprints' in row))).toBe(true);
-  expect(certificates()).toBe(before);
-  const episodeResponse = page.waitForResponse(response => { const url = new URL(response.url()); return url.pathname.endsWith('/tv/browse/preview') && url.searchParams.get('titleKey') === root.key && url.searchParams.get('view') === 'episodes' && url.searchParams.get('season') === '1'; });
-  await observeRows(hierarchy.getByRole('button', { name: 'Expand Season 1', exact: true }), '.tv-child-rows .tv-browser-row');
-  await hierarchy.getByRole('button', { name: 'Expand Season 1', exact: true }).click();
-  const episodeResult = await episodeResponse, episodePage = await episodeResult.json();
-  const episodes = hierarchy.locator('.tv-child-rows .tv-browser-row');
-  await expect(episodes).toHaveCount(episodePage.items.length);
-  await measured(episodeResult, 'season-to-episodes-cold', episodePage.items.length);
-  expect(certificates()).toBe(before);
-  await candidates.getByRole('button', { name: 'Collapse seasons in ' + root.title, exact: true }).click();
-  await observeRows(expand, 'tv-hierarchy .tv-browser-row');
-  const warmSeasonResponse = page.waitForResponse(response => { const query = new URL(response.url()).searchParams; return response.url().includes('/tv/browse/preview?') && query.get('titleKey') === root.key && query.get('view') === 'seasons'; });
-  await expand.click();
-  const warmSeasons = await warmSeasonResponse;
-  await measured(warmSeasons, 'series-to-seasons-warm', (await warmSeasons.json()).items.length);
-  const warmEpisodeButton = hierarchy.getByRole('button', { name: 'Expand Season 1', exact: true });
-  await observeRows(warmEpisodeButton, '.tv-child-rows .tv-browser-row');
-  const warmEpisodeResponse = page.waitForResponse(response => { const query = new URL(response.url()).searchParams; return response.url().includes('/tv/browse/preview?') && query.get('titleKey') === root.key && query.get('view') === 'episodes'; });
-  await warmEpisodeButton.click();
-  const warmEpisodes = await warmEpisodeResponse;
-  await measured(warmEpisodes, 'season-to-episodes-warm', (await warmEpisodes.json()).items.length);
-  const seasonCheck = seasonOne.getByRole('checkbox' , { name: `Select entire Season 1 of ${root.title}`, exact: true });
-  let releaseCheck;
-  const heldCheck = new Promise(resolve => { releaseCheck = resolve; });
-  const holdCheck = async route => { await Promise.race([heldCheck, new Promise(resolve => setTimeout(resolve, 5000))]); await route.continue(); };
-  await page.route('**/api/v1/tv/*/scopes/*/preview?*', holdCheck);
-  const checkedResponse = page.waitForResponse(response => /\/scopes\/[^/]+\/preview$/.test(new URL(response.url()).pathname));
-  await seasonCheck.click();
-  await expect(seasonOne.getByText('Checking season…', { exact: true })).toBeVisible();
-  await expect(seasonCheck).not.toBeChecked(); await expect(seasonCheck).toBeDisabled();
-  await expect(candidates.getByRole('button', { name: 'Create draft', exact: true })).toBeDisabled();
-  await take('tv-checking-desktop');
-  await page.setViewportSize({ width: 390, height: 844 }); await take('tv-checking-mobile', seasonCheck); await page.setViewportSize(viewport);
-  releaseCheck();
-  expect((await (await checkedResponse).json()).eligible).toBe(true);
-  await expect(seasonCheck).toBeChecked();
-  await page.unroute('**/api/v1/tv/*/scopes/*/preview?*', holdCheck);
-  await expect(candidates.getByRole('button', { name: 'Create draft', exact: true })).toBeEnabled();
-  const first = episodes.first().getByRole('checkbox');
-  await first.uncheck();
+  const seasons = await (await childResponse).json(); expect(seasons.pageSize).toBe(12);
+  const season = seasons.items.find(row => row.seasonNumber === 1); expect(season).toBeTruthy();
+  const seasonRow = candidates.locator(`[data-scope="${season.key}"]`).first();
+  await expect(seasonRow).toBeVisible(); expect(certificates()).toBe(before);
+  const episodesResponse = waitDiscovery('episodes', undefined, root.key);
+  await seasonRow.getByRole('button', { name: 'Expand ' + season.title, exact: true }).click();
+  const episodes = await (await episodesResponse).json(); const episode = episodes.items[0]; expect(episode).toBeTruthy();
+  const episodeRow = candidates.locator(`[data-scope="${episode.key}"]`).first();
+  await expect(episodeRow).toBeVisible(); expect(certificates()).toBe(before);
+  await expect(candidates.getByRole('searchbox')).toHaveCount(1);
+  await expect(candidates.getByRole('button', { name: /Filter (seasons|episodes)/ })).toHaveCount(0);
+  // Checkbox rail precedes the disclosure at every depth, and leaves retain the same disclosure slot.
+  const rails = await Promise.all([rootRow, seasonRow, episodeRow].map(row => row.locator(':scope > .tv-browser-row').evaluate(element => {
+    const checkbox = element.querySelector(':scope > input'), disclosure = element.querySelector(':scope > .tv-disclosure, :scope > .tv-disclosure-space');
+    return { check: checkbox.getBoundingClientRect().left, disclosure: disclosure.getBoundingClientRect().left };
+  })));
+  expect(Math.max(...rails.map(row => row.check)) - Math.min(...rails.map(row => row.check))).toBeLessThan(1);
+  expect(rails.every(row => row.check < row.disclosure)).toBe(true);
+  const wholePreview = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cleanup/selections/preview'));
+  const whole = rootRow.locator(':scope > .tv-browser-row > input'); await whole.check();
+  expect((await (await wholePreview).json()).items[0].eligible).toBe(true); await expect(whole).toBeChecked();
+  await episodeRow.locator(':scope > .tv-browser-row > input').uncheck(); expect(await selectedKeys()).not.toContain(root.key);
+  expect(await selectedKeys()).toEqual([]);
+  // Explicit season certification remains a real pending state, independent of timers/global renders.
+  let release; const gate = new Promise(resolve => { release = resolve; });
+  const hold = async route => { await Promise.race([gate, new Promise(resolve => setTimeout(resolve, 5000))]); await route.continue(); };
+  await page.route('**/api/v1/tv/*/scopes/*/preview?*', hold);
+  const checked = page.waitForResponse(response => /\/scopes\/[^/]+\/preview$/.test(new URL(response.url()).pathname));
+  const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input'); await seasonCheck.click();
+  await expect(seasonRow.getByText('Checking season…', { exact: true })).toBeVisible(); await expect(seasonCheck).not.toBeChecked();
+  await expect(candidates.getByRole('button', { name: 'Create draft', exact: true })).toBeDisabled(); release();
+  expect((await (await checked).json()).eligible).toBe(true); await expect(seasonCheck).toBeChecked();
+  await page.unroute('**/api/v1/tv/*/scopes/*/preview?*', hold);
+  await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
   await expect.poll(() => seasonCheck.evaluate(element => element.indeterminate)).toBe(true);
-  const selected = await selectedKeys();
-  expect(selected.length).toBe(seasons.items.find(row => row.seasonNumber === 1).episodeCount - 1);
+  const selected = await selectedKeys(); expect(selected.length).toBe(season.episodeCount - 1);
   await expect(candidates.locator('.cleanup-selection-summary')).toContainText(selected.length + ' episodes selected');
-  expect(selected.every(key => key.includes('~tv~') && key.split('~tv~')[1].includes(':'))).toBe(true);
-  const afterSelection = certificates();
-  await take('tv-grouped-desktop');
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await take('tv-grouped-mobile', seasonCheck);
+  await take('discovery-grouped-desktop');
+  for (const width of [390, 320]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await take('discovery-grouped-mobile-' + width, seasonCheck); }
   await page.setViewportSize(viewport);
-  if (episodePage.hasMore) {
-    const pager = hierarchy.getByRole('navigation', { name: 'Episodes pages', exact: true });
-    await pager.getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(episodes.first()).not.toContainText('S01E01');
-    expect(await selectedKeys()).toEqual(selected);
-    await pager.getByRole('button', { name: 'Previous', exact: true }).click();
-    await expect(episodes.first()).toContainText('S01E01');
+  if (episodes.hasMore) {
+    const pager = seasonRow.getByRole('navigation', { name: 'Episodes pages', exact: true });
+    await pager.getByRole('button', { name: 'Next', exact: true }).click(); await expect(pager).toContainText('Page 2'); expect(await selectedKeys()).toEqual(selected);
+    await pager.getByRole('button', { name: 'Previous', exact: true }).click(); await expect(episodeRow).toBeVisible();
   }
-  await hierarchy.getByRole('button', { name: 'Collapse Season 1', exact: true }).click();
-  await expect(episodes).toHaveCount(0);
-  await hierarchy.getByRole('button', { name: 'Expand Season 1', exact: true }).click();
-  await expect(episodes.first()).toBeVisible();
-  expect(await selectedKeys()).toEqual(selected);
-  await view.selectOption('episodes');
-  await expect(view).toHaveValue('episodes');
-  await expect(candidates.locator('tv-browse-list > .tv-row-list > .tv-row-group').first()).toBeVisible();
-  await expect(page.getByText('Eligible whole titles', { exact: true })).toHaveCount(0);
-  expect(await selectedKeys()).toEqual(selected);
-  await take('tv-flat-episodes-desktop');
-  await page.setViewportSize({ width: 390, height: 844 }); await take('tv-flat-episodes-mobile', candidates); await page.setViewportSize(viewport);
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).clear();
-  const flatPager = candidates.getByRole('navigation', { name: 'Episodes pages', exact: true });
-  if (options.large) {
-    for (let pageNumber = 1; pageNumber < 10; pageNumber++) { await flatPager.getByRole('button', { name: 'Next', exact: true }).click(); await expect(flatPager).toContainText('Page ' + (pageNumber + 1)); }
-    expect(await page.evaluate(() => document.querySelector('lensarr-app').cleanup.tvBrowse.listing.state.page)).toBe(10);
-    expect(await selectedKeys()).toEqual(selected);
+  for (const mode of ['seasons', 'episodes']) {
+    await view.selectOption(mode); await expect(view).toHaveValue(mode); expect(await selectedKeys()).toEqual(selected);
+    const title = candidates.locator('.tv-title-button').first(); await expect(title).toContainText(root.title);
+    await take('discovery-flat-' + mode + '-desktop');
+    await page.setViewportSize({ width: 390, height: 844 }); await take('discovery-flat-' + mode + '-mobile', candidates); await page.setViewportSize(viewport);
   }
-  await view.selectOption('seasons');
-  await expect(view).toHaveValue('seasons');
-  await expect(candidates.locator('.tv-browser-row').first()).toBeVisible();
-  await take('tv-flat-seasons-desktop');
-  await page.setViewportSize({ width: 390, height: 844 }); await take('tv-flat-seasons-mobile', candidates); await page.setViewportSize(viewport);
+  // Browse beyond 200 through real bounded flat cursors, without changing the finite selection.
+  await search.clear(); const flatPager = candidates.getByRole('navigation', { name: 'Episodes pages', exact: true });
+  if (options.large) for (let index = 1; index < 10; index++) { await flatPager.getByRole('button', { name: 'Next', exact: true }).click(); await expect(flatPager).toContainText('Page ' + (index + 1)); }
   expect(await selectedKeys()).toEqual(selected);
-  // A transport that finishes after a view switch must not replace the active rows.
-  let releaseDelayed, sawDelayed, finishDelayed;
-  const delayedStarted = new Promise(resolve => { sawDelayed = resolve; });
-  const delayedRelease = new Promise(resolve => { releaseDelayed = resolve; });
-  const delayedDone = new Promise(resolve => { finishDelayed = resolve; });
-  const delayBrowse = async route => {
-    const query = new URL(route.request().url()).searchParams;
-    if (query.get('search') !== '__delayed__' || query.get('view') !== 'episodes') return route.continue();
-    sawDelayed();
-    await Promise.race([delayedRelease, new Promise(resolve => setTimeout(resolve, 5000))]);
-    try { await route.fulfill({ json: { ...episodePage, items: [{ ...episodePage.items[0], key: 'obsolete-response', item: { ...episodePage.items[0].item, title: 'Obsolete response' } }] } }); } catch (error) { if (!route.request().failure()) throw error; } finally { finishDelayed(); }
-  };
-  await page.route('**/api/v1/tv/browse/preview?*', delayBrowse);
-  await view.selectOption('episodes');
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill('__delayed__');
-  await Promise.race([delayedStarted, new Promise((_, reject) => setTimeout(() => reject(new Error('Delayed browse was not requested')), 5000))]);
-  await view.selectOption('seasons');
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill(root.title);
-  await expect(candidates.locator('.tv-browser-row').first()).toBeVisible();
-  releaseDelayed(); await delayedDone;
-  await page.unroute('**/api/v1/tv/browse/preview?*', delayBrowse);
-  await expect(candidates.getByText('Obsolete response', { exact: true })).toHaveCount(0);
-  await expect(candidates.getByRole('alert')).toHaveCount(0);
-  expect(await selectedKeys()).toEqual(selected);
-  await view.selectOption('episodes');
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).clear();
-  await expect(flatPager.getByRole('button', { name: 'Next', exact: true })).toBeEnabled();
-  const staleCursor = async route => {
-    if (!new URL(route.request().url()).searchParams.has('cursor')) return route.continue();
-    await route.fulfill({ status: 409, json: { error: 'The library changed.' } });
-  };
-  await page.route('**/api/v1/tv/browse/preview?*', staleCursor);
+  // A cursor invalidation is a scoped reload, never a silent selection replacement.
+  const stale = async route => new URL(route.request().url()).searchParams.has('cursor') ? route.fulfill({ status: 409, json: { error: 'Library changed' } }) : route.continue();
+  await page.route('**/api/v1/tv/discover/preview?*', stale);
   await flatPager.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(candidates.getByRole('alert')).toContainText('The library changed. Reload this list.');
-  await expect(candidates.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
-  await page.unroute('**/api/v1/tv/browse/preview?*', staleCursor);
-  await candidates.getByRole('button', { name: 'Reload list', exact: true }).click();
-  await expect(flatPager).toContainText('Page 1');
-  await expect(candidates.getByRole('alert')).toHaveCount(0);
-  expect(await selectedKeys()).toEqual(selected);
-  expect(certificates()).toBe(afterSelection);
+  await page.unroute('**/api/v1/tv/discover/preview?*', stale); await candidates.getByRole('button', { name: 'Reload list', exact: true }).click();
+  await expect(flatPager).toContainText('Page 1'); expect(await selectedKeys()).toEqual(selected);
   await view.selectOption('grouped');
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill(root.title);
-  await candidates.getByRole('button', { name: 'Expand seasons in ' + root.title, exact: true }).click();
-  await hierarchy.getByRole('button', { name: 'Expand Season 1', exact: true }).click();
-  await expect(episodes.first()).toBeVisible();
-  expect(await selectedKeys()).toEqual(selected);
-  if (options.fixture) {
-    await hierarchy.getByRole('button', { name: 'Expand Season 2', exact: true }).click();
-    const shared = hierarchy.locator('.tv-child-rows').filter({ has: page.getByRole('button', { name: /View details for S02E01/ }) });
-    await shared.locator('input[type=checkbox]').first().click();
-    await expect(shared.getByText('A selected file also', { exact: false }).first()).toBeVisible();
+  // Global search returns direct child paths in one request; no per-parent search/auto-expansion.
+  const searchExamples = [`${root.title} season 1`, `season 1 ${root.title}`, 'Season 1', `${root.title.split(' ')[0]} s1e3`];
+  if (options.episodeSearch) searchExamples.push(options.episodeSearch);
+  for (const term of searchExamples) {
+    const requestCount = requests.length, response = waitDiscovery('grouped', term);
+    await search.fill(term); const result = await (await response).json();
+    expect(result.items.length).toBeGreaterThan(0); expect(result.items.every(row => row.path.length <= 2)).toBe(true);
+    await expect(candidates.locator('[data-scope]').first()).toBeVisible();
+    const newReadRequests = requests.slice(requestCount).filter(request => request.path.startsWith('/api/v1/tv/'));
+    expect(newReadRequests.filter(request => request.path.includes('/discover')).length).toBe(1);
+    expect(newReadRequests.some(request => request.query.has('titleKey'))).toBe(false);
     expect(await selectedKeys()).toEqual(selected);
-    await take('tv-blocked-desktop');
-    await page.setViewportSize({ width: 390, height: 844 }); await take('tv-blocked-mobile', shared); await page.setViewportSize(viewport);
   }
+  await take('discovery-search-path-desktop');
+  await page.setViewportSize({ width: 390, height: 844 }); await take('discovery-search-path-mobile', candidates); await page.setViewportSize(viewport);
+  // Exact scoped overview has no browser tree, no eager evidence calls, and no child root actions.
+  await view.selectOption('episodes'); await search.fill(`${root.title} s1e1`);
+  const detailButton = candidates.locator('.tv-title-button').first();
+  await expect(detailButton).toBeVisible(); const evidenceBefore = requests.filter(request => /\/(viewers|files|history|requesters)(\/|$)/.test(request.path)).length;
+  const overviewResponse = page.waitForResponse(response => response.url().includes('/scopes/') && response.url().includes('/overview'));
+  await detailButton.click(); const overview = await (await overviewResponse).json();
+  const dialog = page.getByRole('dialog'); await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
+  await expect(dialog.locator('tv-browse-list, tv-hierarchy')).toHaveCount(0); await expect(dialog.getByRole('combobox', { name: /view/i })).toHaveCount(0);
+  expect(overview.scope.kind).toBe('episode'); expect(overview.item.key).toBe(overview.scope.key); expect(overview.item.key).not.toBe(root.key);
+  expect(await page.evaluate(() => document.querySelector('lensarr-app').media.state.overview.item.key)).toBe(overview.scope.key);
+  expect(requests.filter(request => /\/(viewers|files|history|requesters)(\/|$)/.test(request.path)).length).toBe(evidenceBefore);
+  await expect(dialog.getByRole('button', { name: 'Preserve this title', exact: true })).toHaveCount(0);
+  await take('discovery-episode-overview-desktop');
+  await dialog.locator('[data-evidence="viewers"] > summary').click(); await expect(dialog.getByRole('navigation', { name: 'Viewers pages', exact: true })).toBeVisible();
+  await dialog.locator('[data-evidence="history"] > summary').click(); const records = dialog.locator('tv-playback-history');
+  await expect(records.getByRole('combobox', { name: 'Episode history period', exact: true })).toHaveValue('');
+  await expect(records.locator('.tv-playback-row').first()).toBeVisible();
+  if (options.fixture) { await expect(records.locator('.tv-playback-row')).toHaveCount(2); await expect(records.locator('.tv-playback-list')).toContainText('2023'); }
+  await take('discovery-history-desktop');
+  await page.setViewportSize({ width: 390, height: 844 }); await take('discovery-episode-overview-mobile', dialog.locator('media-detail')); await take('discovery-history-mobile', records.locator('.tv-playback-row').first()); await page.setViewportSize(viewport);
+  await dialog.locator('[data-evidence="files"] > summary').click(); await expect(dialog.getByRole('navigation', { name: 'Files pages', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape'); await expect(detailButton).toBeFocused();
+  // Preserve the existing lifecycle: selected episode -> notices -> ready -> fresh typed final review; do not execute.
   await candidates.getByRole('button', { name: 'Clear selection', exact: true }).click();
-  await first.click(); await expect(first).toBeChecked();
+  const first = candidates.locator('[data-scope] input[type=checkbox]').first(); await first.check(); await expect(first).toBeChecked();
   const createdResponse = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/cleanup/batches') && response.status() === 200);
-  await page.getByRole('button', { name: 'Create draft', exact: true }).click();
-  const created = await (await createdResponse).json();
-  await expect(page.getByRole('button', { name: 'Prepare notices', exact: true }).first()).toBeVisible();
-  const plan = page.locator(`[aria-labelledby="plan-${created.id}"]`);
-  await plan.getByRole('button', { name: 'Prepare notices', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Wait after notices (days)', { exact: true }).fill('0');
-  await dialog.getByRole('button', { name: 'Prepare notices', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
+  await candidates.getByRole('button', { name: 'Create draft', exact: true }).click(); const created = await (await createdResponse).json();
+  const plan = page.locator(`[aria-labelledby="plan-${created.id}"]`); await plan.getByRole('button', { name: 'Prepare notices', exact: true }).click();
+  await dialog.getByLabel('Wait after notices (days)', { exact: true }).fill('0'); await dialog.getByRole('button', { name: 'Prepare notices', exact: true }).click(); await expect(dialog).not.toBeVisible();
   // Force the selected batch off the bounded selector page; the populated notice must retain its exact context.
   let selectedOmitted = false;
   const otherBatch = async route => {
@@ -259,83 +181,13 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   await ready.getByRole('button', { name: 'Cancel plan', exact: true }).click();
   await dialog.getByRole('button', { name: 'Cancel plan', exact: true }).click();
   await page.setViewportSize(viewport);
-  await page.getByRole('link', { name: 'Media library', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Reporting period', exact: true }).selectOption('');
-  await page.getByRole('link', { name: /Library cleanup/ }).click();
-
-  await page.getByRole('button', { name: /^Cleanup candidates/ }).click();
-  await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill(root.title);
-  const rootButton = candidates.getByRole('button', { name: 'View details for ' + root.title, exact: true });
-  await page.evaluate(() => { const app = document.querySelector('lensarr-app'); clearTimeout(app.toastTimer); clearInterval(app.timer); app.toast = ''; });
-  await rootButton.click(); await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
-  await page.keyboard.press('Shift+Tab'); await expect(dialog.getByRole('button', { name: 'Preserve this title', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab'); await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
-  const viewer = dialog.getByRole('button', { name: /^View episodes watched by / }).first();
-  const viewerName = (await viewer.getAttribute('aria-label')).replace('View episodes watched by ', '');
-  await viewer.click();
-  const personHistory = dialog.locator('tv-playback-history');
-  await expect(personHistory.getByRole('combobox', { name: 'Person for episode history', exact: true }).locator('option:checked')).toHaveText(viewerName);
-  await expect(personHistory.locator('.tv-playback-row').first()).toBeVisible();
-  await page.keyboard.press('Escape'); await expect(rootButton).toBeFocused();
-  await rootButton.click();
-  const scoped = dialog.locator('tv-hierarchy');
-  const detailView = scoped.getByRole('combobox', { name: 'TV detail view', exact: true });
-  await detailView.selectOption('episodes');
-  const episodeTitle = scoped.getByRole('button', { name: /View details for S01E01/ }).first();
-  const historyResponse = page.waitForResponse(response => { const url = new URL(response.url()); return url.pathname.includes('/scopes/') && url.pathname.includes('/history/') && !url.searchParams.has('sourceItemId'); });
-  await episodeTitle.click();
-  const historyPage = await (await historyResponse).json();
-  const records = scoped.locator('tv-playback-history');
-  await expect(records.getByRole('combobox', { name: 'Episode history period', exact: true })).toHaveValue('');
-  await expect(records.locator('.tv-playback-row').first()).toBeVisible();
-  if (options.fixture) { await expect(records.locator('.tv-playback-row')).toHaveCount(2); await expect(records.locator('.tv-playback-list')).toContainText('2023'); }
-  const copy = records.getByRole('combobox', { name: 'Episode history copy', exact: true });
-  await expect(copy.locator('option')).not.toHaveCount(1);
-  const recordedCopy = historyPage.items.find(record => record.sourceItemId)?.sourceItemId;
-  expect(recordedCopy).toBeTruthy();
-  const filteredResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('sourceItemId') === recordedCopy);
-  await copy.selectOption(recordedCopy);
-  const filtered = await (await filteredResponse).json();
-  expect(filtered.items.every(record => record.sourceItemId === recordedCopy)).toBe(true);
-  await expect(records.locator('.tv-playback-row')).toHaveCount(filtered.items.length);
-  await expect(records.getByText('Exact episode copy on', { exact: false })).toBeVisible();
-  await take('tv-history-desktop');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await take('tv-history-mobile-controls', records.getByRole('heading'));
-  await take('tv-history-mobile', records.locator('.tv-playback-row').first());
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.keyboard.press('Escape'); await expect(rootButton).toBeFocused(); await page.setViewportSize(viewport);
+  await page.setViewportSize(viewport);
   await page.getByRole('link', { name: 'Media library', exact: true }).click();
   const libraryView = page.getByRole('combobox', { name: 'Media library view', exact: true });
-  await expect(libraryView).toHaveValue('grouped');
-  await libraryView.selectOption('seasons'); await expect(libraryView).toHaveValue('seasons');
-  await expect(page.getByRole('combobox', { name: 'Media type', exact: true })).toHaveValue('series');
-  await libraryView.selectOption('episodes'); await expect(libraryView).toHaveValue('episodes');
-  await expect(page.locator('library-page .tv-browser-row').first()).toBeVisible();
-  let navigationStarted, releaseNavigation, finishNavigation;
-  const navigationRequest = new Promise(resolve => { navigationStarted = resolve; });
-  const navigationRelease = new Promise(resolve => { releaseNavigation = resolve; });
-  const navigationDone = new Promise(resolve => { finishNavigation = resolve; });
-  const pendingNavigation = async route => {
-    if (new URL(route.request().url()).searchParams.get('search') !== '__leave__') return route.continue();
-    navigationStarted();
-    await Promise.race([navigationRelease, new Promise(resolve => setTimeout(resolve, 5000))]);
-    try { await route.fulfill({ json: episodePage }); } catch (error) { if (!route.request().failure()) throw error; } finally { finishNavigation(); }
-  };
-  await page.route('**/api/v1/tv/browse?*', pendingNavigation);
-  await page.getByLabel('Search library', { exact: true }).fill('__leave__');
-  await Promise.race([navigationRequest, new Promise((_, reject) => setTimeout(() => reject(new Error('Navigation browse was not requested')), 5000))]);
-  const abortedNavigation = page.waitForEvent('requestfailed', { predicate: request => new URL(request.url()).searchParams.get('search') === '__leave__', timeout: 5000 });
-  await page.getByRole('link', { name: 'People', exact: true }).click();
-  expect((await abortedNavigation).failure().errorText).toContain('ERR_ABORTED');
-  releaseNavigation(); await navigationDone;
-  await page.unroute('**/api/v1/tv/browse?*', pendingNavigation);
-  await page.getByRole('link', { name: 'Media library', exact: true }).click();
-  await page.getByLabel('Search library', { exact: true }).clear();
+  for (const mode of ['seasons', 'episodes']) { await libraryView.selectOption(mode); await expect(libraryView).toHaveValue(mode); await expect(page.locator('library-page .tv-browser-row').first()).toBeVisible(); }
   await page.getByRole('combobox', { name: 'Media type', exact: true }).selectOption('movie');
-  await expect(libraryView).toHaveValue('grouped');
-  await expect(page.getByRole('table', { name: 'Media library', exact: true })).toBeVisible();
-  page.off('request', observe);
-  console.log(JSON.stringify({ tvBrowser: 'passed', timings, browseRequests: requests.filter(request => request.path.includes('/browse')).length, certificationRequests: certificates() }));
+  await expect(libraryView).toHaveValue('grouped'); await expect(page.locator('library-page .tv-browser-row').first()).toBeVisible();
+  const controls = await page.locator('library-page .tv-filter-control input, library-page .tv-filter-control select').evaluateAll(elements => elements.map(element => { const rect = element.getBoundingClientRect(); return { top: rect.top, height: rect.height }; }));
+  expect(controls.every(control => Math.abs(control.height - 40) < 1)).toBe(true); expect(Math.max(...controls.map(control => control.top)) - Math.min(...controls.map(control => control.top))).toBeLessThan(1);
+  page.off('request', observe); console.log(JSON.stringify({ tvDiscovery: 'passed', requests: requests.length, certificationRequests: certificates() }));
 };

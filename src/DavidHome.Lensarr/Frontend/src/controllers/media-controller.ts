@@ -4,9 +4,6 @@ import type { MediaPathContext } from '../models/media-path-context';
 import type { MediaState } from '../models/media-state';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Watcher } from '../models/watcher';
-import type { CursorPage } from '../models/cursor-page';
-import { api } from '../services/api-client';
-import { readMediaOverview, mediaScopeRoute } from '../services/media-overview-api';
 import { FeatureController } from './feature-controller';
 import { PagedListing } from './paged-listing';
 import type { PreservationController } from './preservation-controller';
@@ -35,13 +32,14 @@ export class MediaController extends FeatureController<MediaState> {
     });
     this.listing = new PagedListing(
       workspace,
-      (query, signal) =>
-        api<CursorPage<Watcher>>(
-          `${mediaScopeRoute(this.state.detailScope!)}/viewers?${query}`,
-          'GET',
-          undefined,
+      async (query, signal) => {
+        const scope = this.state.detailScope!;
+        return (await import('../services/media-overview-api')).readMediaViewers(
+          scope,
+          query,
           signal,
-        ),
+        );
+      },
       (page) => {
         this.state.watchers = page.items;
       },
@@ -115,16 +113,9 @@ export class MediaController extends FeatureController<MediaState> {
     this.state.overviewError = '';
     this.state.overview = null;
     try {
+      const { readMediaOverview } = await import('../services/media-overview-api');
       const overview = await readMediaOverview(scope, this.state.detailDays, request.signal);
       if (request.signal.aborted || epoch !== this.epoch) return;
-      if (
-        overview.scope.key !== scope.key ||
-        overview.scope.rootKey !== scope.rootKey ||
-        overview.scope.kind !== scope.kind ||
-        overview.item.key !== scope.key
-      ) {
-        throw new Error('This overview no longer matches the selected item. Reload its details.');
-      }
       this.state.overview = overview;
       this.state.detailArtwork = overview.artwork;
     } catch (error) {

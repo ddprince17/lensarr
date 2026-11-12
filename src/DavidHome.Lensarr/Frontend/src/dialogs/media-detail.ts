@@ -118,77 +118,108 @@ export class MediaDetail extends ControllerView<MediaController> {
                 </div>
               </div>
               ${
-        this.workspace.admin && overview.capabilities.viewers
-          ? html`<details
-              class="scope-evidence"
-              data-evidence="viewers"
-              .open=${this.sections.has('viewers')}
-              @toggle=${(e: Event) => void this.openSection('viewers', e)}
-            >
-              <summary>Who watched</summary>
+                this.workspace.admin && overview.capabilities.viewers
+                  ? html`<details
+                      class="scope-evidence"
+                      data-evidence="viewers"
+                      .open=${this.sections.has('viewers')}
+                      @toggle=${(e: Event) => void this.openSection('viewers', e)}
+                    >
+                      <summary>Who watched</summary>
+                      ${
+                this.sections.has('viewers')
+                  ? html`<section
+                      aria-label="Viewer activity"
+                      aria-busy=${this.controller.listing.state.loading}
+                    >
+                      ${this.controller.listing.state.loading ? html`<p role="status">Loading viewer activity…</p>` : nothing}
+                      ${
+                  state.watchers.length
+                    ? html`<div class="table-wrap">
+                        <table class="viewer-table scope-viewers" aria-label="Who watched">
+                          <thead>
+                            <tr>
+                              <th>Person</th>
+                              <th>Recorded plays</th>
+                              <th>Evidence</th>
+                              <th>Hours</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            ${state.watchers.map(
+                              (w) =>
+                                html`<tr>
+                                  <td>
+                                    ${overview.capabilities.history ? html`<button class="button small" aria-label=${`View episodes watched by ${w.name}`} @click=${() => void this.personHistory(w.id, w.name)}>${w.name}</button>` : w.name}
+                                  </td>
+                                  <td>${number(w.recordedPlays)}</td>
+                                  <td>
+                                    ${number(w.plays)} qualified / ${number(w.nativeHistoryPlays)}
+                                    native${w.providerPlayCount != null ? ` / ${w.providerPlayCount} counter` : ''}
+                                  </td>
+                                  <td>
+                                    ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime, true)}
+                                  </td>
+                                </tr>`,
+                            )}
+                          </tbody>
+                        </table>
+                      </div>`
+                    : nothing
+                }
+                      ${!this.controller.listing.state.loading && !this.controller.listing.state.error && !state.watchers.length ? html`<p>No linked viewer activity in this reporting period.</p>` : nothing}
+                      <listing-pagination
+                        label="Viewers"
+                        .listing=${this.controller.listing}
+                        .revision=${this.revision}
+                      ></listing-pagination>
+                    </section>`
+                  : nothing
+              }
+                    </details>`
+                  : nothing
+              }
               ${
-          this.sections.has('viewers')
-            ? html`<section
-                aria-label="Viewer activity"
-                aria-busy=${this.controller.listing.state.loading}
-              >
-                ${this.controller.listing.state.loading ? html`<p role="status">Loading viewer activity…</p>` : nothing}
-                <ul class="scope-viewers">
-                  ${state.watchers.map((w) => html`<li><button class="button small" ?disabled=${!overview.capabilities.history} @click=${() => void this.personHistory(w.id, w.name)}>${w.name}</button><span>${number(w.recordedPlays)} recorded plays / ${watchHours(w.watchHours, w.watchTime)} hours</span>${watchTimeDetails(w.watchTime, true)}</li>`)}
-                </ul>
-                ${!this.controller.listing.state.loading && !this.controller.listing.state.error && !state.watchers.length ? html`<p>No linked viewer activity in this reporting period.</p>` : nothing}
-                <listing-pagination
-                  label="Viewers"
-                  .listing=${this.controller.listing}
-                  .revision=${this.revision}
-                ></listing-pagination>
-              </section>`
-            : nothing
-        }
-            </details>`
-          : nothing
-      }
+                overview.capabilities.history
+                  ? html`<details
+                      class="scope-evidence"
+                      data-evidence="history"
+                      .open=${this.sections.has('history')}
+                      @toggle=${(e: Event) => void this.openSection('history', e)}
+                    >
+                      <summary>Viewing history</summary>
+                      ${this.sections.has('history') && this.historyLoaded ? html`<tv-playback-history .workspace=${this.workspace} .root=${state.detailRoot} .scope=${scope.kind === 'series' || scope.kind === 'movie' ? undefined : scope} .revision=${this.revision}></tv-playback-history>` : nothing}
+                    </details>`
+                  : nothing
+              }
               ${
-        overview.capabilities.history
-          ? html`<details
-              class="scope-evidence"
-              data-evidence="history"
-              .open=${this.sections.has('history')}
-              @toggle=${(e: Event) => void this.openSection('history', e)}
-            >
-              <summary>Viewing history</summary>
-              ${this.sections.has('history') && this.historyLoaded ? html`<tv-playback-history .workspace=${this.workspace} .root=${state.detailRoot} .scope=${scope.kind === 'series' || scope.kind === 'movie' ? undefined : scope} .revision=${this.revision}></tv-playback-history>` : nothing}
-            </details>`
-          : nothing
-      }
+                this.workspace.admin && overview.capabilities.files
+                  ? html`<details
+                      class="scope-evidence"
+                      data-evidence="files"
+                      .open=${this.sections.has('files')}
+                      @toggle=${(e: Event) => void this.openSection('files', e)}
+                    >
+                      <summary>Files</summary>
+                      ${this.sections.has('files') ? html`<media-scope-files .scope=${scope}></media-scope-files>` : nothing}
+                    </details>`
+                  : nothing
+              }
               ${
-        this.workspace.admin && overview.capabilities.files
-          ? html`<details
-              class="scope-evidence"
-              data-evidence="files"
-              .open=${this.sections.has('files')}
-              @toggle=${(e: Event) => void this.openSection('files', e)}
-            >
-              <summary>Files</summary>
-              ${this.sections.has('files') ? html`<media-scope-files .scope=${scope}></media-scope-files>` : nothing}
-            </details>`
-          : nothing
-      }
-              ${
-        this.workspace.admin && overview.capabilities.relatedRequests
-          ? html`<details
-              class="scope-evidence"
-              data-evidence="requests"
-              .open=${this.sections.has('requests')}
-              @toggle=${(e: Event) => void this.openSection('requests', e)}
-            >
-              <summary>
-                ${scope.kind === 'episode' ? 'Related requests' : 'Retained requests'}
-              </summary>
-              ${this.sections.has('requests') ? html`<media-requesters .titleKey=${scope.rootKey} .scope=${scope}></media-requesters>` : nothing}
-            </details>`
-          : nothing
-      }
+                this.workspace.admin && overview.capabilities.relatedRequests
+                  ? html`<details
+                      class="scope-evidence"
+                      data-evidence="requests"
+                      .open=${this.sections.has('requests')}
+                      @toggle=${(e: Event) => void this.openSection('requests', e)}
+                    >
+                      <summary>
+                        ${scope.kind === 'episode' ? 'Related requests' : 'Retained requests'}
+                      </summary>
+                      ${this.sections.has('requests') ? html`<media-requesters .titleKey=${scope.rootKey} .scope=${scope}></media-requesters>` : nothing}
+                    </details>`
+                  : nothing
+              }
               ${this.workspace.admin && overview.capabilities.preserve && (scope.kind === 'movie' || scope.kind === 'series') ? html`<div class="report-section"><button class="button" @click=${() => this.controller.preservation.preserveItem(item)}>Preserve this title</button></div>` : nothing}`
           : nothing
       }

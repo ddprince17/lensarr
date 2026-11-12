@@ -306,6 +306,7 @@ test('only a completed eligible explicit certification selects a TV scope', asyn
   const pending = review.checkTvSelection(row, true, 'browse-v1');
   assert.equal(review.hasSelectionChecks, true);
   assert.equal(review.state.selected.size, 0);
+  await flush();
   respond(Response.json(proofFor(row)));
   await pending;
   assert.deepEqual([...review.state.selected], [row.key]);
@@ -337,7 +338,9 @@ test('policy change and clear selection suppress even late certification respons
       }),
   );
   const pending = review.checkTvSelection(row, true, 'browse-v1');
+  await flush();
   review.policyUpdate('inactiveDays', review.state.policy.inactiveDays + 1);
+  await flush();
   respond(Response.json(proofFor(row)));
   await pending;
   assert.equal(review.state.selected.size, 0);
@@ -356,24 +359,79 @@ test('revision rejection neither stores stale proof nor clears other frozen sele
   assert.match(review.selectionIssues.get(row.key)[0], /Reload this list/);
 });
 
-test('known ancestor rejection cancels an in-flight child check and a late eligible reply cannot restore it', async context => {
-  const { review, setCertification } = setup(context); const row = { ...tvRow(), eligibility: eligibility(), root: { key: 'series', title: 'Harbor', kind: 'series' } };
-  let respond; setCertification(() => new Promise(resolve => { respond = resolve; }));
+test('known ancestor rejection cancels an in-flight child check and a late eligible reply cannot restore it', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = {
+    ...tvRow(),
+    eligibility: eligibility(),
+    root: { key: 'series', title: 'Harbor', kind: 'series' },
+  };
+  let respond;
+  setCertification(
+    () =>
+      new Promise((resolve) => {
+        respond = resolve;
+      }),
+  );
   const pending = review.checkTvSelection(row, true, 'browse-v1');
-  review.observeDiscovery([{ ...row, key: 'series', kind: 'series', eligibility: { ...eligibility(false), ownReasons: [{ code: 'recentActivity', message: 'Series has recent activity', scopeKey: 'series', kind: 'series' }] } }]);
-  assert.equal(review.hasSelectionChecks, false); respond(Response.json(proofFor(row))); await pending;
-  assert.equal(review.state.selected.size, 0); assert.match(review.selectionIssues.get(row.key)[0], /read-only/);
-  await review.checkTvSelection(row, true, 'browse-v1'); assert.equal(review.state.selected.size, 0);
+  await flush();
+  review.observeDiscovery([
+    {
+      ...row,
+      key: 'series',
+      kind: 'series',
+      eligibility: {
+        ...eligibility(false),
+        ownReasons: [
+          {
+            code: 'recentActivity',
+            message: 'Series has recent activity',
+            scopeKey: 'series',
+            kind: 'series',
+          },
+        ],
+      },
+    },
+  ]);
+  assert.equal(review.hasSelectionChecks, false);
+  respond(Response.json(proofFor(row)));
+  await pending;
+  assert.equal(review.state.selected.size, 0);
+  assert.match(review.selectionIssues.get(row.key)[0], /read-only/);
+  await review.checkTvSelection(row, true, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
 });
-test('one blocked leaf does not disable its sibling; unknown broad certification permits a finite child check', async context => {
-  const { review, setCertification } = setup(context); const row = { ...tvRow(), eligibility: eligibility(), root: { key: 'series' } };
-  review.observeDiscovery([{ ...row, key: 'series~tv~1:2', eligibility: eligibility(false) }, { ...row, key: 'series~tv~1', kind: 'season', canReview: false, canReviewReason: 'selection-limit', episodeCount: 500, eligibility: eligibility() }]);
-  assert.equal(review.policyBlocked(row), false); setCertification(() => Response.json(proofFor(row))); await review.checkTvSelection(row, true, 'browse-v1');
+test('one blocked leaf does not disable its sibling; unknown broad certification permits a finite child check', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = { ...tvRow(), eligibility: eligibility(), root: { key: 'series' } };
+  review.observeDiscovery([
+    { ...row, key: 'series~tv~1:2', eligibility: eligibility(false) },
+    {
+      ...row,
+      key: 'series~tv~1',
+      kind: 'season',
+      canReview: false,
+      canReviewReason: 'selection-limit',
+      episodeCount: 500,
+      eligibility: eligibility(),
+    },
+  ]);
+  assert.equal(review.policyBlocked(row), false);
+  setCertification(() => Response.json(proofFor(row)));
+  await review.checkTvSelection(row, true, 'browse-v1');
   assert.deepEqual([...review.state.selected], [row.key]);
 });
-test('whole-series selection uses its own preview contract without finite episode certification', async context => {
-  const { review, calls, setRecords } = setup(context); const whole = { ...candidate(1), item: { ...candidate(1).item, kind: 'series' } }; setRecords([whole]);
-  await review.loadCandidates(); const row = { ...review.tvBrowse.listing.state.items[0], kind: 'series', episodeCount: 500 };
-  await review.checkTvSelection(row, true, 'browse-v1'); assert.deepEqual([...review.state.selected], [whole.item.key]);
-  assert.ok(calls.some(call => call.pathname.endsWith('/cleanup/selections/preview'))); assert.equal(calls.some(call => call.pathname.includes('/scopes/')), false);
+test('whole-series selection uses its own preview contract without finite episode certification', async (context) => {
+  const { review, calls, setRecords } = setup(context);
+  const whole = { ...candidate(1), item: { ...candidate(1).item, kind: 'series' } };
+  setRecords([whole]);
+  await review.loadCandidates();
+  const row = { ...review.tvBrowse.listing.state.items[0], kind: 'series', episodeCount: 500 };
+  await review.checkTvSelection(row, true, 'browse-v1');
+  assert.deepEqual([...review.state.selected], [whole.item.key]);
+  assert.ok(calls.some((call) => call.pathname.endsWith('/cleanup/selections/preview')));
+  assert.equal(
+    calls.some((call) => call.pathname.includes('/scopes/')),
+    false,
+  );
 });

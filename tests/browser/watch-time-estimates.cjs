@@ -23,20 +23,24 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     const data = await response.json();
     await route.fulfill({ response, json: Array.isArray(data) ? data.map(annotate) : data.person
       ? { ...data, person: annotate(data.person), sources: data.sources.map(source => ({ ...source, watchTime: time })) }
-      : { ...data, items: data.items.map(annotate) } });
+      : { ...data, items: data.items.map(row => row.item ? ({ ...row, item: annotate(row.item) }) : annotate(row)) } });
   };
   const library = async route => {
     const response = await route.fetch();
     const data = await response.json();
-    await route.fulfill({ response, json: { ...data, items: data.items.map(annotate) } });
+    await route.fulfill({ response, json: { ...data, items: data.items.map(row => row.item ? ({ ...row, item: annotate(row.item) }) : annotate(row)) } });
+  };
+  const scopeOverview = async route => {
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ response, json: { ...data, item: annotate(data.item) } });
   };
   const watchers = async route => {
     const response = await route.fetch();
     const data = await response.json();
-    await route.fulfill({ response, json: { ...data, items: data.items.map(annotate) } });
+    await route.fulfill({ response, json: { ...data, items: data.items.map(row => row.item ? ({ ...row, item: annotate(row.item) }) : annotate(row)) } });
   };
   const routes = [['**/api/v1/dashboard*', dashboard], ['**/api/v1/people*', people], ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', people],
-    ['**/api/v1/library?*', library], ['**/api/v1/library/*/watchers*', watchers]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
+    ['**/api/v1/tv/discover?*', library], ['**/api/v1/tv/*/scopes/*/overview?*', scopeOverview], ['**/api/v1/tv/*/scopes/*/viewers*', watchers]].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
   for (const [pattern, handler] of routes) await page.route(pattern, handler);
   try {
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
@@ -80,12 +84,12 @@ module.exports = async function verifyWatchTimeEstimates(page, artifactPath) {
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.getByRole('link', { name: 'Media library', exact: true }).click();
-    const row = page.locator('library-page tbody tr').first();
-    await expect(row.locator('td').nth(2)).toContainText('≈ 3');
-    await expect(row.locator('td').nth(2)).toContainText('2 estimated hrs');
-    await row.locator('.title-cell').click();
+    const row = page.locator('library-page .tv-title-button').first();
+    await row.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('.watch-time-estimate').first()).toContainText('2 estimated hrs');
+    await dialog.locator('[data-evidence="viewers"] > summary').click();
+    await dialog.locator('.watch-time-disclosure > summary').first().click();
     await expect(dialog.locator('tbody .watch-time-estimate').first()).toContainText('Full viewing assumed');
     await page.screenshot({ path: path.join(artifactPath, 'estimated-watch-hours-title.png'), fullPage: true });
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();

@@ -1,7 +1,6 @@
 import { cleanupPolicyBlock } from '../utils/cleanup-policy-block';
 import type { TvNode } from '../models/tv-node';
 import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
-import { certifyTvScope } from '../services/tv-browse-api';
 import { ApiRequestError } from '../models/api-request-error';
 import type { TvBrowseController } from './tv-browse-controller';
 import type { TvViewMode } from '../models/tv-view-mode';
@@ -247,7 +246,11 @@ export class CleanupController extends FeatureController<CleanupState> {
       );
       return;
     }
-    for (const row of additions) await this.checkTvSelection(row, true, revision);
+    const epoch = this.selectionEpoch;
+    for (const row of additions) {
+      if (epoch !== this.selectionEpoch) return;
+      await this.checkTvSelection(row, true, revision);
+    }
   }
 
   policyBlocked(row: MediaDiscoveryHit): boolean {
@@ -290,7 +293,7 @@ export class CleanupController extends FeatureController<CleanupState> {
           rootKey: selected.split('~tv~')[0],
           seasonNumber: proof?.seasonNumber ?? null,
         };
-        if (cleanupPolicyBlock(target, row)) {
+        if (selected === row.rootKey || cleanupPolicyBlock(target, row)) {
           this.selectionIssues.set(selected, [
             'This selection is read-only because its scope or ancestor is excluded by the cleanup policy. Remove it or refresh and review the policy.',
           ]);
@@ -338,43 +341,21 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.selectionRows.set(row.key, row);
     this.workspace.requestUpdate();
     try {
-      if (row.kind === 'series' || row.kind === 'movie') {
-        const response = await api<{ items: Candidate[] }>(
-          '/cleanup/selections/preview',
-          'POST',
-          { policy: this.state.policy, itemKeys: [row.key] },
-          request.signal,
-        );
-        if (request.signal.aborted || epoch !== this.selectionEpoch || this.policyBlocked(row))
-          return;
-        const candidate = response.items.find((item) => item.item.key === row.key);
-        if (!candidate)
-          throw new Error('The selected title is no longer available. Reload the list.');
-        if (
-          !candidate.eligible ||
-          candidate.eligibility?.policyEligible === false ||
-          candidate.eligibility?.ancestorPolicyEligible === false
-        ) {
-          this.selectionIssues.set(
-            row.key,
-            candidate.reasons.length ? candidate.reasons : ['This title is excluded from cleanup.'],
-          );
-          return;
-        }
-        this.selectCandidate(candidate, true);
-        return;
-      }
-      const proof = await certifyTvScope(row, revision, this.state.policy, request.signal);
+      const { reviewMediaSelection } = await import('../services/review-media-selection');
+      const review = await reviewMediaSelection(row, revision, this.state.policy, request.signal);
       if (request.signal.aborted || epoch !== this.selectionEpoch || this.policyBlocked(row))
         return;
-      if (!proof.eligible || !proof.complete) {
+      if (!review.verified) {
         this.selectionIssues.set(
           row.key,
-          proof.reasons.length ? proof.reasons : ['This scope cannot be verified for cleanup.'],
+          review.candidate.reasons.length
+            ? review.candidate.reasons
+            : ['This scope cannot be verified for cleanup.'],
         );
         return;
       }
-      this.selectTv(proof, true);
+      if (review.node) this.selectTv(review.node, true);
+      else this.selectCandidate(review.candidate, true);
     } catch (error) {
       if (!request.signal.aborted && epoch === this.selectionEpoch) {
         this.selectionIssues.set(row.key, [

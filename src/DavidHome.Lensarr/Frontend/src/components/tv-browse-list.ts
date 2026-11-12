@@ -78,9 +78,10 @@ export class TvBrowseList extends LightDomElement {
   }
   visibleKeys(): string[] {
     return [
-      ...(this.controller?.listing.state.items.map((row) => row.key) ?? []),
-      ...[...this.querySelectorAll<TvBrowseList>('tv-browse-list')].flatMap((list) =>
-        list.visibleKeys(),
+      ...new Set(
+        [...this.querySelectorAll<HTMLElement>('[data-scope]')]
+          .filter((row) => row.getClientRects().length > 0)
+          .map((row) => row.dataset.scope!),
       ),
     ];
   }
@@ -151,9 +152,9 @@ export class TvBrowseList extends LightDomElement {
         aria-expanded=${!closed}
         aria-controls=${`matches-${context.key}`}
         @click=${() => {
-        if (!this.collapsedPaths.delete(context.key)) this.collapsedPaths.add(context.key);
-        this.requestUpdate();
-      }}
+          if (!this.collapsedPaths.delete(context.key)) this.collapsedPaths.add(context.key);
+          this.requestUpdate();
+        }}
       >
         <span aria-hidden="true">${closed ? '+' : '−'}</span>
       </button>
@@ -207,7 +208,7 @@ export class TvBrowseList extends LightDomElement {
                 aria-describedby=${descriptionId}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${checking || this.workspace.busy || state.loading || policyBlocked || (!selected && !row.canReview)}
+                ?disabled=${checking || this.workspace.busy || state.loading || policyBlocked || (!selected && (!row.canReview || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
                 @change=${(e: Event) => void this.choose(row, (e.target as HTMLInputElement).checked)}
               />`
             : nothing

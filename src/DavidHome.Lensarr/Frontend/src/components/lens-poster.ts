@@ -44,10 +44,10 @@ export class LensPoster extends LightDomElement {
             : html`<div class="poster-orbit"></div>
                 <span class="poster-mark"
                   >${this.title
-                  .split(/[ :]+/)
-                  .slice(0, 2)
-                  .map((x) => x.charAt(0))
-                  .join('')}</span
+                    .split(/[ :]+/)
+                    .slice(0, 2)
+                    .map((x) => x.charAt(0))
+                    .join('')}</span
                 >
                 ${!this.compact ? html`<span class="poster-caption">${this.title}</span><span class="poster-line"></span>` : ''} `
       }
