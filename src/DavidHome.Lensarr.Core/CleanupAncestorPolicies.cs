@@ -49,27 +49,7 @@ public static class CleanupAncestorPolicies
             if (!cache.TryGetValue(item.Key, out var decision))
             {
                 var metric = analytics.Titles(CleanupScopes.ForMetrics(snapshot, item), settings, now).Single();
-                decision = CleanupPolicyRules.Evaluate(metric, policy, now);
-                if (item.ScopeKind == CleanupScopeKind.Season)
-                {
-                    var issues = new List<CleanupPolicyIssue>(decision.OwnReasons);
-                    foreach (var member in item.Leaves.GroupBy(leaf => leaf.SeasonNumber is >= 0 && leaf.EpisodeNumber is > 0 ?
-                        leaf.SeasonNumber + ":" + leaf.EpisodeNumber : leaf.Id))
-                    {
-                        var source = member.First();
-                        var child = CleanupScopes.Build(root, root.Sources, member.ToArray(), snapshot.Connections,
-                            CleanupScopeKind.Episode, source.SeasonNumber ?? 0, source.EpisodeNumber ?? 1) with
-                        {
-                            Key = item.Key + "~policy-member~" + source.Id
-                        };
-                        var childMetric = analytics.Titles(CleanupScopes.ForMetrics(snapshot, child), settings, now).Single();
-                        issues.AddRange(CleanupPolicyRules.Evaluate(childMetric, policy, now).OwnReasons.Select(reason =>
-                            reason with { ScopeKey = item.Key, Kind = "season", Title = item.Title }));
-                    }
-                    var reasons = issues.Distinct().ToArray();
-                    var flags = reasons.Aggregate(CleanupPolicyFailure.None, (value, reason) => value | reason.Code);
-                    decision = decision with { PolicyEligible = CleanupPolicyRules.Eligible(flags), OwnReasons = reasons };
-                }
+                decision = Own(snapshot, item, metric, analytics, settings, policy, now);
                 cache.Add(item.Key, decision);
             }
             return decision;
@@ -85,5 +65,57 @@ public static class CleanupAncestorPolicies
             }
         }
         return [.. ancestors];
+    }
+
+    internal static CleanupEligibility Own(LibrarySnapshot snapshot, CatalogTitle item, TitleMetrics metric,
+        AnalyticsService analytics, AppSettings settings, CleanupPolicy policy, DateTimeOffset now)
+    {
+        var decision = CleanupPolicyRules.Evaluate(metric, policy, now);
+        if (item.ScopeKind != CleanupScopeKind.Season)
+        {
+            return decision;
+        }
+        var root = snapshot.Titles.Single(title => title.Key == item.ParentTitleKey);
+        var issues = new List<CleanupPolicyIssue>(decision.OwnReasons);
+        var assets = new TitleAssetIdentity(root.Key, root.Leaves, snapshot.Connections.ToDictionary(connection => connection.Id));
+        var children = item.Leaves.GroupBy(leaf => leaf.SeasonNumber is >= 0 && leaf.EpisodeNumber is > 0 ?
+            leaf.SeasonNumber + ":" + leaf.EpisodeNumber : leaf.Id).Select(member =>
+            {
+                var source = member.First();
+                var files = member.SelectMany(leaf => leaf.Files.Select(file => (Asset: assets.Key(leaf, file, out _), file.SizeBytes)))
+                    .GroupBy(file => file.Asset).ToArray();
+                return root with
+                {
+                    Key = item.Key + "~policy-member~" + source.Id,
+                    ScopeKind = CleanupScopeKind.Episode,
+                    ParentTitleKey = root.Key,
+                    Sources = member.ToArray(),
+                    Leaves = member.ToArray(),
+                    ParentSources = item.ParentSources,
+                    LatestAddedAt = member.Max(leaf => leaf.SourceAddedAt ?? leaf.FirstObservedAt),
+                    LibraryIds = member.Select(leaf => leaf.ConnectionId + ":" + leaf.LibraryId).Distinct().ToArray(),
+                    EstimatedBytes = files.Length == 0 || files.Any(group => group.All(file => file.SizeBytes is null)) ? null :
+                        files.Sum(group => group.Max(file => file.SizeBytes ?? 0))
+                };
+            }).ToArray();
+        // Evaluate all exact member identities in one evidence pass. Display numbering never links history.
+        var memberSnapshot = snapshot with
+        {
+            Titles = children,
+            Identities = children.Select(child => new ContentIdentity
+            {
+                Id = child.Key,
+                Kind = child.Kind,
+                SourceItemIds = child.Sources.Select(source => source.Id).ToArray()
+            }).ToArray()
+        };
+        foreach (var childMetric in analytics.Titles(memberSnapshot, settings, now))
+        {
+            issues.AddRange(CleanupPolicyRules.Evaluate(childMetric, policy, now).OwnReasons.Select(reason =>
+                reason with { ScopeKey = item.Key, Kind = "season", Title = item.Title }));
+        }
+        var reasons = issues.Distinct().ToArray();
+        var flags = reasons.Aggregate(CleanupPolicyFailure.None, (value, reason) => value | reason.Code);
+        return decision with { PolicyEligible = CleanupPolicyRules.Eligible(flags), OwnReasons = reasons };
     }
 }

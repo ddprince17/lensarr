@@ -70,7 +70,7 @@ internal static class ReportingTvRootMetrics
 
     private static string SourceFilter(string alias) => $"""
         AND (($source IS NULL AND $libraries='[]') OR EXISTS(
-          SELECT 1 FROM (SELECT id,root,connection,external,library FROM reporting_tv_sources UNION SELECT * FROM reporting_tv_root_sources) source
+          SELECT 1 FROM (SELECT id,root,connection,external,library FROM reporting_tv_sources UNION SELECT * FROM reporting_tv_root_sources UNION SELECT * FROM reporting_tv_history_sources) source
           WHERE source.root=w.id AND {(alias == "c" ? "EXISTS(SELECT 1 FROM reporting_tv_counter_sources mapping WHERE mapping.id=c.id AND mapping.connection=source.connection AND mapping.item=source.external)" : $"source.connection={alias}.server AND source.external={alias}.item")}
             AND ($source IS NULL OR source.id=$source)
             AND ($libraries='[]' OR source.library IN (SELECT value FROM json_each($libraries)))))

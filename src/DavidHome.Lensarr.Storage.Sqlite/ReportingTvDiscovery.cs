@@ -35,7 +35,9 @@ internal static class ReportingTvDiscovery
         };
         var cursor = ReportingTvCursor.Create(request, "discover:" + view + ":" + exactSeason + ":" + JsonSerializer.Serialize(policy, ModelJson.Options), order, revision);
         var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, parsed, ct).ConfigureAwait(false);
-        var prefix = policy is null ? "" : ReportingTvPolicy.Cte + ",";
+        var policyRootFilter = (request.TitleKey is null ? "1=1" : "root=$root") + (parsed.HasTerms ?
+            " AND root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))" : "");
+        var prefix = policy is null ? "" : ReportingTvPolicy.ForRoots(policyRootFilter) + ",";
         var source = policy is null ? "reporting_tv_discovery" : "policy_rows";
         if (policy is not null)
         {
@@ -46,18 +48,17 @@ internal static class ReportingTvDiscovery
             View(view, parsed) + """
               AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
               AND ($root IS NULL OR n.root=$root)
-              AND ($source IS NULL OR EXISTS(SELECT 1 FROM reporting_tv_sources s WHERE s.id=$source AND s.root=n.root
-                AND ($server IS NULL OR s.connection=$server)
-                AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))))
               AND ($season IS NULL OR n.season=$season OR n.level=0 AND EXISTS(
                 SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$season))
               AND ($episode IS NULL OR n.episode=$episode OR n.level=0 AND EXISTS(
                 SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='episode' AND child.season=$season AND child.episode=$episode))
-              AND ($libraries='[]' OR EXISTS(SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root
-                AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
-                AND s.library IN (SELECT value FROM json_each($libraries))))
-              AND ($server IS NULL OR EXISTS(SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root AND s.connection=$server
-                AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))))
+              AND (($source IS NULL AND $server IS NULL AND $libraries='[]') OR EXISTS(
+                SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root
+                  AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
+                  AND ($source IS NULL OR s.id=$source) AND ($server IS NULL OR s.connection=$server)
+                  AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries))))
+                OR n.level=0 AND $source IS NULL AND EXISTS(SELECT 1 FROM reporting_tv_root_sources s WHERE s.root=n.root
+                  AND ($server IS NULL OR s.connection=$server) AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))))
             """ + (policy is not null && !request.ShowBlocked ? " AND " + ReportingTvPolicy.Visible("n") : "") + ")";
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
@@ -95,8 +96,8 @@ internal static class ReportingTvDiscovery
                 Eligibility = eligibility[row.Key],
                 CanReview = reason is null,
                 CanReviewReason = reason,
-                EpisodeCount = row.EpisodeCount,
-                SourceCount = row.SourceCount
+                EpisodeCount = count.Episodes,
+                SourceCount = count.Sources
             };
         }).ToArray();
         return new(hits, page.HasMore, ReportingTvCursor.Encode(page.NextCursor, revision), page.PageSize, total, revision);

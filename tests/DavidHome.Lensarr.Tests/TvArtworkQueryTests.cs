@@ -34,6 +34,8 @@ public sealed class TvArtworkQueryTests
         var duplicate = await query.OverviewAsync(seed.Roots[0], CleanupScopes.Key(seed.Roots[0], 2), new(), default);
         Assert.IsFalse(duplicate.Artwork.HasDistinctOwn, "Different revisions of the same root asset are inherited artwork.");
         Assert.AreEqual(1, duplicate.Artwork.Candidates.Length);
+        Assert.AreEqual(seed.Roots[0], duplicate.Artwork.Candidates.Single().OriginScopeKey);
+        Assert.IsTrue(duplicate.Artwork.Candidates.Single().IsInherited);
         var key = episode.Artwork.Candidates[0].Key;
         Assert.IsTrue(await fixture.Queries.CanReadArtworkAsync(key, null, false));
         Assert.IsFalse(await fixture.Queries.CanReadArtworkAsync(new string('0', 64), null, true));

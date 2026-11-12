@@ -3,6 +3,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvDiscoverySchema
 {
     internal const string Sql = """
+        CREATE INDEX IF NOT EXISTS reporting_tv_files_source ON reporting_tv_files(source,file_index,asset,size);
         CREATE TABLE IF NOT EXISTS reporting_tv_discovery_state(id INTEGER PRIMARY KEY CHECK(id=1),ready INTEGER NOT NULL);
         INSERT OR IGNORE INTO reporting_tv_discovery_state(id,ready) VALUES(1,0);
         CREATE TABLE IF NOT EXISTS reporting_tv_discovery(
@@ -27,6 +28,8 @@ internal static class ReportingTvDiscoverySchema
         CREATE TRIGGER IF NOT EXISTS reporting_tv_discovery_delete AFTER DELETE ON reporting_tv_discovery BEGIN
           DELETE FROM reporting_tv_discovery_search WHERE rowid=old.rowid;
         END;
+        CREATE TABLE IF NOT EXISTS reporting_tv_history_sources(id TEXT PRIMARY KEY,root TEXT NOT NULL,connection TEXT NOT NULL,external TEXT NOT NULL,library TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reporting_tv_history_sources_root ON reporting_tv_history_sources(root,connection,external,library);
         CREATE TABLE IF NOT EXISTS reporting_tv_root_sources(id TEXT PRIMARY KEY,root TEXT NOT NULL,connection TEXT NOT NULL,external TEXT NOT NULL,library TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS reporting_tv_root_sources_root ON reporting_tv_root_sources(root,connection,external,library);
         CREATE TABLE IF NOT EXISTS reporting_tv_counter_sources(id TEXT PRIMARY KEY,connection TEXT NOT NULL,item TEXT NOT NULL,title TEXT);
