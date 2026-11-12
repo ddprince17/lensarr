@@ -10,6 +10,9 @@ public sealed record ListingRequest
     public string? Search { get; init; }
     /// <summary>Optional movie or series filter.</summary>
     public string? Kind { get; init; }
+    /// <summary>An optional explicit TV season scope: nonnegative numbering or unknown, intersected with parsed search.</summary>
+    [MaxLength(32)]
+    public string? Season { get; init; }
     /// <summary>The supported ordering for this listing.</summary>
     public string? Sort { get; init; }
     /// <summary>Optional linked-account provider filter.</summary>

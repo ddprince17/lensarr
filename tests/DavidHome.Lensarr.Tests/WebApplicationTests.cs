@@ -163,6 +163,86 @@ public sealed class WebApplicationTests
     };
 
     [TestMethod]
+    public async Task DiscoverHttpBindsExplicitSeasonAcrossMultiSeasonGetAndPolicyPost()
+    {
+        using var store = new SqliteReportingStore(Path.Combine(dataPath, "demo.db"));
+        var template = (await store.ReadAllAsync<SourceItem>()).First(source => source.Kind == MediaKind.Series);
+        var key = "http-discovery-season-scope";
+        var root = template with
+        {
+            Id = key + "-root",
+            ExternalId = key + "-root",
+            Title = "Season route regression",
+            Files = [],
+            ProviderIds = [],
+            ContentGuid = null,
+            SourceAddedAt = DateTimeOffset.UtcNow.AddYears(-10),
+            FirstObservedAt = DateTimeOffset.UtcNow.AddYears(-10)
+        };
+        var coordinates = new (int? Season, int? Episode)[] { (0, 1), (1, 1), (1, 2), (2, 1), (null, null) };
+        var leaves = coordinates.Select((coordinate, index) => root with
+        {
+            Id = key + "-episode-" + index,
+            ExternalId = key + "-episode-" + index,
+            Kind = MediaKind.Episode,
+            Title = "Route episode " + index,
+            SeriesExternalId = root.ExternalId,
+            SeriesTitle = root.Title,
+            SeasonNumber = coordinate.Season,
+            EpisodeNumber = coordinate.Episode,
+            EpisodeEndNumber = null,
+            Files = [new("/synthetic/season-route/" + index + ".mkv", 1000)]
+        }).ToArray();
+        var identity = new ContentIdentity { Id = key, Kind = MediaKind.Series, SourceItemIds = [root.Id] };
+        try
+        {
+            await store.CommitAsync(new[] { root }.Concat(leaves).Select(ModelJson.Change).Append(ModelJson.Change(identity)));
+            foreach (var preview in new[] { false, true })
+            {
+                var route = "/api/v1/tv/discover" + (preview ? "/preview" : "") + "?view=episodes&kind=series&titleKey=" + key + "&pageSize=1";
+                async Task<JsonElement> PageAsync(string suffix, HttpStatusCode status = HttpStatusCode.OK)
+                {
+                    using var response = preview ? await SendAsync(admin, route + suffix, HttpMethod.Post,
+                        new CleanupPolicy { IncludeNeverPlayed = true }, adminCsrf) : await admin.GetAsync(route + suffix);
+                    Assert.AreEqual(status, response.StatusCode, await response.Content.ReadAsStringAsync());
+                    return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
+                }
+                var first = await PageAsync("&season=1");
+                Assert.AreEqual(2L, first.GetProperty("totalCount").GetInt64());
+                Assert.AreEqual(1, first.GetProperty("items")[0].GetProperty("seasonNumber").GetInt32());
+                Assert.IsTrue(first.GetProperty("hasMore").GetBoolean());
+                var cursor = Uri.EscapeDataString(first.GetProperty("nextCursor").GetString()!);
+                var next = await PageAsync("&season=1&cursor=" + cursor);
+                Assert.AreEqual(2L, next.GetProperty("totalCount").GetInt64());
+                Assert.IsFalse(next.GetProperty("hasMore").GetBoolean());
+                Assert.AreNotEqual(first.GetProperty("items")[0].GetProperty("key").GetString(), next.GetProperty("items")[0].GetProperty("key").GetString());
+                var specials = await PageAsync("&season=0");
+                Assert.AreEqual(1L, specials.GetProperty("totalCount").GetInt64());
+                Assert.AreEqual(0, specials.GetProperty("items")[0].GetProperty("seasonNumber").GetInt32());
+                var unknown = await PageAsync("&season=unknown");
+                Assert.AreEqual(1L, unknown.GetProperty("totalCount").GetInt64());
+                Assert.AreEqual(JsonValueKind.Null, unknown.GetProperty("items")[0].GetProperty("seasonNumber").ValueKind);
+                var all = await PageAsync("");
+                Assert.AreEqual(5L, all.GetProperty("totalCount").GetInt64());
+                var conflict = await PageAsync("&season=1&search=season2");
+                Assert.AreEqual(0L, conflict.GetProperty("totalCount").GetInt64());
+                var wrongCopy = await PageAsync("&season=1&sourceItemId=" + leaves[3].Id);
+                Assert.AreEqual(0L, wrongCopy.GetProperty("totalCount").GetInt64());
+                foreach (var suffix in new[] { "&season=0", "&season=unknown", "" })
+                {
+                    await PageAsync(suffix + "&cursor=" + cursor, HttpStatusCode.BadRequest);
+                }
+                await PageAsync("&season=-1", HttpStatusCode.BadRequest);
+            }
+        }
+        finally
+        {
+            await store.CommitAsync(new[] { root }.Concat(leaves).Select(source => new StoredChange(nameof(SourceItem), source.Id, null))
+                .Append(new StoredChange(nameof(ContentIdentity), identity.Id, null)));
+        }
+    }
+
+    [TestMethod]
     public async Task DiscoveryAndScopeOverviewHttpKeepExactEnvelopeAndPrivateLazySections()
     {
         var page = await admin.GetFromJsonAsync<JsonElement>("/api/v1/tv/discover?view=grouped&pageSize=2");

@@ -8,6 +8,38 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class TvArtworkQueryTests
 {
     [TestMethod]
+    public async Task LazyReferenceRevisionChangesUrlButRetainsAssetAndUnchangedReferenceReusesCache()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 2, unknown: false);
+        var sources = seed.Episodes.Select(source => source with
+        {
+            SeasonExternalId = "season-container",
+            SeasonPoster = new("/library/metadata/season-container/thumb/1234567", "first")
+        }).ToArray();
+        await fixture.Store.WriteManyAsync(sources);
+        var query = new SqliteTvScopeQueries(fixture.DatabasePath);
+        var scope = CleanupScopes.Key(seed.Roots[0], 0);
+        var before = (await query.OverviewAsync(seed.Roots[0], scope, new(), default)).Artwork.Candidates.Single();
+        StringAssert.Contains(before.Url, "?v=");
+        using var images = new ArtworkFixture();
+        using var loader = new SqliteArtworkOnDemand(fixture.DatabasePath, images.Cache);
+        await loader.LoadAsync(before.Key, default);
+        Assert.AreEqual(1, images.Requests.Count);
+        await loader.LoadAsync(before.Key, default);
+        Assert.AreEqual(1, images.Requests.Count, "The same known reference must not issue another provider request.");
+        await fixture.Store.WriteManyAsync(sources.Select(source => source with { SeasonPoster = source.SeasonPoster! with { Revision = "second" } }));
+        var after = (await query.OverviewAsync(seed.Roots[0], scope, new(), default)).Artwork.Candidates.Single();
+        Assert.AreEqual(before.Key, after.Key);
+        Assert.AreEqual(before.AssetIdentity, after.AssetIdentity);
+        Assert.AreNotEqual(before.Url, after.Url, "An uncached-in-metadata lazy reference must invalidate the browser/blob URL on revision change.");
+        await loader.LoadAsync(after.Key, default);
+        Assert.AreEqual(3, images.Requests.Count, "Changed known revision performs a conditional HEAD and fresh GET.");
+        await loader.LoadAsync(after.Key, default);
+        Assert.AreEqual(3, images.Requests.Count);
+    }
+
+    [TestMethod]
     public async Task RetainedArtworkHasExactProvenanceAndBoundedOwnSeasonSeriesFallbacks()
     {
         await using var fixture = new TestFixture();
