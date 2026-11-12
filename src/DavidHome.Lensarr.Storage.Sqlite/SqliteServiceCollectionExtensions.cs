@@ -29,6 +29,6 @@ public static class SqliteServiceCollectionExtensions
         services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
         services.AddSingleton<IMediaRequesterQueries>(_ => new SqliteMediaRequesterQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
-        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>()));
+        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>(), _.GetService<IReportingInitializationProgress>()));
     }
 }

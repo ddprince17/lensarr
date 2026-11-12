@@ -14,5 +14,7 @@ trap cleanup EXIT
 docker run --detach --name "$container" --publish 127.0.0.1:0:8080 \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true "$image" >/dev/null
 port=$(docker port "$container" 8080/tcp | head -n 1)
+ready=$(curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 --retry-max-time 90 "http://$port/ready")
+printf '%s' "$ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ready"] is True'
 health=$(curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 --retry-max-time 90 "http://$port/health")
 printf '%s' "$health" | python3 -c 'import json,os,sys; result=json.load(sys.stdin); assert result["status"] == "healthy"; assert result["version"] == os.environ["EXPECTED_VERSION"], result'

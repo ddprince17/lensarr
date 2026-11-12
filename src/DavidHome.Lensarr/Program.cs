@@ -46,6 +46,10 @@ builder.Services.AddScoped<PlexSetupService>();
 builder.Services.AddOpenAiExceptionRules();
 builder.Services.AddEmailReports();
 builder.Services.AddApplicationIdentity(Path.Combine(dataPath, demo ? "demo-identity.db" : "identity.db"), reporting.SecureCookies);
+builder.Services.AddSingleton<StartupState>();
+builder.Services.AddSingleton<IReportingInitializationProgress>(services => services.GetRequiredService<StartupState>());
+builder.Services.AddSingleton<IStartupPreparation, ApplicationStartupPreparation>();
+builder.Services.AddHostedService<ApplicationStartupService>();
 builder.Services.AddSingleton<BackgroundOperations>();
 builder.Services.AddHostedService(p => p.GetRequiredService<BackgroundOperations>());
 builder.Services.AddControllersWithViews().AddJsonOptions(o =>
@@ -79,20 +83,6 @@ builder.Services.AddRateLimiter(o =>
 });
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1_048_576);
 var app = builder.Build();
-await app.Services.GetRequiredService<IReportingStore>().InitializeAsync();
-await app.Services.InitializeApplicationIdentityAsync();
-if (demo)
-{
-    await DemoData.InitializeAsync(app.Services);
-    await DemoSyncHistory.InitializeAsync(app.Services);
-}
-await using (var scope = app.Services.CreateAsyncScope())
-{
-    await scope.ServiceProvider.GetRequiredService<SyncHistoryService>().RecoverAsync(CancellationToken.None);
-    await scope.ServiceProvider.GetRequiredService<CleanupService>().RecoverAsync(CancellationToken.None);
-    await scope.ServiceProvider.GetRequiredService<ReportService>().RecoverAsync(CancellationToken.None);
-    await scope.ServiceProvider.GetRequiredService<CleanupLifecycleService>().RecoverAsync(CancellationToken.None);
-}
 app.Use(async (context, next) =>
 {
     context.Response.OnStarting(() =>
@@ -122,6 +112,8 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseExceptionHandler();
+app.UseRouting();
+app.UseMiddleware<StartupAvailabilityMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
@@ -134,12 +126,12 @@ app.Use(async (context, next) =>
     }
     await next(context);
 });
-app.MapStaticAssets();
-app.MapControllers();
-app.Map("/api/{**path}", () => Results.NotFound(new { error = "API route not found." }));
+app.MapStaticAssets().ShortCircuit();
+new StartupEndpointConventionBuilder(app.MapControllers()).ShortCircuit();
+app.Map("/api/{**path}", () => Results.NotFound(new { error = "API route not found." })).ShortCircuit();
 app.MapFallbackToFile("dist/index.html", new StaticFileOptions
 {
     OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
-});
+}).ShortCircuit();
 await app.RunAsync();
 

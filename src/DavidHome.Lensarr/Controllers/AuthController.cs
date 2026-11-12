@@ -2,6 +2,7 @@ using Asp.Versioning;
 using DavidHome.Lensarr.Api;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
+using DavidHome.Lensarr.Operations;
 using DavidHome.Lensarr.Security;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
@@ -19,10 +20,12 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="people">Reviewed media-person linkage for the authenticated user.</param>
 /// <param name="antiforgery">Session-bound CSRF token generation.</param>
 /// <param name="runtime">Immutable demo and production runtime flags.</param>
+/// <param name="startup">Whether reporting-person enrichment is available.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/auth")]
+[IdentityStartupAccess]
 public sealed class AuthController(UserManager<ApplicationUser> users, SignInManager<ApplicationUser> signIn,
-    AccountManagementService management, CurrentPersonService people, IAntiforgery antiforgery, ReportingRuntime runtime) : ReportingControllerBase
+    AccountManagementService management, CurrentPersonService people, IAntiforgery antiforgery, ReportingRuntime runtime, StartupState startup) : ReportingControllerBase
 {
     private readonly UserManager<ApplicationUser> _users = users ?? throw new ArgumentNullException(nameof(users));
     private readonly SignInManager<ApplicationUser> _signIn = signIn ?? throw new ArgumentNullException(nameof(signIn));
@@ -39,13 +42,15 @@ public sealed class AuthController(UserManager<ApplicationUser> users, SignInMan
     public async Task<IActionResult> SessionAsync(CancellationToken ct)
     {
         var csrf = _antiforgery.GetAndStoreTokens(HttpContext).RequestToken;
+        var reportingReady = startup.Snapshot.Ready;
         return Ok(new
         {
             authenticated = _signIn.IsSignedIn(User),
             setupRequired = !await _users.Users.AnyAsync(ct),
             username = User.Identity?.Name,
             role = IsAdministrator ? ApplicationRoles.Administrator : ApplicationRoles.Viewer,
-            personId = await _people.PersonIdAsync(HttpContext, ct),
+            personId = reportingReady ? await _people.PersonIdAsync(HttpContext, ct) : null,
+            personLinkPending = !reportingReady,
             csrf,
             demo = _runtime.DemoMode
         });

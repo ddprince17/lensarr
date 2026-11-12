@@ -59,6 +59,12 @@ public sealed class ExceptionDiagnostics(IReportingStore store, ISecretProtector
             .Concat([settings?.AiKeyCiphertext, settings?.Smtp.PasswordCiphertext]));
     }
 
+    /// <summary>Preserves diagnostic causes and stacks while omitting all unverified exception messages.</summary>
+    /// <param name="exception">The failure whose messages cannot safely be inspected.</param>
+    /// <returns>A sanitized snapshot suitable for a final application logging boundary.</returns>
+    public static Exception WithoutMessages(Exception exception) =>
+        new DiagnosticException(SyncDiagnosticFormatter.Format(exception, [], false));
+
     private Exception Capture(Exception exception, IEnumerable<string?> ciphertexts)
     {
         var (credentials, readable) = ReadCredentials(ciphertexts);

@@ -11,6 +11,7 @@ import { ReportsController } from '../controllers/reports-controller';
 import { SettingsController } from '../controllers/settings-controller';
 import { ThemeController } from '../controllers/theme-controller';
 import { SynchronizationController } from '../controllers/synchronization-controller';
+import { StartupController } from '../controllers/startup-controller';
 import type { ModalName } from '../models/modal-name';
 import { navigation } from '../models/navigation';
 import type { Session } from '../models/session';
@@ -20,6 +21,7 @@ import { WorkspaceService } from '../services/workspace-service';
 import { requesterPerson } from '../services/requester-person';
 import { LightDomElement } from './light-dom-element';
 import './register-elements';
+import './startup-status';
 
 /** Application shell: session, routing, operation feedback and dialog focus. */
 export class LensarrApp extends LightDomElement implements WorkspaceHost {
@@ -49,6 +51,11 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   status: WorkspaceStatus | null = null;
   readonly theme = new ThemeController(this);
   private readonly workspaceService = new WorkspaceService();
+  readonly startup = new StartupController(
+    () => this.requestUpdate(),
+    (signal) => this.refreshSession(signal),
+    (first, signal) => this.resumeStartup(first, signal),
+  );
   private readonly people = new PeopleController(this);
   private readonly preservation = new PreservationController(this);
   private readonly media = new MediaController(this, this.preservation);
@@ -87,7 +94,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.mobileNav = false;
     this.error = '';
     this.modal = null;
-    if (this.session?.authenticated) void this.loadPage();
+    if (this.startup.state?.ready && this.session?.authenticated) void this.loadPage();
   };
 
   private readonly expired = (): void => {
@@ -129,9 +136,11 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.addEventListener('hashchange', this.route);
     window.addEventListener('session-expired', this.expired);
     window.addEventListener('keydown', this.keydown);
+    window.addEventListener('application-preparing', this.preparing);
     void this.initialize();
     this.timer = window.setInterval(() => {
-      if (this.session?.authenticated && !this.modal && !this.busy) void this.poll();
+      if (this.startup.state?.ready && this.session?.authenticated && !this.modal && !this.busy)
+        void this.poll();
     }, 5000);
   }
 
@@ -143,29 +152,39 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.removeEventListener('hashchange', this.route);
     window.removeEventListener('session-expired', this.expired);
     window.removeEventListener('keydown', this.keydown);
+    window.removeEventListener('application-preparing', this.preparing);
+    this.startup.disconnect();
   }
 
   private async initialize(): Promise<void> {
+    this.startup.connect();
+  }
+
+  private readonly preparing = (): void => this.startup.preparing();
+
+  private async resumeStartup(first: boolean, signal: AbortSignal): Promise<void> {
     try {
-      await this.refreshSession();
+      await this.refreshSession(signal);
+      if (signal.aborted || !this.isConnected) return;
       if (this.session?.authenticated) {
-        this.route();
+        if (first) this.route();
         await this.poll();
       }
     } catch (error) {
       this.error = (error as Error).message;
+      throw error;
     } finally {
       if (!this.session?.authenticated) this.loading = false;
     }
   }
 
-  async refreshSession(): Promise<void> {
-    this.session = await this.workspaceService.refreshSession();
+  async refreshSession(signal?: AbortSignal): Promise<void> {
+    this.session = await this.workspaceService.refreshSession(signal);
   }
 
   async authenticate(data: FormData, setup: boolean): Promise<void> {
     this.session = await this.workspaceService.authenticate(data, setup);
-    this.route();
+    if (this.startup.state?.ready) this.route();
   }
 
   async logout(): Promise<void> {
@@ -174,6 +193,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   }
 
   async poll(): Promise<void> {
+    if (!this.startup.state?.ready) return;
     try {
       const previousStatus = this.status;
       const previousSync = this.status?.lastSuccessfulSync;
@@ -214,6 +234,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   }
 
   async loadPage(): Promise<void> {
+    if (!this.startup.state?.ready) return;
     const epoch = ++this.epoch;
     this.loading = true;
     this.error = '';
@@ -329,12 +350,22 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
 
   override render() {
     const revision = ++this.revision;
-    if (!this.session)
-      return html`<div class="loading">
-        <span class="spinner"></span>${this.error || 'Opening Lensarr…'}
-      </div>`;
+    if (!this.startup.state?.identityReady || !this.session)
+      return html`<startup-status
+        .controller=${this.startup}
+        .revision=${revision}
+      ></startup-status>`;
     if (!this.session.authenticated)
-      return html`<auth-page .workspace=${this} .revision=${revision}></auth-page>`;
+      return html`<auth-page
+        .workspace=${this}
+        .revision=${revision}
+        .startup=${this.startup}
+      ></auth-page>`;
+    if (!this.startup.state.ready)
+      return html`<startup-status
+        .controller=${this.startup}
+        .revision=${revision}
+      ></startup-status>`;
     return html`<div class="shell">
         <lens-sidebar .workspace=${this} .revision=${revision}></lens-sidebar>
         <main class="main">
