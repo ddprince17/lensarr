@@ -50,6 +50,26 @@ public static class CleanupAncestorPolicies
             {
                 var metric = analytics.Titles(CleanupScopes.ForMetrics(snapshot, item), settings, now).Single();
                 decision = CleanupPolicyRules.Evaluate(metric, policy, now);
+                if (item.ScopeKind == CleanupScopeKind.Season)
+                {
+                    var issues = new List<CleanupPolicyIssue>(decision.OwnReasons);
+                    foreach (var member in item.Leaves.GroupBy(leaf => leaf.SeasonNumber is >= 0 && leaf.EpisodeNumber is > 0 ?
+                        leaf.SeasonNumber + ":" + leaf.EpisodeNumber : leaf.Id))
+                    {
+                        var source = member.First();
+                        var child = CleanupScopes.Build(root, root.Sources, member.ToArray(), snapshot.Connections,
+                            CleanupScopeKind.Episode, source.SeasonNumber ?? 0, source.EpisodeNumber ?? 1) with
+                        {
+                            Key = item.Key + "~policy-member~" + source.Id
+                        };
+                        var childMetric = analytics.Titles(CleanupScopes.ForMetrics(snapshot, child), settings, now).Single();
+                        issues.AddRange(CleanupPolicyRules.Evaluate(childMetric, policy, now).OwnReasons.Select(reason =>
+                            reason with { ScopeKey = item.Key, Kind = "season", Title = item.Title }));
+                    }
+                    var reasons = issues.Distinct().ToArray();
+                    var flags = reasons.Aggregate(CleanupPolicyFailure.None, (value, reason) => value | reason.Code);
+                    decision = decision with { PolicyEligible = CleanupPolicyRules.Eligible(flags), OwnReasons = reasons };
+                }
                 cache.Add(item.Key, decision);
             }
             return decision;

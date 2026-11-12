@@ -9,7 +9,8 @@ internal static class ReportingTvRootMetrics
     internal static async Task<Dictionary<string, TitleMetrics>> ReadAsync(SqliteConnection connection, SqliteTransaction transaction,
         CatalogTitle[] roots, ListingRequest request, ListingCursor cursor, CancellationToken ct, CleanupPolicy? policy = null)
     {
-        var filter = SourceFilter("t");
+        var scoped = request.SourceItemId is not null || policy?.LibraryIds is { Length: > 0 };
+        var filter = scoped ? SourceFilter("t") : "";
         await using var command = ReportingDb.Command(connection, transaction, $"""
             WITH wanted AS MATERIALIZED (SELECT value id FROM json_each($roots)), period AS MATERIALIZED (
               SELECT t.* FROM wanted w CROSS JOIN reporting_totals t WHERE t.title=w.id AND $all AND ($server IS NULL OR t.server=$server) {filter}
@@ -28,9 +29,9 @@ internal static class ReportingTvRootMetrics
                 count(DISTINCT CASE WHEN person<>'' AND (title_plays>0 OR native>0) THEN person END) viewers FROM period GROUP BY title
             ), counters AS (
               SELECT c.title,sum(c.plays) provider,max(c.last) last,max(c.resume) resume FROM wanted w CROSS JOIN reporting_counters c
-              WHERE c.title=w.id AND ($server IS NULL OR c.server=$server) {SourceFilter("c")} GROUP BY c.title
+              WHERE c.title=w.id AND ($server IS NULL OR c.connection=$server) {(scoped ? SourceFilter("c") : "")} GROUP BY c.title
             ), history AS (SELECT h.title,max(h.last) last FROM wanted w CROSS JOIN reporting_history h
-              WHERE h.title=w.id AND ($server IS NULL OR h.server=$server) {SourceFilter("h")} GROUP BY h.title), assets AS (
+              WHERE h.title=w.id AND ($server IS NULL OR h.server=$server) {(scoped ? SourceFilter("h") : "")} GROUP BY h.title), assets AS (
               SELECT f.root,f.asset,max(f.size) size FROM wanted w CROSS JOIN reporting_tv_files f
               JOIN reporting_tv_sources source ON source.id=f.source WHERE f.root=w.id AND ($server IS NULL OR source.connection=$server)
                 AND ($source IS NULL OR source.id=$source) AND ($libraries='[]' OR source.library IN (SELECT value FROM json_each($libraries)))
@@ -70,7 +71,7 @@ internal static class ReportingTvRootMetrics
     private static string SourceFilter(string alias) => $"""
         AND (($source IS NULL AND $libraries='[]') OR EXISTS(
           SELECT 1 FROM reporting_items i JOIN documents source ON source.type='SourceItem' AND source.id=i.id
-          WHERE i.title=w.id AND i.connection={alias}.server AND i.external={alias}.item
+          WHERE i.title=w.id AND {(alias == "c" ? "i.connection=c.connection AND i.external=(SELECT json_extract(u.json,'$.externalItemId') FROM documents u WHERE u.type='UsageCounter' AND u.id=c.id)" : $"i.connection={alias}.server AND i.external={alias}.item")}
             AND ($source IS NULL OR i.id=$source)
             AND ($libraries='[]' OR i.connection||':'||json_extract(source.json,'$.libraryId') IN (SELECT value FROM json_each($libraries)))))
         """;

@@ -29,15 +29,15 @@ internal static class ReportingTvScopeReaders
               FROM period GROUP BY person
             ), counters AS (
               SELECT t.person,sum(t.plays) provider FROM chosen c CROSS JOIN reporting_counters t
-              WHERE t.server=c.connection AND t.item=c.external GROUP BY t.person
+              WHERE t.connection=c.connection AND EXISTS(SELECT 1 FROM documents u WHERE u.type='UsageCounter' AND u.id=t.id AND json_extract(u.json,'$.externalItemId')=c.external) GROUP BY t.person
             ), history AS (
               SELECT h.person,max(h.last) last FROM chosen c CROSS JOIN reporting_history_people h
               WHERE h.server=c.connection AND h.item=c.external GROUP BY h.person
             ), viewers AS (
-              SELECT p.id,p.json,coalesce(s.plays,0) plays,coalesce(s.native,0) native,coalesce(s.plays,0)+coalesce(s.native,0) recorded,
+              SELECT p.id,p.json,p.visible,coalesce(s.plays,0) plays,coalesce(s.native,0) native,coalesce(s.plays,0)+coalesce(s.native,0) recorded,
                 CASE WHEN $all THEN c.provider END provider,s.known,s.known_n,s.runtime,s.runtime_n,s.activity,s.activity_n,s.missing,h.last
               FROM reporting_people p JOIN stats s ON s.person=p.id LEFT JOIN counters c ON c.person=p.id LEFT JOIN history h ON h.person=p.id
-            ) SELECT *,{cursor.Columns} FROM viewers WHERE recorded>0 AND {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit
+            ) SELECT *,{cursor.Columns} FROM viewers WHERE visible=1 AND recorded>0 AND {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$root", row.Root);

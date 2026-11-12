@@ -46,6 +46,9 @@ internal static class ReportingTvDiscovery
             View(view, parsed) + """
               AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
               AND ($root IS NULL OR n.root=$root)
+              AND ($source IS NULL OR EXISTS(SELECT 1 FROM reporting_tv_sources s WHERE s.id=$source AND s.root=n.root
+                AND ($server IS NULL OR s.connection=$server)
+                AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))))
               AND ($season IS NULL OR n.season=$season OR n.level=0 AND EXISTS(
                 SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$season))
               AND ($episode IS NULL OR n.episode=$episode OR n.level=0 AND EXISTS(
@@ -59,7 +62,7 @@ internal static class ReportingTvDiscovery
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
         Parameters(command, request, policy, parsed, exactSeason, search);
-        cursor.AddPeriod(command, request);
+        command.Parameters.AddWithValue("$limit", request.PageSize + 1);
         var page = await SqliteReportingQueries.PageAsync(command, request, cursor, ReportingTvScopeMetadata.Read, ct).ConfigureAwait(false);
         await using var count = ReportingDb.Command(connection, transaction, cte + " SELECT count(*) FROM visible");
         Parameters(count, request, policy, parsed, exactSeason, search);
@@ -107,6 +110,7 @@ internal static class ReportingTvDiscovery
         command.Parameters.AddWithValue("$match", search.Full);
         command.Parameters.AddWithValue("$own", search.Own);
         command.Parameters.AddWithValue("$kind", (object?)request.Kind ?? DBNull.Value);
+        command.Parameters.AddWithValue("$source", (object?)request.SourceItemId ?? DBNull.Value);
         command.Parameters.AddWithValue("$root", (object?)request.TitleKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$server", (object?)request.MediaServerId ?? DBNull.Value);
         command.Parameters.AddWithValue("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? []));

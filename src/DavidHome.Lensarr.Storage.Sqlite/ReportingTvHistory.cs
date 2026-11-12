@@ -15,14 +15,15 @@ internal static class ReportingTvHistory
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = $"""
             WITH choices AS (
-              SELECT s.*,c.json connection_json FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source
-              JOIN documents c ON c.type='Connection' AND c.id=s.connection WHERE m.node=$scope
+              SELECT s.*,c.json connection_json FROM reporting_tv_sources s
+              JOIN documents c ON c.type='Connection' AND c.id=s.connection WHERE s.root=$root AND ($scope=$root OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.source=s.id AND m.node=$scope))
             ) SELECT *,{cursor.Columns} FROM choices WHERE {cursor.Predicate(command)}
               AND ($search='' OR instr(upper(json_extract(json,'$.title')),$search)>0)
             ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
         command.Parameters.AddWithValue("$scope", scope);
+        command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
         var page = await SqliteReportingQueries.PageAsync(command, request, cursor, reader =>
         {
@@ -89,13 +90,6 @@ internal static class ReportingTvHistory
     private static async Task ValidateAsync(SqliteConnection connection, SqliteTransaction transaction,
         string root, string scope, ListingRequest request, CancellationToken ct)
     {
-        await using var command = ReportingDb.Command(connection, transaction, """
-            SELECT EXISTS(SELECT 1 FROM reporting_tv_nodes WHERE id=$scope AND root=$root)
-              AND ($source IS NULL OR EXISTS(SELECT 1 FROM reporting_tv_members WHERE node=$scope AND source=$source))
-            """, ("$scope", scope), ("$root", root), ("$source", request.SourceItemId));
-        if (Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false)) == 0 || request.TitleKey is not null && request.TitleKey != root)
-        {
-            throw new ReportingException("Scope or source copy not found.", 404);
-        }
+        await ReportingTvScopeMetadata.RequireAsync(connection, transaction, root, scope, request, ct).ConfigureAwait(false);
     }
 }

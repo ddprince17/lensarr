@@ -274,12 +274,14 @@ public sealed class TvCleanupTests
         await fixture.Store.WriteAsync(new PlayEvent { Id = "old", ConnectionId = "plex", MediaServerConnectionId = "plex", ExternalItemId = "ep1", ExternalUserId = "one", Evidence = EvidenceKind.NativeHistory, StartedAt = fixture.Now.AddYears(-2) });
         var policy = new CleanupPolicy { IncludeNeverPlayed = false };
         Assert.IsFalse((await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1)], default)).Single().Eligible);
-        Assert.IsTrue((await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1, 1)], default)).Single().Eligible);
+        var child = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1, 1)], default)).Single();
+        Assert.IsFalse(child.Eligible);
+        Assert.AreEqual(false, child.Eligibility.AncestorPolicyEligible);
         var special = fixture.Plex.Verified[1] with { Id = Identity.For("plex", "special"), ExternalId = "special", SeasonNumber = 0, Files = [new("/movies/Harbor/special.mkv", 1000)] };
         var unknown = special with { Id = Identity.For("plex", "unknown"), ExternalId = "unknown", SeasonNumber = null, EpisodeNumber = null, ItemDeletionVerified = false, Files = [new("/movies/Harbor/unknown.mkv", 1000)] };
         await fixture.Store.WriteManyAsync(new[] { special, unknown });
         var queries = new SqliteTvHierarchyQueries(fixture.DatabasePath);
-        var seasons = await queries.ReadAsync(root, null, false, new(), policy, default);
+        var seasons = await queries.ReadAsync(root, null, false, new() { ShowBlocked = true }, policy, default);
         Assert.IsTrue(seasons.Items.Any(node => node.SeasonNumber == 0 && node.Complete));
         Assert.IsTrue(seasons.Items.Any(node => node.SeasonNumber is null && !node.Complete && !node.Candidate.Eligible));
         Assert.IsFalse(seasons.Items.Single(node => node.SeasonNumber == 1).Candidate.Eligible);

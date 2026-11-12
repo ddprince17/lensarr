@@ -42,7 +42,7 @@ internal static class ReportingTvPolicy
           FROM reporting_tv_discovery n JOIN reporting_counters c ON c.title=n.root
           WHERE n.level=0 AND ($libraries='[]' OR EXISTS(
             SELECT 1 FROM reporting_items i JOIN documents source ON source.type='SourceItem' AND source.id=i.id
-            WHERE i.title=n.root AND i.connection=c.server AND i.external=c.item
+            WHERE i.title=n.root AND i.connection=c.connection AND i.external=(SELECT json_extract(u.json,'$.externalItemId') FROM documents u WHERE u.type='UsageCounter' AND u.id=c.id)
               AND i.connection||':'||json_extract(source.json,'$.libraryId') IN (SELECT value FROM json_each($libraries))))
           GROUP BY n.id
         ), policy_root_history AS (

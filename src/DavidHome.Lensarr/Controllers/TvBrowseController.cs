@@ -109,7 +109,8 @@ public sealed class TvBrowseController(ITvBrowseQueries queries, CurrentPersonSe
             node.CanReview,
             node.CanReviewReason,
             reviewRequired = true,
-            eligible = (bool?)null,
+            eligible = node.Eligibility.PolicyEligible == false || node.Eligibility.AncestorPolicyEligible == false ? false : (bool?)null,
+            node.Eligibility,
             item = ApiResponseMapping.TitleDto(node.Metrics, false)
         }),
         page.TotalCount,
