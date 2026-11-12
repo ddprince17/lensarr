@@ -101,6 +101,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             }
             var metric = _analytics.Titles(CleanupScopes.ForMetrics(snapshot, scope), settings, now).Single();
             var candidate = Assess(metric, snapshot.Connections, snapshot.Protections, settings, policy, keeps, now, duplicates, uncertain);
+            candidate = candidate with { Eligibility = CleanupAncestorPolicies.Own(snapshot, scope, metric, _analytics, settings, policy, now) };
             result.Add(CleanupAncestorPolicies.Apply(candidate,
                 CleanupAncestorPolicies.Evaluate(snapshot, catalog, scope, _analytics, settings, policy, now, ancestorPolicies)));
         }

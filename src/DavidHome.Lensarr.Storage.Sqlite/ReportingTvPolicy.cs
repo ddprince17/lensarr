@@ -22,15 +22,21 @@ internal static class ReportingTvPolicy
 
     // These are compact current metadata and summary reads, never raw event/document snapshots.
     // Parent decisions deliberately ignore display days, person and selected-copy filters.
-    internal static string Cte => """
-        policy_source_keys AS (SELECT id,root,connection,external,library FROM reporting_tv_sources UNION SELECT * FROM reporting_tv_root_sources),
+    internal static string Cte => ForRoots("root IN (SELECT value FROM json_each($policyRoots))");
+
+    internal static string ForRoots(string predicate) =>
+        "policy_catalog AS MATERIALIZED (SELECT rowid,* FROM reporting_tv_discovery WHERE " + predicate + ")," + """
+        policy_source_keys AS (
+          SELECT id,root,connection,external,library FROM reporting_tv_sources WHERE root IN (SELECT root FROM policy_catalog)
+          UNION SELECT * FROM reporting_tv_root_sources WHERE root IN (SELECT root FROM policy_catalog)
+          UNION SELECT * FROM reporting_tv_history_sources WHERE root IN (SELECT root FROM policy_catalog)),
         policy_members AS MATERIALIZED (
-          SELECT n.id node,n.kind,s.* FROM reporting_tv_discovery n
-          JOIN reporting_tv_members m ON m.node=n.id JOIN reporting_tv_sources s ON s.id=m.source
-          WHERE ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
+          SELECT n.id node,n.kind,s.* FROM policy_catalog n
+          CROSS JOIN reporting_tv_members m CROSS JOIN reporting_tv_sources s
+          WHERE m.node=n.id AND s.id=m.source AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
           UNION ALL
-          SELECT n.id node,n.kind,s.* FROM reporting_tv_discovery n JOIN reporting_tv_sources s ON s.root=n.root
-          WHERE n.level=0 AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
+          SELECT n.id node,n.kind,s.* FROM policy_catalog n CROSS JOIN reporting_tv_sources s
+          WHERE n.level=0 AND s.root=n.root AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
         ), policy_sources AS (
           SELECT node,sum(recorded) recorded,max(last) last,sum(provider) provider,max(resume) resume,
             max(julianday(coalesce(json_extract(json,'$.sourceAddedAt'),json_extract(json,'$.firstObservedAt')))) added
@@ -40,14 +46,14 @@ internal static class ReportingTvPolicy
         ), policy_sizes AS (SELECT node,CASE WHEN count(*)=count(size) THEN sum(size) END size FROM policy_assets GROUP BY node),
         policy_root_counters AS (
           SELECT n.id node,sum(c.plays) provider,max(c.last) last,max(c.resume) resume
-          FROM reporting_tv_discovery n JOIN reporting_counters c ON c.title=n.root
+          FROM policy_catalog n JOIN reporting_counters c ON c.title=n.root
           WHERE n.level=0 AND ($libraries='[]' OR EXISTS(
             SELECT 1 FROM policy_source_keys source JOIN reporting_tv_counter_sources mapping ON mapping.connection=source.connection AND mapping.item=source.external
             WHERE source.root=n.root AND mapping.id=c.id
               AND source.library IN (SELECT value FROM json_each($libraries))))
           GROUP BY n.id
         ), policy_root_history AS (
-          SELECT n.id node,max(h.last) last FROM reporting_tv_discovery n JOIN reporting_history h ON h.title=n.root
+          SELECT n.id node,max(h.last) last FROM policy_catalog n JOIN reporting_history h ON h.title=n.root
           WHERE n.level=0 AND ($libraries='[]' OR EXISTS(
             SELECT 1 FROM policy_source_keys source WHERE source.root=n.root AND source.connection=h.server AND source.external=h.item
               AND source.library IN (SELECT value FROM json_each($libraries))))
@@ -61,7 +67,7 @@ internal static class ReportingTvPolicy
             CASE WHEN n.level=0 THEN c.provider ELSE s.provider END,
             CASE WHEN n.level=0 THEN c.resume ELSE s.resume END,
             CASE WHEN $libraries='[]' THEN n.size ELSE z.size END) aggregate_flags
-          FROM reporting_tv_discovery n LEFT JOIN policy_sources s ON s.node=n.id LEFT JOIN policy_sizes z ON z.node=n.id
+          FROM policy_catalog n LEFT JOIN policy_sources s ON s.node=n.id LEFT JOIN policy_sizes z ON z.node=n.id
           LEFT JOIN policy_root_counters c ON c.node=n.id LEFT JOIN policy_root_history h ON h.node=n.id
         ), policy_episode_assets AS (
           SELECT m.node,m.member,f.asset,max(f.size) size FROM policy_members m JOIN reporting_tv_files f ON f.source=m.id
@@ -102,7 +108,8 @@ internal static class ReportingTvPolicy
         var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, rows, ct).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, transaction,
             "WITH " + Cte + " SELECT id,own_flags FROM policy_rows WHERE id IN (SELECT value FROM json_each($keys))",
-            ("$libraries", JsonSerializer.Serialize(policy.LibraryIds)), ("$keys", JsonSerializer.Serialize(contexts.Keys)));
+            ("$libraries", JsonSerializer.Serialize(policy.LibraryIds)), ("$keys", JsonSerializer.Serialize(contexts.Keys)),
+            ("$policyRoots", JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct())));
         var flags = new Dictionary<string, CleanupPolicyFailure>();
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {

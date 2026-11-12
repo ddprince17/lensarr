@@ -54,7 +54,7 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         {
             ReportingTvPolicy.Configure(connection, policy, cursor.AsOf);
         }
-        var policyPrefix = policy is null ? "" : ReportingTvPolicy.Cte + ",";
+        var policyPrefix = policy is null ? "" : ReportingTvPolicy.ForRoots("root=$root") + ",";
         var policyFilter = policy is null || request.ShowBlocked ? "" : " AND EXISTS(SELECT 1 FROM reporting_tv_nodes catalog_node JOIN policy_rows p ON p.id=catalog_node.id " +
             "WHERE catalog_node.root=$root AND catalog_node.season=groups.season AND catalog_node.kind='" + (episodes ? "episode" : "season") + "' " +
             (episodes ? "AND catalog_node.member=groups.node " : "") + "AND " + ReportingTvPolicy.Visible("p") + ")";

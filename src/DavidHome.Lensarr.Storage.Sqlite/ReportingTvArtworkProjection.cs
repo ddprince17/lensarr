@@ -49,6 +49,11 @@ internal static partial class ReportingTvArtworkProjection
                     var reference = season ? source.SeasonPoster : source.Poster;
                     var image = season ? null : source.PosterImage;
                     var asset = Asset(source.ConnectionId, reference, image);
+                    if (asset is not null && (rootAssets.Contains(asset) || !season && source.SeasonExternalId is not null &&
+                        asset == Asset(source.ConnectionId, source.SeasonPoster, null)))
+                    {
+                        continue;
+                    }
                     var key = season ? Identity.For("season-poster", source.ConnectionId + ":" + source.SeasonExternalId) :
                         image?.Key ?? Identity.For("poster", source.Id);
                     await AddAsync(connection, transaction, root.Key, scope.Key, scope.Kind, source, key, reference, image,

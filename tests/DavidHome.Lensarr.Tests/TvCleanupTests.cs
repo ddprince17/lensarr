@@ -318,7 +318,9 @@ public sealed class TvCleanupTests
         var root = await SeedAsync(fixture);
         await fixture.Store.WriteAsync(new PlayEvent { Id = "old", ConnectionId = "plex", MediaServerConnectionId = "plex", ExternalItemId = "ep1", ExternalUserId = "one", Evidence = EvidenceKind.NativeHistory, StartedAt = fixture.Now.AddYears(-2) });
         var policy = new CleanupPolicy { IncludeNeverPlayed = false };
-        Assert.IsFalse((await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1)], default)).Single().Eligible);
+        var season = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1)], default)).Single();
+        Assert.IsFalse(season.Eligible);
+        Assert.AreEqual(false, season.Eligibility.PolicyEligible);
         var child = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1, 1)], default)).Single();
         Assert.IsFalse(child.Eligible);
         Assert.AreEqual(false, child.Eligibility.AncestorPolicyEligible);

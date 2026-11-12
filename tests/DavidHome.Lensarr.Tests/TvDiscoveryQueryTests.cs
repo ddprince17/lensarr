@@ -8,6 +8,95 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class TvDiscoveryQueryTests
 {
     [TestMethod]
+    public async Task CapturedLibraryAncestorPolicyRetainsValidatedActivityFromUnavailableEpisode()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 2, unknown: false);
+        var unavailable = seed.Episodes[0];
+        await fixture.Store.WriteAsync(new PlayEvent
+        {
+            Id = "retained-play",
+            ExternalEventId = "retained-play",
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalItemId = unavailable.ExternalId,
+            ExternalUserId = "viewer",
+            StartedAt = fixture.Now.AddDays(-1),
+            Evidence = EvidenceKind.NativeHistory
+        });
+        await fixture.Store.WriteAsync(unavailable with { Available = false });
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true, LibraryIds = ["plex:tv"] };
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var hidden = await query.ReadAsync("episodes", new(), policy, default);
+        Assert.AreEqual(0L, hidden.TotalCount);
+        var shown = await query.ReadAsync("episodes", new() { ShowBlocked = true }, policy, default);
+        Assert.AreEqual(1L, shown.TotalCount, "Only current membership is browsed, while parent policy retains validated historical evidence.");
+        Assert.AreEqual(false, shown.Items.Single().Eligibility.AncestorPolicyEligible);
+        var admission = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [shown.Items.Single().Key], default)).Single();
+        Assert.AreEqual(false, admission.Eligibility.AncestorPolicyEligible);
+        Assert.IsFalse(admission.Eligible);
+    }
+
+    [TestMethod]
+    public async Task CapturedLibraryServerAndCopyScopesIntersectBeforeCountsAndKeepRootCounters()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 3, mirrors: true, unknown: false);
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true, LibraryIds = ["plex:tv"] };
+        var wrongServer = await query.ReadAsync("episodes", new() { MediaServerId = "jf" }, policy, default);
+        Assert.AreEqual(0L, wrongServer.TotalCount);
+        var wrongCopy = await query.ReadAsync("episodes", new() { SourceItemId = seed.Episodes.First(e => e.ConnectionId == "jf").Id }, policy, default);
+        Assert.AreEqual(0L, wrongCopy.TotalCount);
+        var selected = await query.ReadAsync("episodes", new() { MediaServerId = "plex", PageSize = 1 }, policy, default);
+        Assert.AreEqual(3L, selected.TotalCount);
+        Assert.AreEqual(1, selected.Items.Single().SourceCount);
+        await fixture.Store.WriteAsync(new UsageCounter
+        {
+            Id = "series-counter",
+            ConnectionId = "plex",
+            ExternalItemId = "show-0",
+            PlayCount = 4,
+            LastPlayedAt = fixture.Now.AddDays(-1),
+            ObservedAt = fixture.Now
+        });
+        var blocked = await query.ReadAsync("episodes", new(), policy, default);
+        Assert.AreEqual(0L, blocked.TotalCount, "A parent counter on the selected library must not disappear because it has no leaf source row.");
+        var shown = await query.ReadAsync("episodes", new() { ShowBlocked = true }, policy, default);
+        Assert.IsTrue(shown.Items.All(hit => hit.Eligibility.AncestorPolicyEligible == false));
+        var legacy = await new SqliteTvBrowseQueries(fixture.DatabasePath).ReadAsync("episodes", null, new(), policy, default);
+        Assert.AreEqual(0L, legacy.TotalCount);
+        var hierarchy = await new SqliteTvHierarchyQueries(fixture.DatabasePath).ReadAsync(seed.Roots[0], 0, true, new(), policy, default);
+        Assert.AreEqual(0, hierarchy.Items.Length);
+        var cert = await new SqliteTvBrowseQueries(fixture.DatabasePath).ReviewAsync(seed.Roots[0], shown.Items[0].Key, shown.Revision, policy, default);
+        Assert.IsFalse(cert.Node.Candidate.Eligible);
+        Assert.AreEqual(false, cert.Node.Candidate.Eligibility.AncestorPolicyEligible);
+    }
+
+    [TestMethod]
+    public async Task LargePolicyPassSeasonRemainsDiscoverableWithoutCertifyingBroadAction()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 501, unknown: false);
+        await fixture.Store.WriteManyAsync(seed.Episodes.Select((leaf, index) => leaf with { SeasonNumber = 1, EpisodeNumber = index + 1 }));
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var season = (await query.ReadAsync("seasons", new(), policy, default)).Items.Single();
+        Assert.AreEqual(501, season.EpisodeCount);
+        Assert.IsFalse(season.CanReview);
+        Assert.AreEqual("selection-limit", season.CanReviewReason);
+        Assert.AreEqual(true, season.Eligibility.PolicyEligible);
+        var episodes = await query.ReadAsync("episodes", new() { PageSize = 1 }, policy, default);
+        Assert.AreEqual(501L, episodes.TotalCount);
+        Assert.IsTrue(episodes.Items.Single().CanReview);
+        Assert.AreEqual(true, episodes.Items.Single().Eligibility.AncestorPolicyEligible);
+        var cert = await new SqliteTvBrowseQueries(fixture.DatabasePath).ReviewAsync(seed.Roots[0], episodes.Items.Single().Key, episodes.Revision, policy, default);
+        Assert.AreEqual(true, cert.Node.Candidate.Eligibility.AncestorPolicyEligible);
+        Assert.IsTrue(cert.Node.Candidate.Eligible, string.Join("; ", cert.Node.Candidate.Reasons));
+        Assert.IsFalse(cert.Node.Candidate.Reasons.Any(reason => reason.Contains("200", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     public async Task GlobalNormalizedSearchReturnsExactScopesAndBoundedContext()
     {
         await using var fixture = new TestFixture();

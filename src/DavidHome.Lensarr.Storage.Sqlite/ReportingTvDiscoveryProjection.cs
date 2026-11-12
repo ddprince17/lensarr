@@ -9,7 +9,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvDiscoveryProjection
 {
     internal static Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root; DELETE FROM reporting_tv_root_sources WHERE root=$root", ct, ("$root", root));
+        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root; DELETE FROM reporting_tv_root_sources WHERE root=$root; DELETE FROM reporting_tv_history_sources WHERE root=$root", ct, ("$root", root));
 
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         SourceItem[] inventory, Connection[] connections, CancellationToken ct)
@@ -22,6 +22,11 @@ internal static class ReportingTvDiscoveryProjection
                 ("$id", source.Id), ("$root", root.Key), ("$connection", source.ConnectionId), ("$external", source.ExternalId),
                 ("$library", source.ConnectionId + ":" + source.LibraryId)).ConfigureAwait(false);
         }
+        await ReportingDb.ExecuteAsync(connection, transaction, """
+            INSERT OR REPLACE INTO reporting_tv_history_sources(id,root,connection,external,library)
+            SELECT i.id,$root,i.connection,i.external,i.connection||':'||json_extract(s.json,'$.libraryId')
+            FROM reporting_items i JOIN documents s ON s.type='SourceItem' AND s.id=i.id WHERE i.title=$root
+            """, ct, ("$root", root.Key)).ConfigureAwait(false);
         var metadata = root with
         {
             Sources = [.. root.Sources.Select(source => source with { Files = [] })],
