@@ -1,20 +1,22 @@
+import type { MediaDiscoveryView } from '../models/media-discovery-view';
 import { FeatureController } from './feature-controller';
 import { PagedListing } from './paged-listing';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { TvBrowseContext } from '../models/tv-browse-context';
 import type { TvBrowseState } from '../models/tv-browse-state';
-import type { TvBrowseRow } from '../models/tv-browse-row';
+import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
 import type { TvBrowsePage } from '../models/tv-browse-page';
 import { ApiRequestError } from '../models/api-request-error';
 import { browseTv } from '../services/tv-browse-api';
 
 /** One bounded browse cursor; it never requests cleanup proof or retains visited descendants. */
 export class TvBrowseController extends FeatureController<TvBrowseState> {
-  readonly listing: PagedListing<TvBrowseRow>;
+  readonly listing: PagedListing<MediaDiscoveryHit>;
   constructor(
     workspace: WorkspaceHost,
     private readonly context: () => TvBrowseContext,
     pageSize = 24,
+    accepted?: (page: TvBrowsePage) => void,
   ) {
     super(workspace, {
       view: 'seasons',
@@ -42,6 +44,7 @@ export class TvBrowseController extends FeatureController<TvBrowseState> {
         this.state.revision = result.revision;
         this.state.totalCount = result.totalCount;
         this.state.changed = false;
+        accepted?.(result);
       },
     );
     this.listing.state.pageSize = pageSize;
@@ -53,7 +56,9 @@ export class TvBrowseController extends FeatureController<TvBrowseState> {
       search: this.state.search,
       sort: this.state.sort,
     });
+    if (context.kind) query.set('kind', context.kind);
     if (context.titleKey) query.set('titleKey', context.titleKey);
+    if (context.showBlocked !== undefined) query.set('showBlocked', String(context.showBlocked));
     if (context.season !== undefined)
       query.set('season', context.season === null ? 'unknown' : String(context.season));
     if (context.days && !context.policy) query.set('days', context.days);
@@ -70,7 +75,7 @@ export class TvBrowseController extends FeatureController<TvBrowseState> {
     this.state.sort = sort;
     void this.load();
   }
-  async view(view: 'seasons' | 'episodes') {
+  async view(view: MediaDiscoveryView) {
     if (view === this.state.view && this.listing.state.items.length) return;
     this.state.view = view;
     this.reset();

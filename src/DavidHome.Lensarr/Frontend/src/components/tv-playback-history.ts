@@ -7,7 +7,7 @@ import { LightDomElement } from './light-dom-element';
 import { PagedListing } from '../controllers/paged-listing';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Media } from '../models/media';
-import type { TvBrowseRow } from '../models/tv-browse-row';
+import type { MediaPathContext } from '../models/media-path-context';
 import type { TvPlaybackSource } from '../models/tv-playback-source';
 import type { Person } from '../models/person';
 import type { PersonWatchActivity } from '../models/person-watch-activity';
@@ -24,8 +24,8 @@ export class TvPlaybackHistory extends LightDomElement {
     revision: { type: Number },
   };
   workspace!: WorkspaceHost;
-  root!: Media;
-  scope?: TvBrowseRow;
+  root!: Pick<Media, 'key' | 'title' | 'kind'>;
+  scope?: MediaPathContext;
   private sourceLabels: Record<string, string> = {};
   private copies?: PagedListing<TvPlaybackSource>;
   revision = 0;
@@ -53,6 +53,7 @@ export class TvPlaybackHistory extends LightDomElement {
         (page) => {
           if (!this.person && page.items.length) {
             this.person = page.items[0].id;
+            this.personName = page.items[0].name;
             void this.loadRecords();
           }
           this.requestUpdate();
@@ -128,9 +129,9 @@ export class TvPlaybackHistory extends LightDomElement {
   render() {
     const revision = ++this.renderRevision;
     return html`<section class="tv-history" aria-label="Episode playback records">
-      <h3>Playback records for ${this.scope?.item.title ?? this.root.title}</h3>
+      <h3>Playback records for ${this.scope?.title ?? this.root.title}</h3>
       <p class="cleanup-guidance">
-        ${this.source ? `Exact episode copy on ${this.sourceConnection || 'the selected server'}.` : this.scope ? 'Playback records for this exact catalog scope, across its server copies.' : 'Playback records for this series, including retained historical evidence.'}
+        ${this.source ? `Exact episode copy on ${this.sourceConnection || 'the selected server'}.` : this.scope ? 'Playback records for this exact catalog scope, across its server copies.' : 'Playback records for this title, including retained historical evidence.'}
         Unmapped episode evidence remains in series history. A qualified play is a duration
         threshold; reported progress is shown separately.
       </p>
@@ -141,13 +142,16 @@ export class TvPlaybackHistory extends LightDomElement {
             .value=${live(this.person)}
             @change=${(e: Event) => {
               this.person = (e.target as HTMLSelectElement).value;
+              this.personName =
+                this.people?.state.items.find((person) => person.id === this.person)?.name ??
+                (this.person ? this.personName : '');
               this.records?.reset();
               void this.loadRecords();
             }}
           >
-            <option value="">Choose a person</option>
-            ${this.person && !this.people?.state.items.some((person) => person.id === this.person) ? html`<option value=${this.person}>${this.personName || 'Selected person'}</option>` : nothing}
-            ${this.people?.state.items.map((person) => html`<option value=${person.id}>${person.name}</option>`)}
+            <option value="" .selected=${!this.person}>Choose a person</option>
+            ${this.person && !this.people?.state.items.some((person) => person.id === this.person) ? html`<option value=${this.person} .selected=${true}>${this.personName || 'Selected person'}</option>` : nothing}
+            ${this.people?.state.items.map((person) => html`<option value=${person.id} .selected=${person.id === this.person}>${person.name}</option>`)}
           </select></label
         >
         <label
@@ -182,9 +186,9 @@ export class TvPlaybackHistory extends LightDomElement {
                     void this.loadRecords();
                   }}
                 >
-                  <option value="">All copies in this scope</option>
-                  ${this.source && !this.copies.state.items.some((copy) => copy.sourceItemId === this.source) ? html`<option value=${this.source}>${this.sourceName || 'Selected copy'}</option>` : nothing}
-                  ${this.copies.state.items.map((copy) => html`<option value=${copy.sourceItemId}>${copy.connectionName} / ${episodeLabel(copy.seasonNumber, copy.episodeNumber)} / ${copy.title}</option>`)}
+                  <option value="" .selected=${!this.source}>All copies in this scope</option>
+                  ${this.source && !this.copies.state.items.some((copy) => copy.sourceItemId === this.source) ? html`<option value=${this.source} .selected=${true}>${this.sourceName || 'Selected copy'}</option>` : nothing}
+                  ${this.copies.state.items.map((copy) => html`<option value=${copy.sourceItemId} .selected=${copy.sourceItemId === this.source}>${copy.connectionName} / ${episodeLabel(copy.seasonNumber, copy.episodeNumber)} / ${copy.title}</option>`)}
                 </select></label
               >`
             : nothing
@@ -210,20 +214,6 @@ export class TvPlaybackHistory extends LightDomElement {
               ></listing-pagination>`
           : nothing
       }
-      <button
-        class="button small"
-        @click=${() => {
-          this.scope = undefined;
-          this.source = '';
-          this.copies?.cancel();
-          this.copies = undefined;
-          this.signature = this.root.key + ':undefined';
-          this.records?.reset();
-          void this.loadRecords();
-        }}
-      >
-        View playback records for this series
-      </button>
       <p class="cleanup-guidance">
         ${this.days ? `Last ${this.days} days` : 'All recorded history'} · each row is an imported
         playback record; repeated plays remain separate.

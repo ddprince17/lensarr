@@ -70,7 +70,7 @@ export class ListingPagination extends LightDomElement {
               .value=${live(String(s.pageSize))}
               @change=${(event: Event) => void this.listing.resize(Number((event.target as HTMLSelectElement).value))}
             >
-              ${[12, 24, 48, 96].map((size) => html`<option value=${size}>${size}</option>`)}
+              ${[12, 24, 48, 96].map((size) => html`<option value=${size} .selected=${s.pageSize === size}>${size}</option>`)}
             </select></label
           >
           <span class="listing-page">Page ${s.page}</span>

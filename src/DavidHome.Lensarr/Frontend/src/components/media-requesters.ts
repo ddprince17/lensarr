@@ -2,6 +2,7 @@ import { html, nothing, type PropertyValues } from 'lit';
 import { LightDomElement } from './light-dom-element';
 import { MediaRequestersController } from '../controllers/media-requesters-controller';
 import type { WorkspaceHost } from '../models/workspace-host';
+import type { MediaPathContext } from '../models/media-path-context';
 import type { MediaRequestSource } from '../models/media-request-source';
 import { date } from '../utils/formatting';
 import { requestContext } from '../templates/request-context';
@@ -10,8 +11,9 @@ import '../requesters.css';
 
 /** Self-contained root-title request history for Library and Cleanup media details. */
 export class MediaRequesters extends LightDomElement {
-  static properties = { titleKey: {}, revision: { state: true } };
+  static properties = { scope: { attribute: false }, titleKey: {}, revision: { state: true } };
   titleKey = '';
+  scope?: MediaPathContext;
   private revision = 0;
   private listing?: MediaRequestersController;
 
@@ -21,7 +23,7 @@ export class MediaRequesters extends LightDomElement {
   }
 
   override updated(changed: PropertyValues): void {
-    if (!changed.has('titleKey')) return;
+    if (!changed.has('titleKey') && !changed.has('scope')) return;
     this.listing?.cancel();
     this.listing = undefined;
     if (!this.titleKey) return;
@@ -31,7 +33,7 @@ export class MediaRequesters extends LightDomElement {
         ++this.revision;
       },
     } as unknown as WorkspaceHost;
-    this.listing = new MediaRequestersController(host, this.titleKey);
+    this.listing = new MediaRequestersController(host, this.titleKey, this.scope);
     void this.listing.load();
   }
 
@@ -66,10 +68,10 @@ export class MediaRequesters extends LightDomElement {
     const state = listing.state;
     return html`<section
       class="report-section requester-section"
-      aria-label="Requested by"
+      aria-label=${this.scope?.kind === 'episode' ? 'Related requests' : 'Requested by'}
       aria-busy=${state.loading}
     >
-      <h3>Requested by</h3>
+      <h3>${this.scope?.kind === 'episode' ? 'Related requests' : 'Requested by'}</h3>
       <p class="field-help">
         Retained Seerr requests, across all dates. Request status may have changed since it was last
         seen.
@@ -114,7 +116,7 @@ export class MediaRequesters extends LightDomElement {
                       </ul>`
                     : !state.loading && !state.error
                       ? html`<p class="field-help">
-                          No matching request is retained for this title. This does not mean nobody
+                          No matching request is retained for this scope. This does not mean nobody
                           requested it.
                         </p>`
                       : nothing

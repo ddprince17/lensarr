@@ -20,9 +20,12 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
   const cursorPage = (items, route) => ({ items, hasMore: false, nextCursor: null,
     pageSize: Number(new URL(route.request().url()).searchParams.get('pageSize') || 24) });
   const library = async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    await route.fulfill({ response, json: cursorPage(data.items.slice(0, 3).map(media), route) });
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ response, json: { ...data, ...cursorPage(data.items.slice(0, 3).map((row, index) => ({ ...row, title: media(row.item, index).title, displayTitle: media(row.item, index).title, item: media(row.item, index) })), route) } });
+  };
+  const overview = async route => {
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ response, json: { ...data, item: media(data.item, 0) } });
   };
   const watchers = route => route.fulfill({ json: cursorPage([name, identifier].map((value, index) => ({
     personId: `layout-viewer-${index}`, name: value, plays: 6, nativeHistoryPlays: 14,
@@ -44,14 +47,6 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
       evidence: 'detailedSession', qualified: true, watchTime: time,
     }));
     await route.fulfill({ response, json: { ...data, activity: cursorPage(items, route) } });
-  };
-  const cleanup = async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    await route.fulfill({ response, json: cursorPage(data.items.slice(0, 3).map((candidate, index) => ({
-      ...candidate, item: media(candidate.item, index),
-      warnings: ['History coverage is unconfirmed for Jellyfin across this inactivity window; eligibility uses imported playback history.', identifier],
-    })), route) });
   };
   const exceptions = route => route.fulfill({ json: cursorPage([{
     id: 'layout-preservation', name: title, prompt: `${title} ${identifier}`, itemKeys: ['layout-title'],
@@ -85,9 +80,9 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
     error: `Email delivery could not be completed. ${identifier}`,
   }], route) });
   const routes = [
-    ['**/api/v1/library?*', library], ['**/api/v1/library/*/watchers?*', watchers],
+    ['**/api/v1/tv/discover?*', library], ['**/api/v1/tv/*/scopes/*/overview?*', overview], ['**/api/v1/tv/*/scopes/*/viewers?*', watchers],
     ['**/api/v1/people/browse?*', people], ['**/api/v1/people/*/activity?*', activity],
-    ['**/api/v1/cleanup/preview?*', cleanup], ['**/api/v1/exceptions?*', exceptions],
+    ['**/api/v1/tv/discover/preview?*', library], ['**/api/v1/exceptions?*', exceptions],
     ['**/api/v1/accounts?*', accounts], ['**/api/v1/audit?*', audit], ['**/api/v1/sync?*', sync],
     ['**/api/v1/keep-requests?*', requests], ['**/api/v1/reports/deliveries?*', deliveries],
   ].map(([pattern, handler]) => [pattern, cancelSafeRoute(handler)]);
@@ -121,16 +116,16 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
   try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(origin + '/#library'); await page.reload();
-    const libraryTable = table('Media library');
-    await desktopWidths(libraryTable);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    const explanation = libraryTable.locator('details').first();
-    await explanation.locator('summary').focus(); await page.keyboard.press('Enter');
-    await expect(explanation.locator('.watch-time-estimate')).toBeVisible();
-    await expect(explanation).toContainText('Incomplete or ambiguous pairs stay unknown.');
-    await fits(libraryTable); await screenshot('responsive-library-desktop.png');
-    await libraryTable.locator('.title-cell').first().click();
+    const libraryList = page.locator('library-page .tv-row-list').first();
+    const fitsRows = async target => {
+      await expect(target.locator('.tv-browser-row').first()).toBeVisible();
+      expect(await target.evaluate(element => ({ local: element.scrollWidth - element.clientWidth, page: document.documentElement.scrollWidth - innerWidth }))).toEqual({ local: 0, page: 0 });
+    };
+    for (const width of [1440, 1280, 1024]) { await page.setViewportSize({ width, height: 1000 }); await fitsRows(libraryList); }
+    await page.setViewportSize({ width: 1440, height: 1000 }); await screenshot('responsive-library-desktop.png');
+    await libraryList.locator('.tv-title-button').first().click();
     const dialog = page.getByRole('dialog');
+    await dialog.locator('[data-evidence="viewers"] > summary').click();
     const viewers = table('Who watched');
     await fits(viewers);
     await viewers.locator('summary').first().click(); await fits(viewers);
@@ -157,9 +152,8 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.goto(origin + '/#cleanup');
-    const candidates = table('Cleanup titles');
-    await desktopWidths(candidates);
-    await candidates.locator('summary').first().click(); await fits(candidates);
+    const candidates = page.locator('cleanup-candidates .tv-row-list').first();
+    for (const width of [1440, 1280, 1024, 390, 320]) { await page.setViewportSize({ width, height: 1000 }); await fitsRows(candidates); }
     await page.setViewportSize({ width: 1440, height: 1000 }); await screenshot('responsive-cleanup-desktop.png');
     await page.getByRole('button', { name: /Keep requests/ }).click(); await desktopWidths(table('Keep requests'));
     await page.goto(origin + '/#exceptions'); await desktopWidths(table('Preservation rules'));
@@ -171,21 +165,11 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
 
     await page.goto(origin + '/#library');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(async () => {
-      const layout = await libraryTable.evaluate(element => {
-        const wrapper = element.closest('.table-wrap');
-        wrapper.scrollLeft = wrapper.scrollWidth;
-        return { scroll: wrapper.scrollLeft, page: document.documentElement.scrollWidth - innerWidth };
-      });
-      expect(layout.scroll).toBeGreaterThan(0); expect(layout.page).toBe(0);
-    }).toPass({ timeout: 3000 });
-    await libraryTable.evaluate(element => { element.closest('.table-wrap').scrollLeft = 0; });
-    await screenshot('responsive-library-mobile.png');
+    await fitsRows(libraryList); await screenshot('responsive-library-mobile.png');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-    await libraryTable.locator('summary').first().click(); await fits(libraryTable);
-    await screenshot('responsive-library-desktop-dark.png');
-    console.log('All ten table layouts fit desktop with long text; estimates expand without overflow, and mobile keeps local horizontal scrolling.');
+    await fitsRows(libraryList); await screenshot('responsive-library-desktop-dark.png');
+    console.log('Compact Library/Cleanup rows and remaining tables fit with long text; scoped viewer estimates expand without clipping.');
   } finally {
     if (await page.getByRole('dialog').isVisible()) await page.keyboard.press('Escape');
     for (const [pattern, handler] of routes) await page.unroute(pattern, handler);
