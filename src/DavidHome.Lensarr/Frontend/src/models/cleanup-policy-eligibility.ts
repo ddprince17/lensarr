@@ -1,0 +1,7 @@
+import type { CleanupPolicyIssue } from './cleanup-policy-issue';
+export interface CleanupPolicyEligibility {
+  policyEligible: boolean | null;
+  ownReasons: CleanupPolicyIssue[];
+  ancestorPolicyEligible: boolean | null;
+  ancestorReasons: CleanupPolicyIssue[];
+}

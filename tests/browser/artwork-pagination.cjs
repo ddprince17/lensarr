@@ -1,4 +1,5 @@
 const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
+const { hit } = require('./discovery-fixture.cjs');
 const cancelSafeRoute = require('./cancel-safe-route.cjs');
 
 module.exports = async function verifyArtworkPagination(page) {
@@ -34,17 +35,17 @@ module.exports = async function verifyArtworkPagination(page) {
   const library = route => {
     const q = new URL(route.request().url()).searchParams;
     const size = Number(q.get('pageSize') || 24), offset = Number(q.get('cursor') || 0);
-    return route.fulfill({ json: { items: items.slice(offset, offset + size), pageSize: size,
+    return route.fulfill({ json: { items: items.slice(offset, offset + size).map(item => hit(item)), totalCount: items.length, revision: 'images', pageSize: size,
       hasMore: offset + size < items.length, nextCursor: offset + size < items.length ? String(offset + size) : null } });
   };
   page.on('requestfailed', failed);
   await page.route('**/api/v1/artwork/pagination-*', artwork);
-  await page.route('**/api/v1/library?*', library);
+  await page.route('**/api/v1/tv/discover?*', library);
   try {
     await page.goto(origin + '/#library'); await page.reload();
-    await expect(page.locator('library-page tbody tr')).toHaveCount(24);
+    await expect(page.locator('library-page tv-browse-list > .tv-row-list > .tv-row-group')).toHaveCount(24);
     await page.getByLabel('Titles per page', { exact: true }).selectOption('96');
-    await expect(page.locator('library-page tbody tr')).toHaveCount(96);
+    await expect(page.locator('library-page tv-browse-list > .tv-row-list > .tv-row-group')).toHaveCount(96);
     const nav = page.getByRole('navigation', { name: 'Titles pages', exact: true });
     const next = nav.getByRole('button', { name: 'Next', exact: true });
     await next.scrollIntoViewIfNeeded();
@@ -52,13 +53,13 @@ module.exports = async function verifyArtworkPagination(page) {
     expect(completed).toBe(0);
     await next.focus(); await next.press('Enter');
     await expect(nav).toContainText('Page 2', { timeout: 3000 });
-    await expect(page.locator('library-page tbody tr').first()).toContainText('Paging movie 097');
+    await expect(page.locator('library-page tv-browse-list > .tv-row-list > .tv-row-group').first()).toContainText('Paging movie 097');
     await expect(next).toBeFocused();
     expect(completed).toBe(0);
     await expect.poll(() => pending.size).toBe(2);
     await next.click();
     await expect(nav).toContainText('Page 3', { timeout: 3000 });
-    await expect(page.locator('library-page tbody tr')).toHaveCount(96);
+    await expect(page.locator('library-page tv-browse-list > .tv-row-list > .tv-row-group')).toHaveCount(96);
     await expect(next).toBeDisabled();
     expect(completed).toBe(0);
     await expect.poll(() => cancelled).toBeGreaterThan(0);
@@ -73,7 +74,7 @@ module.exports = async function verifyArtworkPagination(page) {
   } finally {
     for (const entry of pending.values()) entry.release();
     await page.unroute('**/api/v1/artwork/pagination-*', artwork);
-    await page.unroute('**/api/v1/library?*', library);
+    await page.unroute('**/api/v1/tv/discover?*', library);
     page.off('requestfailed', failed);
     await page.goto(originalUrl); await page.reload();
   }

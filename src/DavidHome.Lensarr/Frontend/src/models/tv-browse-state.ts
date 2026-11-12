@@ -1,5 +1,6 @@
+import type { MediaDiscoveryView } from './media-discovery-view';
 export interface TvBrowseState {
-  view: 'seasons' | 'episodes';
+  view: MediaDiscoveryView;
   search: string;
   sort: string;
   revision: string;

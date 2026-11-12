@@ -6,7 +6,7 @@ module.exports = async function verifyMediaRequesters(page, artifactPath) {
   const origin = new URL(page.url()).origin;
   const dialog = page.getByRole('dialog');
   const section = dialog.getByRole('region', { name: 'Requested by', exact: true });
-  const pattern = '**/api/v1/library/*/requesters*';
+  const pattern = '**/api/v1/tv/*/scopes/*/requesters*';
   const date = '2026-10-01T12:00:00Z';
   let mode = 'movie';
   let calls = 0;
@@ -38,6 +38,7 @@ module.exports = async function verifyMediaRequesters(page, artifactPath) {
     const button = page.getByRole('button', { name: 'View details for ' + title, exact: true });
     await button.click();
     await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
+    await dialog.locator('[data-evidence="requests"] > summary').click();
     return button;
   };
   const close = async () => {
@@ -90,7 +91,7 @@ module.exports = async function verifyMediaRequesters(page, artifactPath) {
 
     mode = 'empty';
     await open();
-    await expect(section.getByText('No matching request is retained for this title. This does not mean nobody requested it.', { exact: true })).toBeVisible();
+    await expect(section.getByText('No matching request is retained for this scope. This does not mean nobody requested it.', { exact: true })).toBeVisible();
     await close();
     mode = 'no-ids';
     await open();
@@ -120,6 +121,7 @@ module.exports = async function verifyMediaRequesters(page, artifactPath) {
     await candidates.getByRole('checkbox', { name: 'Show ineligible titles', exact: true }).check();
     await candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true }).fill('Arrival');
     await candidates.getByRole('button', { name: 'View details for Arrival', exact: true }).click();
+    await dialog.locator('[data-evidence="requests"] > summary').click();
     await expect(section.locator('.requester-row')).toHaveCount(5);
     await close();
   } finally {

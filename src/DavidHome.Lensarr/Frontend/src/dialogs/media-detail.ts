@@ -1,144 +1,198 @@
+import '../tv-browser.css';
 import '../components/listing-pagination';
-import '../components/media-source-files';
+import '../components/media-scope-files';
 import '../components/media-requesters';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import { watchHours, watchTimeDetails } from '../templates/watch-hours';
 import type { MediaController } from '../controllers/media-controller';
-import { icon } from '../templates/icon';
-
 import { date, number, size } from '../utils/formatting';
+import { mediaArtworkSources } from '../utils/media-artwork';
+
+/** Lists own navigation. This dialog contains exactly one scope's overview and lazy evidence. */
 export class MediaDetail extends ControllerView<MediaController> {
+  private identity = '';
+  private readonly sections = new Set<string>();
+  private historyLoaded = false;
   override disconnectedCallback(): void {
     this.controller?.cancelWatchers();
     super.disconnectedCallback();
   }
-
+  private async openSection(name: string, event: Event) {
+    if (!(event.target as HTMLElement).isConnected) return;
+    const opened = (event.target as HTMLDetailsElement).open;
+    if (!opened) this.sections.delete(name);
+    else this.sections.add(name);
+    if (opened && name === 'viewers') void this.controller.retryWatchers();
+    if (opened && name === 'history') {
+      await import('../components/tv-playback-history');
+      this.historyLoaded = true;
+    }
+    this.requestUpdate();
+  }
+  private async personHistory(id: string, name: string) {
+    this.sections.add('history');
+    await import('../components/tv-playback-history');
+    this.historyLoaded = true;
+    this.requestUpdate();
+    await this.updateComplete;
+    this.querySelector<import('../components/tv-playback-history').TvPlaybackHistory>(
+      'tv-playback-history',
+    )?.selectPerson(id, name);
+    this.querySelector<HTMLElement>('[data-evidence="history"] > summary')?.focus();
+  }
   render() {
-    const m = this.controller.state.detailMedia!;
-    return html`<div class="media-detail-heading">
+    const state = this.controller.state,
+      scope = state.detailScope;
+    if (!scope) return nothing;
+    const identity = scope.rootKey + ':' + scope.key;
+    if (identity !== this.identity) {
+      this.identity = identity;
+      this.sections.clear();
+    }
+    const overview = state.overview,
+      item = overview?.item;
+    return html`<article class="media-scope-overview" aria-busy=${state.overviewLoading}>
+      <nav class="scope-breadcrumbs" aria-label="Media parents">
+        ${overview?.parents.map((parent) => html`<button class="button small" @click=${() => void this.controller.showScope(parent)}>${parent.title}</button>`)}
+      </nav>
+      <div class="media-detail-heading">
+        <lens-poster
+          title=${scope.title}
+          .sources=${mediaArtworkSources(state.detailArtwork ?? undefined)}
+          placeholder="none"
+          ?landscape=${scope.kind === 'episode'}
+        ></lens-poster>
         <div>
-          <lens-poster title=${m.title} .src=${m.posterUrl ?? ''}></lens-poster>
-        </div>
-        <div>
-          <div class="eyebrow">
-            ${m.kind === 'movie' ? 'Movie' : 'TV series'} · ${m.year ?? 'Year unknown'}
-          </div>
-          <h2 class="mb-3">${m.title}</h2>
-          <div class="chips">
-            ${m.genres.map((g) => html`<span class="tag">${g}</span>`)}${m.ratings.map((g) => html`<span class="tag">${g}</span>`)}
-          </div>
-          <div class="text-xs muted">
-            ${number(m.recordedPlays)} recorded plays · ${watchHours(m.watchHours, m.watchTime)}
-            watch hours · ${number(m.uniqueViewers)} viewers
-          </div>
-          ${watchTimeDetails(m.watchTime)}
-          <div class="text-xs muted mt-2">
-            ${number(m.plays)} qualified plays · ${number(m.nativeHistoryPlays)} native history
-            records${m.providerPlayCount != null ? ` · ${m.providerPlayCount} provider counter` : ''}
-          </div>
+          <p class="scope-kind">
+            ${scope.kind === 'movie' ? 'Movie overview' : scope.kind === 'series' ? 'Complete series overview' : scope.kind === 'season' ? 'Season overview' : 'Episode overview'}
+          </p>
+          <h2 tabindex="-1">${scope.title}</h2>
+          ${
+            item
+              ? html`<div class="chips">
+                    ${item.genres.map((text) => html`<span class="tag">${text}</span>`)}${item.ratings.map((text) => html`<span class="tag">${text}</span>`)}
+                  </div>
+                  <p>
+                    ${number(item.recordedPlays)} recorded plays /
+                    ${watchHours(item.watchHours, item.watchTime)} watch hours /
+                    ${number(item.uniqueViewers)} viewers
+                  </p>
+                  ${watchTimeDetails(item.watchTime)}
+                  <p class="text-xs">
+                    ${number(item.plays)} qualified plays / ${number(item.nativeHistoryPlays)}
+                    native history
+                    records${item.providerPlayCount != null ? ` / ${item.providerPlayCount} provider counter` : ''}
+                  </p>`
+              : nothing
+          }
         </div>
       </div>
-      ${m.kind === 'series' ? html`<tv-hierarchy .workspace=${this.workspace} .root=${m} .scope=${this.controller.state.detailScope} .revision=${this.revision}></tv-hierarchy>` : nothing}
-      <div class="report-section">
-        <div class="form-grid">
-          <div class="field">
-            <label>First available (source-reported)</label
-            ><span class="text-xs">${date(m.firstAvailableAt)}</span>
-          </div>
-          <div class="field">
-            <label>First observed by this app</label
-            ><span class="text-xs">${date(m.firstObservedAt)}</span>
-          </div>
-          <div class="field">
-            <label>Last recorded activity</label
-            ><span class="text-xs">${date(m.lastPlayedAt)}</span>
-          </div>
-          <div class="field">
-            <label>Estimated unique file size</label
-            ><span class="text-xs">${size(m.estimatedBytes)}</span>
-          </div>
-        </div>
-      </div>
+      ${state.overviewLoading ? html`<p role="status">Loading this ${scope.kind} overview…</p>` : nothing}
       ${
-        this.workspace.admin
-          ? html`<section
-                class="report-section"
+        state.overviewError
+          ? html`<div role="alert">
+              <p>${state.overviewError}</p>
+              <button class="button" @click=${() => void this.controller.retryOverview()}>
+                Retry overview
+              </button>
+            </div>`
+          : nothing
+      }
+      ${
+        item && overview
+          ? html`<div class="report-section form-grid">
+                <div class="field">
+                  <label>First available (source-reported)</label
+                  ><span>${date(item.firstAvailableAt)}</span>
+                </div>
+                <div class="field">
+                  <label>First observed by this app</label
+                  ><span>${date(item.firstObservedAt)}</span>
+                </div>
+                <div class="field">
+                  <label>Last recorded activity</label><span>${date(item.lastPlayedAt)}</span>
+                </div>
+                <div class="field">
+                  <label>Estimated unique file size</label><span>${size(item.estimatedBytes)}</span>
+                </div>
+              </div>
+              ${
+        this.workspace.admin && overview.capabilities.viewers
+          ? html`<details
+              class="scope-evidence"
+              data-evidence="viewers"
+              .open=${this.sections.has('viewers')}
+              @toggle=${(e: Event) => void this.openSection('viewers', e)}
+            >
+              <summary>Who watched</summary>
+              ${
+          this.sections.has('viewers')
+            ? html`<section
                 aria-label="Viewer activity"
                 aria-busy=${this.controller.listing.state.loading}
               >
-                <h3>Who watched</h3>
-                ${
-                  this.controller.listing.state.loading
-                    ? html`<p class="field-help flex items-center gap-2" role="status">
-                        <span class="spinner sync-spinner"></span>Loading viewer activity…
-                      </p>`
-                    : this.controller.listing.state.error
-                      ? nothing
-                      : this.controller.listing.state.items.length
-                        ? html`<div class="table-wrap">
-                            <table class="viewer-table" aria-label="Who watched">
-                              <thead>
-                                <tr>
-                                  <th>Person</th>
-                                  <th>Recorded plays</th>
-                                  <th>Evidence</th>
-                                  <th>Hours</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                ${this.controller.listing.state.items.map(
-                                  (w) =>
-                                    html`<tr>
-                                      <td>
-                                        ${m.kind === 'series' ? html`<button class="button small" aria-label=${`View episodes watched by ${w.name}`} @click=${() => void this.querySelector<import('../components/tv-hierarchy').TvHierarchy>('tv-hierarchy')?.viewPerson(w.id, w.name)}>${w.name}</button>` : w.name}
-                                      </td>
-                                      <td>${number(w.recordedPlays)}</td>
-                                      <td>
-                                        ${w.plays} qualified · ${w.nativeHistoryPlays}
-                                        native${w.providerPlayCount != null ? ` · ${w.providerPlayCount} counter` : ''}
-                                      </td>
-                                      <td>
-                                        ${watchHours(w.watchHours, w.watchTime)}${watchTimeDetails(w.watchTime, true)}
-                                      </td>
-                                    </tr>`,
-                                )}
-                              </tbody>
-                            </table>
-                          </div>`
-                        : html`<div class="field-help">
-                            No linked viewer activity in this reporting period.
-                          </div>`
-                }
+                ${this.controller.listing.state.loading ? html`<p role="status">Loading viewer activity…</p>` : nothing}
+                <ul class="scope-viewers">
+                  ${state.watchers.map((w) => html`<li><button class="button small" ?disabled=${!overview.capabilities.history} @click=${() => void this.personHistory(w.id, w.name)}>${w.name}</button><span>${number(w.recordedPlays)} recorded plays / ${watchHours(w.watchHours, w.watchTime)} hours</span>${watchTimeDetails(w.watchTime, true)}</li>`)}
+                </ul>
+                ${!this.controller.listing.state.loading && !this.controller.listing.state.error && !state.watchers.length ? html`<p>No linked viewer activity in this reporting period.</p>` : nothing}
                 <listing-pagination
                   label="Viewers"
                   .listing=${this.controller.listing}
                   .revision=${this.revision}
                 ></listing-pagination>
-              </section>
-              <media-requesters .titleKey=${m.key}></media-requesters>
-              <div class="report-section">
-                <h3>Catalog sources</h3>
-                ${m.sources.map(
-                  (s) =>
-                    html`<media-source-files
-                      .workspace=${this.workspace}
-                      .titleKey=${m.key}
-                      .source=${s}
-                    ></media-source-files>`,
-                )}
-                <div class="field-help">
-                  ${m.sharedAssetsVerified ? 'Physical file identities are verified under the configured mappings.' : 'Shared file identity needs review before cleanup.'}
-                </div>
-                <button
-                  class="button mt-4"
-                  @click=${() => this.controller.preservation.preserveItem(m)}
-                >
-                  ${icon('shield')}Preserve this title
-                </button>
-              </div>`
+              </section>`
+            : nothing
+        }
+            </details>`
           : nothing
-      }`;
+      }
+              ${
+        overview.capabilities.history
+          ? html`<details
+              class="scope-evidence"
+              data-evidence="history"
+              .open=${this.sections.has('history')}
+              @toggle=${(e: Event) => void this.openSection('history', e)}
+            >
+              <summary>Viewing history</summary>
+              ${this.sections.has('history') && this.historyLoaded ? html`<tv-playback-history .workspace=${this.workspace} .root=${state.detailRoot} .scope=${scope.kind === 'series' || scope.kind === 'movie' ? undefined : scope} .revision=${this.revision}></tv-playback-history>` : nothing}
+            </details>`
+          : nothing
+      }
+              ${
+        this.workspace.admin && overview.capabilities.files
+          ? html`<details
+              class="scope-evidence"
+              data-evidence="files"
+              .open=${this.sections.has('files')}
+              @toggle=${(e: Event) => void this.openSection('files', e)}
+            >
+              <summary>Files</summary>
+              ${this.sections.has('files') ? html`<media-scope-files .scope=${scope}></media-scope-files>` : nothing}
+            </details>`
+          : nothing
+      }
+              ${
+        this.workspace.admin && overview.capabilities.relatedRequests
+          ? html`<details
+              class="scope-evidence"
+              data-evidence="requests"
+              .open=${this.sections.has('requests')}
+              @toggle=${(e: Event) => void this.openSection('requests', e)}
+            >
+              <summary>
+                ${scope.kind === 'episode' ? 'Related requests' : 'Retained requests'}
+              </summary>
+              ${this.sections.has('requests') ? html`<media-requesters .titleKey=${scope.rootKey} .scope=${scope}></media-requesters>` : nothing}
+            </details>`
+          : nothing
+      }
+              ${this.workspace.admin && overview.capabilities.preserve && (scope.kind === 'movie' || scope.kind === 'series') ? html`<div class="report-section"><button class="button" @click=${() => this.controller.preservation.preserveItem(item)}>Preserve this title</button></div>` : nothing}`
+          : nothing
+      }
+    </article>`;
   }
 }
 customElements.define('media-detail', MediaDetail);

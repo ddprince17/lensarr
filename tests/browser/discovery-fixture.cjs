@@ -1,0 +1,6 @@
+// Browser-only summary fixtures; membership/operation proof is never synthesized here.
+const policy = eligible => ({ policyEligible: eligible, ancestorPolicyEligible: null, ownReasons: [], ancestorReasons: [] });
+const artwork = item => ({ hasDistinctOwn: !!item.posterUrl, candidates: item.posterUrl ? [{ url: item.posterUrl, key: item.key, assetIdentity: item.key, originScopeKey: item.key, kind: item.kind, isInherited: false }] : [] });
+const hit = (item, eligible = null, reasons = []) => ({ key: item.key, kind: item.kind, rootKey: item.key, seasonNumber: null, episodeNumber: null, title: item.title, displayTitle: item.title, root: item, item, path: [], artwork: artwork(item), eligibility: { ...policy(eligible), ownReasons: reasons.map(message => ({ code: 'preserved', message, scopeKey: item.key, kind: item.kind, title: item.title })) }, canReview: true, canReviewReason: null, episodeCount: 0, sourceCount: item.sources.length });
+const overview = item => ({ scope: { key: item.key, rootKey: item.key, kind: item.kind, title: item.title, seasonNumber: null, episodeNumber: null }, item, parents: [], artwork: artwork(item), capabilities: { viewers: true, history: item.kind === 'series', files: true, relatedRequests: true, preserve: true, keep: false } });
+module.exports = { hit, overview, artwork };

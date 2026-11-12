@@ -1,3 +1,5 @@
+import type { MediaPathContext } from '../models/media-path-context';
+import { mediaScopeRoute } from '../services/media-overview-api';
 import type { MediaRequester } from '../models/media-requester';
 import type { MediaRequesterReport } from '../models/media-requester-report';
 import type { WorkspaceHost } from '../models/workspace-host';
@@ -8,12 +10,12 @@ import { PagedListing } from './paged-listing';
 export class MediaRequestersController extends PagedListing<MediaRequester> {
   report?: MediaRequesterReport;
 
-  constructor(host: WorkspaceHost, titleKey: string) {
+  constructor(host: WorkspaceHost, titleKey: string, scope?: MediaPathContext) {
     super(
       host,
       async (query, signal) => {
         const report = await api<MediaRequesterReport>(
-          `/library/${encodeURIComponent(titleKey)}/requesters?${query}`,
+          `${scope ? mediaScopeRoute(scope) : `/library/${encodeURIComponent(titleKey)}`}/requesters?${query}`,
           'GET',
           undefined,
           signal,

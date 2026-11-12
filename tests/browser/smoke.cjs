@@ -40,8 +40,8 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByRole('heading', { name: 'Every title, in focus' })).toBeVisible();
   await verifySearchSpacing(page, artifactPath);
   await page.getByLabel('Search library', { exact: true }).fill('Arrival');
-  await expect(page.getByRole('button', { name: /Arrival/ }).first()).toBeVisible();
-  const mediaButton = page.getByRole('button', { name: /Arrival/ }).first();
+  await expect(page.getByRole('button', { name: 'View details for Arrival', exact: true }).first()).toBeVisible();
+  const mediaButton = page.getByRole('button', { name: 'View details for Arrival', exact: true }).first();
   await mediaButton.click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByText('First observed by this app', { exact: true })).toBeVisible();
@@ -89,7 +89,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByRole('heading', { name: 'Make room, thoughtfully' })).toBeVisible();
   await verifyCleanupCandidates(page, artifactPath);
   await verifyCleanupWorkflow(page, artifactPath);
-  await page.getByRole('checkbox', { name: 'Select eligible titles on this page', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Check and select whole titles on this page', exact: true }).check();
   await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Prepare notices', exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Prepare notices', exact: true }).first().click();

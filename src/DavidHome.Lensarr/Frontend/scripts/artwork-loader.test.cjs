@@ -213,3 +213,105 @@ test('HTTP and decoding failures retain fallback, and disconnection aborts pendi
     console.warn = originalWarning;
   }
 });
+
+test('scope artwork falls through own and season failures without losing authenticated loading', async () => {
+  const originalFetch = global.fetch,
+    originalWarning = console.warn;
+  const calls = [],
+    warnings = [];
+  global.fetch = async (source, options) => {
+    calls.push({ source, options });
+    return source === 'series'
+      ? { ok: true, blob: async () => new Blob(['series']) }
+      : { ok: false, status: 404 };
+  };
+  console.warn = (...args) => warnings.push(args);
+  const box = {};
+  let controller;
+  const host = {
+    addController() {},
+    querySelector: () => box,
+    requestUpdate() {
+      queueMicrotask(() => {
+        controller.hostUpdate();
+        controller.hostUpdated();
+      });
+    },
+  };
+  controller = new ArtworkController(
+    host,
+    () => ['episode', 'episode', 'season', 'series'],
+    '.poster',
+  );
+  try {
+    controller.hostUpdate();
+    controller.hostUpdated();
+    for (let i = 0; i < 6; i++) await settle();
+    assert.deepEqual(
+      calls.map((call) => call.source),
+      ['episode', 'season', 'series'],
+    );
+    assert.ok(
+      calls.every(
+        (call) => call.options.credentials === 'same-origin' && call.options.priority === 'low',
+      ),
+    );
+    assert.match(controller.url, /^blob:/);
+    assert.equal(controller.failed, false);
+    assert.equal(warnings.length, 0);
+    controller.hostDisconnected();
+    await settle();
+    assert.equal(calls.length, 3, 'queued renders cannot reload disconnected private artwork');
+  } finally {
+    controller.hostDisconnected();
+    await settle();
+    global.fetch = originalFetch;
+    console.warn = originalWarning;
+  }
+});
+
+test('scope artwork stops at six unique candidates and never loops after all fail', async () => {
+  const originalFetch = global.fetch,
+    originalWarning = console.warn;
+  const calls = [],
+    warnings = [];
+  global.fetch = async (source) => {
+    calls.push(source);
+    return { ok: false, status: 404 };
+  };
+  console.warn = (...args) => warnings.push(args);
+  const box = {};
+  let controller;
+  const host = {
+    addController() {},
+    querySelector: () => box,
+    requestUpdate() {
+      queueMicrotask(() => {
+        controller.hostUpdate();
+        controller.hostUpdated();
+      });
+    },
+  };
+  controller = new ArtworkController(
+    host,
+    () => Array.from({ length: 10 }, (_, i) => 'candidate-' + i),
+    '.poster',
+  );
+  try {
+    controller.hostUpdate();
+    controller.hostUpdated();
+    for (let i = 0; i < 12; i++) await settle();
+    assert.equal(calls.length, 6);
+    assert.equal(new Set(calls).size, 6);
+    assert.equal(controller.failed, true);
+    assert.equal(warnings.length, 1);
+    controller.hostUpdated();
+    await settle();
+    assert.equal(calls.length, 6);
+  } finally {
+    controller.hostDisconnected();
+    await settle();
+    global.fetch = originalFetch;
+    console.warn = originalWarning;
+  }
+});

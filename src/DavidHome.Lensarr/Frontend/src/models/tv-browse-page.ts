@@ -1,8 +1,8 @@
 import type { CursorPage } from './cursor-page';
-import type { TvBrowseRow } from './tv-browse-row';
+import type { MediaDiscoveryHit } from './media-discovery-hit';
 
 /** Totals describe matching metadata, never eligibility. */
-export interface TvBrowsePage extends CursorPage<TvBrowseRow> {
+export interface TvBrowsePage extends CursorPage<MediaDiscoveryHit> {
   totalCount: number;
   revision: string;
 }

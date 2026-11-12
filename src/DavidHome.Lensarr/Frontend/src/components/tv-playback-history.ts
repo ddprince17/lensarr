@@ -7,7 +7,7 @@ import { LightDomElement } from './light-dom-element';
 import { PagedListing } from '../controllers/paged-listing';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { Media } from '../models/media';
-import type { TvBrowseRow } from '../models/tv-browse-row';
+import type { MediaPathContext } from '../models/media-path-context';
 import type { TvPlaybackSource } from '../models/tv-playback-source';
 import type { Person } from '../models/person';
 import type { PersonWatchActivity } from '../models/person-watch-activity';
@@ -24,8 +24,8 @@ export class TvPlaybackHistory extends LightDomElement {
     revision: { type: Number },
   };
   workspace!: WorkspaceHost;
-  root!: Media;
-  scope?: TvBrowseRow;
+  root!: Pick<Media, 'key' | 'title' | 'kind'>;
+  scope?: MediaPathContext;
   private sourceLabels: Record<string, string> = {};
   private copies?: PagedListing<TvPlaybackSource>;
   revision = 0;
@@ -128,9 +128,9 @@ export class TvPlaybackHistory extends LightDomElement {
   render() {
     const revision = ++this.renderRevision;
     return html`<section class="tv-history" aria-label="Episode playback records">
-      <h3>Playback records for ${this.scope?.item.title ?? this.root.title}</h3>
+      <h3>Playback records for ${this.scope?.title ?? this.root.title}</h3>
       <p class="cleanup-guidance">
-        ${this.source ? `Exact episode copy on ${this.sourceConnection || 'the selected server'}.` : this.scope ? 'Playback records for this exact catalog scope, across its server copies.' : 'Playback records for this series, including retained historical evidence.'}
+        ${this.source ? `Exact episode copy on ${this.sourceConnection || 'the selected server'}.` : this.scope ? 'Playback records for this exact catalog scope, across its server copies.' : 'Playback records for this title, including retained historical evidence.'}
         Unmapped episode evidence remains in series history. A qualified play is a duration
         threshold; reported progress is shown separately.
       </p>
@@ -210,20 +210,6 @@ export class TvPlaybackHistory extends LightDomElement {
               ></listing-pagination>`
           : nothing
       }
-      <button
-        class="button small"
-        @click=${() => {
-          this.scope = undefined;
-          this.source = '';
-          this.copies?.cancel();
-          this.copies = undefined;
-          this.signature = this.root.key + ':undefined';
-          this.records?.reset();
-          void this.loadRecords();
-        }}
-      >
-        View playback records for this series
-      </button>
       <p class="cleanup-guidance">
         ${this.days ? `Last ${this.days} days` : 'All recorded history'} · each row is an imported
         playback record; repeated plays remain separate.
