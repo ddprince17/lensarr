@@ -22,6 +22,10 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
         [EnumeratorCancellation] CancellationToken ct)
     {
         var itemTypes = JellyfinMediaTypes.Filter(kinds);
+        if (userId is null && kinds.Contains(MediaKind.Series))
+        {
+            itemTypes += ",Season";
+        }
         if (itemTypes.Length == 0)
         {
             yield break;

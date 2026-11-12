@@ -19,13 +19,24 @@ public sealed class TvScopeQueryTests
         await fixture.Store.WriteAsync(new ExternalUser { Id = "account", ConnectionId = "plex", ExternalId = "user", PersonId = "viewer" });
         await fixture.Store.WriteAsync(new PlayEvent
         {
-            Id = "last-episode-play", ExternalEventId = "last-episode-play", ConnectionId = "plex", MediaServerConnectionId = "plex",
-            ExternalItemId = leaves[^1].ExternalId, ExternalUserId = "user", StartedAt = fixture.Now.AddDays(-3),
-            ActiveSeconds = 1800, Evidence = EvidenceKind.DetailedSession
+            Id = "last-episode-play",
+            ExternalEventId = "last-episode-play",
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalItemId = leaves[^1].ExternalId,
+            ExternalUserId = "user",
+            StartedAt = fixture.Now.AddDays(-3),
+            ActiveSeconds = 1800,
+            Evidence = EvidenceKind.DetailedSession
         });
         await fixture.Store.WriteAsync(new UsageCounter
         {
-            Id = "root-counter", ConnectionId = "plex", ExternalItemId = "show-0", ExternalUserId = "user", PlayCount = 99, ObservedAt = fixture.Now
+            Id = "root-counter",
+            ConnectionId = "plex",
+            ExternalItemId = "show-0",
+            ExternalUserId = "user",
+            PlayCount = 99,
+            ObservedAt = fixture.Now
         });
         var query = new SqliteTvScopeQueries(fixture.DatabasePath);
         var root = seed.Roots[0];
@@ -42,6 +53,9 @@ public sealed class TvScopeQueryTests
         Assert.AreEqual(1, last.Item.Plays);
         var first = await query.OverviewAsync(root, CleanupScopes.Key(root, 1, 1), new(), default);
         Assert.AreEqual(0, first.Item.Plays);
+        var copy = await query.OverviewAsync(root, season, new() { SourceItemId = leaves[0].Id }, default);
+        Assert.AreEqual(1, copy.Item.Item.EpisodeCount);
+        Assert.AreEqual(1000L, copy.Item.Item.EstimatedBytes);
         var viewers = await query.ViewersAsync(root, season, new(), default);
         Assert.AreEqual("viewer", viewers.Items.Single().Id);
         Assert.AreEqual(1, viewers.Items.Single().Plays);
@@ -77,12 +91,22 @@ public sealed class TvScopeQueryTests
         await fixture.Store.WriteAsync(fixture.Connection("seerr", ProviderKind.Seerr));
         await fixture.Store.WriteManyAsync(Enumerable.Range(0, 30).Select(i => new MediaRequest
         {
-            Id = "request-" + i, ConnectionId = "seerr", ExternalId = i.ToString(), Kind = MediaKind.Series,
-            TvdbId = "0", Seasons = i < 27 ? [2] : [0, 1], RequestedAt = fixture.Now.AddDays(-i)
+            Id = "request-" + i,
+            ConnectionId = "seerr",
+            ExternalId = i.ToString(),
+            Kind = MediaKind.Series,
+            TvdbId = "0",
+            Seasons = i < 27 ? [2] : [0, 1],
+            RequestedAt = fixture.Now.AddDays(-i)
         }));
         await fixture.Store.WriteAsync(new MediaRequest
         {
-            Id = "unknown", ConnectionId = "seerr", Kind = MediaKind.Series, TvdbId = "0", Seasons = [], RequestedAt = fixture.Now
+            Id = "unknown",
+            ConnectionId = "seerr",
+            Kind = MediaKind.Series,
+            TvdbId = "0",
+            Seasons = [],
+            RequestedAt = fixture.Now
         });
         var query = new SqliteMediaRequesterQueries(fixture.DatabasePath);
         var page = await query.ReadScopeAsync(seed.Roots[0], CleanupScopes.Key(seed.Roots[0], 1, 3), new() { PageSize = 2 }, default);

@@ -9,15 +9,25 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvDiscoveryProjection
 {
     internal static Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root", ct, ("$root", root));
+        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root; DELETE FROM reporting_tv_root_sources WHERE root=$root", ct, ("$root", root));
 
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         SourceItem[] inventory, Connection[] connections, CancellationToken ct)
     {
         await RemoveAsync(connection, transaction, root.Key, ct).ConfigureAwait(false);
+        foreach (var source in root.Sources)
+        {
+            await ReportingDb.ExecuteAsync(connection, transaction,
+                "INSERT OR REPLACE INTO reporting_tv_root_sources(id,root,connection,external,library) VALUES($id,$root,$connection,$external,$library)", ct,
+                ("$id", source.Id), ("$root", root.Key), ("$connection", source.ConnectionId), ("$external", source.ExternalId),
+                ("$library", source.ConnectionId + ":" + source.LibraryId)).ConfigureAwait(false);
+        }
         var metadata = root with
         {
-            Sources = [.. root.Sources.Select(source => source with { Files = [] })], Leaves = [], AssetKeys = [], FileReferenceKeys = []
+            Sources = [.. root.Sources.Select(source => source with { Files = [] })],
+            Leaves = [],
+            AssetKeys = [],
+            FileReferenceKeys = []
         };
         if (root.Kind == MediaKind.Movie)
         {
@@ -60,6 +70,7 @@ internal static class ReportingTvDiscoveryProjection
                 await AddAsync(connection, transaction, root, node.Item, parent, node.Kind, node.Episodes, node.Copies, node.Known, ct).ConfigureAwait(false);
             }
         }
+        await ReportingTvArtworkProjection.RefreshAsync(connection, transaction, root, ct).ConfigureAwait(false);
     }
 
     private static Task AddAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root, CatalogTitle item,
@@ -133,6 +144,11 @@ internal static class ReportingTvDiscoveryProjection
 
     internal static Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct) =>
         ReportingDb.ExecuteAsync(connection, transaction, """
+            DELETE FROM reporting_tv_counter_sources WHERE $roots IS NULL OR title IN (SELECT value FROM json_each($roots));
+            INSERT OR REPLACE INTO reporting_tv_counter_sources(id,connection,item,title)
+            SELECT c.id,c.connection,json_extract(d.json,'$.externalItemId'),c.title FROM reporting_counters c
+            JOIN documents d ON d.type='UsageCounter' AND d.id=c.id
+            WHERE $roots IS NULL OR c.title IN (SELECT value FROM json_each($roots));
             UPDATE reporting_tv_discovery AS d SET
               recorded=CASE WHEN level=0 THEN coalesce((SELECT sum(t.title_plays)+sum(t.native) FROM reporting_totals t WHERE t.title=d.id),0)
                 ELSE coalesce((SELECT n.recorded FROM reporting_tv_nodes n WHERE n.id=d.id),0) END,

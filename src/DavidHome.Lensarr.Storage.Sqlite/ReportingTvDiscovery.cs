@@ -73,17 +73,30 @@ internal static class ReportingTvDiscovery
         var rootMetrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, rootRows, request with { SourceItemId = null }, policy, cursor, ct).ConfigureAwait(false);
         var eligibility = await ReportingTvPolicy.ReadAsync(connection, transaction, page.Items, policy, cursor.AsOf, ct).ConfigureAwait(false);
         var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
+        var counts = await ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct).ConfigureAwait(false);
         var hits = page.Items.Select(row =>
         {
-            var reason = row.Key == row.Root ? null : !row.Known ? "numbering-unavailable" :
-                row.SourceCount > CleanupScopes.EpisodeLimit || row.EpisodeCount > CleanupScopes.EpisodeLimit ? "selection-limit" : null;
+            var count = counts[row.Key];
+            var reason = row.Key == row.Root ? null : !count.Known ? "numbering-unavailable" :
+                count.Sources > CleanupScopes.EpisodeLimit || count.Episodes > CleanupScopes.EpisodeLimit ? "selection-limit" : null;
             return new TvDiscoveryHit
             {
-                Key = row.Key, Kind = row.Kind, RootKey = row.Root, SeasonNumber = row.Item.SeasonNumber, EpisodeNumber = row.Item.EpisodeNumber,
-                Title = row.Item.Title, DisplayTitle = row.DisplayTitle, Item = metrics[row.Key], Root = rootMetrics[row.Root],
-                Path = ReportingTvScopeMetadata.Parents(row, contexts), Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
-                Eligibility = eligibility[row.Key], CanReview = reason is null, CanReviewReason = reason,
-                EpisodeCount = row.EpisodeCount, SourceCount = row.SourceCount
+                Key = row.Key,
+                Kind = row.Kind,
+                RootKey = row.Root,
+                SeasonNumber = row.Item.SeasonNumber,
+                EpisodeNumber = row.Item.EpisodeNumber,
+                Title = row.Item.Title,
+                DisplayTitle = row.DisplayTitle,
+                Item = metrics[row.Key],
+                Root = rootMetrics[row.Root],
+                Path = ReportingTvScopeMetadata.Parents(row, contexts),
+                Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
+                Eligibility = eligibility[row.Key],
+                CanReview = reason is null,
+                CanReviewReason = reason,
+                EpisodeCount = row.EpisodeCount,
+                SourceCount = row.SourceCount
             };
         }).ToArray();
         return new(hits, page.HasMore, ReportingTvCursor.Encode(page.NextCursor, revision), page.PageSize, total, revision);

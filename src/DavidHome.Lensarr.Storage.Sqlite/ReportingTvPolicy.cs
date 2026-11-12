@@ -23,6 +23,7 @@ internal static class ReportingTvPolicy
     // These are compact current metadata and summary reads, never raw event/document snapshots.
     // Parent decisions deliberately ignore display days, person and selected-copy filters.
     internal static string Cte => """
+        policy_source_keys AS (SELECT id,root,connection,external,library FROM reporting_tv_sources UNION SELECT * FROM reporting_tv_root_sources),
         policy_members AS MATERIALIZED (
           SELECT n.id node,n.kind,s.* FROM reporting_tv_discovery n
           JOIN reporting_tv_members m ON m.node=n.id JOIN reporting_tv_sources s ON s.id=m.source
@@ -41,16 +42,15 @@ internal static class ReportingTvPolicy
           SELECT n.id node,sum(c.plays) provider,max(c.last) last,max(c.resume) resume
           FROM reporting_tv_discovery n JOIN reporting_counters c ON c.title=n.root
           WHERE n.level=0 AND ($libraries='[]' OR EXISTS(
-            SELECT 1 FROM reporting_items i JOIN documents source ON source.type='SourceItem' AND source.id=i.id
-            WHERE i.title=n.root AND i.connection=c.connection AND i.external=(SELECT json_extract(u.json,'$.externalItemId') FROM documents u WHERE u.type='UsageCounter' AND u.id=c.id)
-              AND i.connection||':'||json_extract(source.json,'$.libraryId') IN (SELECT value FROM json_each($libraries))))
+            SELECT 1 FROM policy_source_keys source JOIN reporting_tv_counter_sources mapping ON mapping.connection=source.connection AND mapping.item=source.external
+            WHERE source.root=n.root AND mapping.id=c.id
+              AND source.library IN (SELECT value FROM json_each($libraries))))
           GROUP BY n.id
         ), policy_root_history AS (
           SELECT n.id node,max(h.last) last FROM reporting_tv_discovery n JOIN reporting_history h ON h.title=n.root
           WHERE n.level=0 AND ($libraries='[]' OR EXISTS(
-            SELECT 1 FROM reporting_items i JOIN documents source ON source.type='SourceItem' AND source.id=i.id
-            WHERE i.title=n.root AND i.connection=h.server AND i.external=h.item
-              AND i.connection||':'||json_extract(source.json,'$.libraryId') IN (SELECT value FROM json_each($libraries))))
+            SELECT 1 FROM policy_source_keys source WHERE source.root=n.root AND source.connection=h.server AND source.external=h.item
+              AND source.library IN (SELECT value FROM json_each($libraries))))
           GROUP BY n.id
         ), policy_facts AS MATERIALIZED (
           SELECT n.rowid rowid,n.*,tv_policy(n.kind,

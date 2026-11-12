@@ -163,6 +163,33 @@ public sealed class WebApplicationTests
     };
 
     [TestMethod]
+    public async Task DiscoveryAndScopeOverviewHttpKeepExactEnvelopeAndPrivateLazySections()
+    {
+        var page = await admin.GetFromJsonAsync<JsonElement>("/api/v1/tv/discover?view=grouped&pageSize=2");
+        Assert.AreEqual(2, page.GetProperty("items").GetArrayLength());
+        var hit = page.GetProperty("items")[0];
+        var key = hit.GetProperty("key").GetString();
+        Assert.AreEqual(key, hit.GetProperty("item").GetProperty("key").GetString());
+        Assert.AreEqual(0, hit.GetProperty("path").GetArrayLength());
+        Assert.AreEqual(JsonValueKind.Null, hit.GetProperty("eligibility").GetProperty("policyEligible").ValueKind);
+        var route = "/api/v1/tv/" + Uri.EscapeDataString(key!) + "/scopes/" + Uri.EscapeDataString(key!);
+        var overview = await admin.GetFromJsonAsync<JsonElement>(route + "/overview");
+        Assert.AreEqual(key, overview.GetProperty("scope").GetProperty("key").GetString());
+        Assert.AreEqual(key, overview.GetProperty("item").GetProperty("key").GetString());
+        Assert.AreEqual(0, overview.GetProperty("parents").GetArrayLength());
+        foreach (var section in new[] { "viewers", "files", "requesters" })
+        {
+            using var response = await admin.GetAsync(route + "/" + section + "?pageSize=1");
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            using var anonymous = Client();
+            using var denied = await anonymous.GetAsync(route + "/" + section);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+        using var missing = await admin.GetAsync(route + "-missing/overview");
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [TestMethod]
     public async Task TvHierarchyHttpBindsFiniteInventoryAndPagesExactSeasonHistory()
     {
         var library = await admin.GetFromJsonAsync<JsonElement>("/api/v1/library?kind=series&pageSize=12");
@@ -638,6 +665,17 @@ public sealed class WebApplicationTests
         }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/settings")).StatusCode);
+        var discovery = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/tv/discover?view=grouped&pageSize=1");
+        var scopeKey = discovery.GetProperty("items")[0].GetProperty("key").GetString();
+        var scopeRoute = "/api/v1/tv/" + Uri.EscapeDataString(scopeKey!) + "/scopes/" + Uri.EscapeDataString(scopeKey!);
+        var scopedOverview = await viewer.GetFromJsonAsync<JsonElement>(scopeRoute + "/overview");
+        Assert.IsFalse(scopedOverview.GetProperty("capabilities").GetProperty("viewers").GetBoolean());
+        Assert.AreEqual(0, scopedOverview.GetProperty("item").GetProperty("sources").GetArrayLength());
+        foreach (var section in new[] { "viewers", "files", "requesters" })
+        {
+            using var scopedDenied = await viewer.GetAsync(scopeRoute + "/" + section);
+            Assert.AreEqual(HttpStatusCode.Forbidden, scopedDenied.StatusCode);
+        }
         using var smtpTest = await SendAsync(viewer, "/api/v1/settings/smtp/test", HttpMethod.Post, new
         {
         }, await CsrfAsync(viewer));

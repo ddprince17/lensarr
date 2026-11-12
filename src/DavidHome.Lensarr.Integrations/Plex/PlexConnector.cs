@@ -254,6 +254,8 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             SourceAddedAt = row.Date("addedAt"),
             RuntimeSeconds = row.Number("duration") / 1000,
             Poster = PosterReference(row.Text("thumb")),
+            SeasonExternalId = row.Text("type") == "episode" && row.Text("parentRatingKey") is { Length: > 0 } seasonId ? seasonId : null,
+            SeasonPoster = row.Text("type") == "episode" ? PosterReference(row.Text("parentThumb")) : null,
             Files =
             [
                 .. row.Array("Media").SelectMany(media => media.Array("Part").Where(part => part.Text("file").Length > 0)

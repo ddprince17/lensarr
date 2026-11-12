@@ -49,9 +49,11 @@ internal static class ReportingTvSearch
         yield return term[..2];
         yield return string.Concat(term[0], term[2]);
         yield return string.Concat(term[1], term[0]);
+        yield return string.Concat(term[1], term[2]);
         // Bound dictionary expansion globally; it is never a cap on catalog matches or browse rows.
         for (var letter = 'A'; letter <= 'Z'; letter++)
         {
+            yield return string.Concat(term[0], letter);
             yield return string.Concat(letter, term[1]);
             yield return string.Concat(letter, term[0]);
         }

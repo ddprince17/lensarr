@@ -27,6 +27,11 @@ internal static class ReportingTvDiscoverySchema
         CREATE TRIGGER IF NOT EXISTS reporting_tv_discovery_delete AFTER DELETE ON reporting_tv_discovery BEGIN
           DELETE FROM reporting_tv_discovery_search WHERE rowid=old.rowid;
         END;
+        CREATE TABLE IF NOT EXISTS reporting_tv_root_sources(id TEXT PRIMARY KEY,root TEXT NOT NULL,connection TEXT NOT NULL,external TEXT NOT NULL,library TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reporting_tv_root_sources_root ON reporting_tv_root_sources(root,connection,external,library);
+        CREATE TABLE IF NOT EXISTS reporting_tv_counter_sources(id TEXT PRIMARY KEY,connection TEXT NOT NULL,item TEXT NOT NULL,title TEXT);
+        CREATE INDEX IF NOT EXISTS reporting_tv_counter_sources_item ON reporting_tv_counter_sources(connection,item,id);
+        CREATE INDEX IF NOT EXISTS reporting_tv_counter_sources_title ON reporting_tv_counter_sources(title,id);
         CREATE TABLE IF NOT EXISTS reporting_tv_artwork(
           key TEXT NOT NULL,root TEXT NOT NULL,scope TEXT NOT NULL,kind TEXT NOT NULL,source TEXT NOT NULL,
           asset TEXT NOT NULL,reference TEXT NOT NULL,image TEXT,distinct_own INTEGER NOT NULL,

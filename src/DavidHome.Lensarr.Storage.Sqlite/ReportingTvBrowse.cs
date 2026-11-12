@@ -34,10 +34,16 @@ internal static class ReportingTvBrowse
             var discovered = await ReportingTvDiscovery.ReadAsync(connection, transaction, view, request, policy, ct, season).ConfigureAwait(false);
             var rows = discovered.Items.Select(hit => new TvBrowseNode
             {
-                Key = hit.Key, Kind = hit.Kind == "season" ? CleanupScopeKind.Season : CleanupScopeKind.Episode,
-                Root = hit.Root, Metrics = hit.Item, EpisodeCount = hit.EpisodeCount, SourceCount = hit.SourceCount,
-                NumberingKnown = hit.CanReviewReason != "numbering-unavailable", CanReview = hit.CanReview,
-                CanReviewReason = hit.CanReviewReason, Eligibility = hit.Eligibility
+                Key = hit.Key,
+                Kind = hit.Kind == "season" ? CleanupScopeKind.Season : CleanupScopeKind.Episode,
+                Root = hit.Root,
+                Metrics = hit.Item,
+                EpisodeCount = hit.EpisodeCount,
+                SourceCount = hit.SourceCount,
+                NumberingKnown = hit.CanReviewReason != "numbering-unavailable",
+                CanReview = hit.CanReview,
+                CanReviewReason = hit.CanReviewReason,
+                Eligibility = hit.Eligibility
             }).ToArray();
             return new(rows, discovered.HasMore, discovered.NextCursor, discovered.PageSize, discovered.TotalCount, discovered.Revision);
         }

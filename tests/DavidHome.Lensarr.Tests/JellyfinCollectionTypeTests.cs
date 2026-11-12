@@ -10,11 +10,11 @@ public sealed class JellyfinCollectionTypeTests
 {
     [DataTestMethod]
     [DataRow("movies", "Movie", "Movie", 3, 3)]
-    [DataRow("tvshows", "Series,Episode", "Episode", 3, 2)]
-    [DataRow("TVShows", "Series,Episode", "Episode", 3, 2)]
-    [DataRow("mixed", "Movie,Series,Episode", "Movie,Episode", 6, 5)]
-    [DataRow("", "Movie,Series,Episode", "Movie,Episode", 6, 5)]
-    [DataRow(null, "Movie,Series,Episode", "Movie,Episode", 6, 5)]
+    [DataRow("tvshows", "Series,Episode,Season", "Episode", 3, 2)]
+    [DataRow("TVShows", "Series,Episode,Season", "Episode", 3, 2)]
+    [DataRow("mixed", "Movie,Series,Episode,Season", "Movie,Episode", 6, 5)]
+    [DataRow("", "Movie,Series,Episode,Season", "Movie,Episode", 6, 5)]
+    [DataRow(null, "Movie,Series,Episode,Season", "Movie,Episode", 6, 5)]
     public async Task LibraryCollectionTypeDrivesCatalogCountersAndPlaybackFilters(string? collectionType,
         string catalogKinds, string playableKinds, int items, int counters)
     {

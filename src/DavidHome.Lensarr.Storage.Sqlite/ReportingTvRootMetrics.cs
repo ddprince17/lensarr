@@ -70,9 +70,9 @@ internal static class ReportingTvRootMetrics
 
     private static string SourceFilter(string alias) => $"""
         AND (($source IS NULL AND $libraries='[]') OR EXISTS(
-          SELECT 1 FROM reporting_items i JOIN documents source ON source.type='SourceItem' AND source.id=i.id
-          WHERE i.title=w.id AND {(alias == "c" ? "i.connection=c.connection AND i.external=(SELECT json_extract(u.json,'$.externalItemId') FROM documents u WHERE u.type='UsageCounter' AND u.id=c.id)" : $"i.connection={alias}.server AND i.external={alias}.item")}
-            AND ($source IS NULL OR i.id=$source)
-            AND ($libraries='[]' OR i.connection||':'||json_extract(source.json,'$.libraryId') IN (SELECT value FROM json_each($libraries)))))
+          SELECT 1 FROM (SELECT id,root,connection,external,library FROM reporting_tv_sources UNION SELECT * FROM reporting_tv_root_sources) source
+          WHERE source.root=w.id AND {(alias == "c" ? "EXISTS(SELECT 1 FROM reporting_tv_counter_sources mapping WHERE mapping.id=c.id AND mapping.connection=source.connection AND mapping.item=source.external)" : $"source.connection={alias}.server AND source.external={alias}.item")}
+            AND ($source IS NULL OR source.id=$source)
+            AND ($libraries='[]' OR source.library IN (SELECT value FROM json_each($libraries)))))
         """;
 }
