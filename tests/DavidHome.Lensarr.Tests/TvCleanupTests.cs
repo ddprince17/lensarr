@@ -45,23 +45,50 @@ public sealed class TvCleanupTests
     }
 
     [TestMethod]
-    public async Task OldEpisodeUsesLeafActivityRatherThanRecentSeriesAggregateAndDeletesOnlyThatLeaf()
+    public async Task KnownSeriesPolicyFailureBlocksOlderEpisodeBeforeDraftOrProviderActions()
     {
         await using var fixture = new TestFixture();
         var root = await SeedAsync(fixture);
         await fixture.Store.WriteAsync(new PlayEvent { Id = "recent", ConnectionId = "plex", MediaServerConnectionId = "plex", ExternalItemId = "ep2", ExternalUserId = "someone", StartedAt = fixture.Now.AddDays(-2), Evidence = EvidenceKind.NativeHistory });
         Assert.IsFalse((await fixture.Cleanup.PreviewAsync(new() { IncludeNeverPlayed = true })).Single().Eligible);
         var key = CleanupScopes.Key(root, 1, 1);
-        Assert.IsTrue((await fixture.Cleanup.PreviewSelectionsAsync(new() { IncludeNeverPlayed = true }, [key], default)).Single().Eligible);
-        var batch = await ReadyAsync(fixture, [key]);
-        var report = ReportService.Build(batch, new Person { Id = "recipient", Name = "Recipient", LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] }, await fixture.Catalog.ReadAsync());
-        Assert.AreEqual(key, report.Other.Single().ItemKey);
-        StringAssert.Contains(report.Other.Single().EpisodeLabels.Single(), "S01E01");
-        await fixture.ExecuteReviewedAsync(batch.Id, "admin", default);
-        CollectionAssert.AreEqual(new[] { "ep1" }, fixture.Plex.DeletedIds);
-        Assert.IsFalse((await fixture.Store.ReadAsync<SourceItem>(Identity.For("plex", "ep1")))!.Available);
+        var candidate = (await fixture.Cleanup.PreviewSelectionsAsync(new() { IncludeNeverPlayed = true }, [key], default)).Single();
+        Assert.IsFalse(candidate.Eligible);
+        Assert.AreEqual(true, candidate.Eligibility.PolicyEligible, "The selected episode's own facts remain separate from the ancestor failure.");
+        Assert.AreEqual(false, candidate.Eligibility.AncestorPolicyEligible);
+        Assert.IsTrue(candidate.Eligibility.AncestorReasons.Any(reason => reason.ScopeKey == root && reason.Code == CleanupPolicyFailure.PlayedRecently));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.CreateAsync("Blocked descendant", new() { IncludeNeverPlayed = true }, [key], "admin", default));
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        Assert.IsTrue((await fixture.Store.ReadAsync<SourceItem>(Identity.For("plex", "ep1")))!.Available);
         Assert.IsTrue((await fixture.Store.ReadAsync<SourceItem>(Identity.For("plex", "ep2")))!.Available);
         Assert.IsTrue((await fixture.Store.ReadAsync<SourceItem>(Identity.For("plex", "show")))!.Available);
+    }
+
+    [TestMethod]
+    public async Task AncestorPolicyCanChangeAfterDraftWithoutChangingTheSelectedEpisodeFingerprint()
+    {
+        await using var fixture = new TestFixture();
+        var root = await SeedAsync(fixture);
+        var key = CleanupScopes.Key(root, 1, 1);
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var before = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [key], default)).Single();
+        var batch = await fixture.Cleanup.CreateAsync("Initially eligible", policy, [key], "admin", default);
+        await fixture.Store.WriteAsync(new PlayEvent
+        {
+            Id = "new-sibling-play",
+            ExternalEventId = "new-sibling-play",
+            ConnectionId = "plex",
+            MediaServerConnectionId = "plex",
+            ExternalItemId = "ep2",
+            ExternalUserId = "someone",
+            StartedAt = fixture.Now.AddMinutes(-2),
+            Evidence = EvidenceKind.NativeHistory
+        });
+        var after = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [key], default)).Single();
+        Assert.AreEqual(before.Metrics.Item.Fingerprint, after.Metrics.Item.Fingerprint);
+        Assert.AreEqual(false, after.Eligibility.AncestorPolicyEligible);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default, 0));
+        Assert.AreEqual(0, fixture.Plex.Deletes);
     }
 
     [TestMethod]

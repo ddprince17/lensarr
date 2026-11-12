@@ -11,4 +11,6 @@ public record CleanupCandidate(
 {
     /// <summary>Informational history limitations that do not prevent reviewing or deleting an otherwise eligible title.</summary>
     public string[] Warnings { get; init; } = [];
+    /// <summary>Own and inherited policy decisions, separate from independent inventory and operation checks.</summary>
+    public CleanupEligibility Eligibility { get; init; } = new();
 }
