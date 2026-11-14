@@ -49,10 +49,10 @@ public static class CleanupScopes
 
     /// <summary>Builds one finite scope from its complete server-resolved inventory.</summary>
     public static CatalogTitle Build(CatalogTitle root, SourceItem[] roots, SourceItem[] leaves, Connection[] connections,
-        CleanupScopeKind kind, int? season, int? episode)
+        CleanupScopeKind kind, int? season, int? episode, TitleAssetIdentity? resolvedIdentity = null)
     {
         var selected = leaves.Select(leaf => leaf.Id).ToHashSet();
-        var mapping = new TitleAssetIdentity(root.Key, root.Leaves, connections.ToDictionary(connection => connection.Id));
+        var mapping = resolvedIdentity ?? new TitleAssetIdentity(root.Key, root.Leaves, connections.ToDictionary(connection => connection.Id));
         var files = leaves.SelectMany(leaf => leaf.Files.Select(file =>
         {
             var key = mapping.Key(leaf, file, out var mapped);

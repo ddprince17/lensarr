@@ -136,6 +136,29 @@ internal static class ReportingTvPolicy
                 safeguards[reader.GetString(0)] = reader.GetInt64(2);
             }
         }
+        return Eligibility(rows, contexts, flags, safeguards);
+    }
+
+    internal static async Task<Dictionary<string, CleanupEligibility>> ReadPreparedAsync(SqliteConnection connection,
+        SqliteTransaction transaction, TvScopeRow[] rows, IReadOnlyDictionary<string, TvScopeRow> contexts, CancellationToken ct)
+    {
+        await using var command = ReportingDb.Command(connection, transaction,
+            "SELECT id,own_flags,safety_flags FROM " + PreparedCleanupReadiness.Table +
+            " WHERE id IN (SELECT value FROM json_each($keys))", ("$keys", JsonSerializer.Serialize(contexts.Keys)));
+        var flags = new Dictionary<string, CleanupPolicyFailure>();
+        var safeguards = new Dictionary<string, long>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            flags[reader.GetString(0)] = (CleanupPolicyFailure)reader.GetInt64(1);
+            safeguards[reader.GetString(0)] = reader.GetInt64(2);
+        }
+        return Eligibility(rows, contexts, flags, safeguards);
+    }
+
+    private static Dictionary<string, CleanupEligibility> Eligibility(TvScopeRow[] rows,
+        IReadOnlyDictionary<string, TvScopeRow> contexts, Dictionary<string, CleanupPolicyFailure> flags, Dictionary<string, long> safeguards)
+    {
         CleanupPolicyIssue[] Reasons(string key) => CleanupPolicyRules.Reasons(flags.GetValueOrDefault(key), key)
             .Select(reason => contexts.TryGetValue(key, out var context) ? reason with { Kind = context.Kind, Title = context.Item.Title } : reason).ToArray();
         return rows.ToDictionary(row => row.Key, row =>

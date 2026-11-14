@@ -23,6 +23,7 @@ internal static class ReportingTvCatalog
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         SourceItem[] inventory, Connection[] connections, CancellationToken ct)
     {
+        await ReportingCleanupInventory.RefreshAsync(connection, transaction, root, connections, ct).ConfigureAwait(false);
         await RemoveAsync(connection, transaction, root.Key, ct).ConfigureAwait(false);
         if (root.Kind != MediaKind.Series)
         {
@@ -114,14 +115,16 @@ internal static class ReportingTvCatalog
     internal static async Task EnsureAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct)
     {
         await using var command = ReportingDb.Command(connection, transaction,
-            "SELECT t.ready,d.ready FROM reporting_tv_state t JOIN reporting_tv_discovery_state d ON d.id=t.id WHERE t.id=1");
+            "SELECT t.ready,d.ready,i.ready FROM reporting_tv_state t JOIN reporting_tv_discovery_state d ON d.id=t.id JOIN reporting_cleanup_inventory_ready i ON i.id=t.id WHERE t.id=1");
         bool tvReady;
         bool discoveryReady;
+        bool inventoryReady;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             await reader.ReadAsync(ct).ConfigureAwait(false);
             tvReady = reader.GetInt32(0) != 0;
             discoveryReady = reader.GetInt32(1) != 0;
+            inventoryReady = reader.GetInt32(2) != 0;
         }
         if (!tvReady)
         {
@@ -131,6 +134,10 @@ internal static class ReportingTvCatalog
         if (!discoveryReady)
         {
             await ReportingTvDiscoveryProjection.EnsureAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
+        if (!inventoryReady)
+        {
+            await ReportingCleanupInventory.EnsureAsync(connection, transaction, ct).ConfigureAwait(false);
         }
     }
 

@@ -38,14 +38,16 @@ internal static class ReportingTvDiscovery
         var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, parsed, ct).ConfigureAwait(false);
         var policyRootFilter = (request.TitleKey is null ? "1=1" : "root=$root") + (parsed.HasTerms ?
             " AND root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))" : "");
-        var prefix = policy is null ? "" : ReportingTvPolicy.ForRoots(policyRootFilter) + ",";
-        var source = policy is null ? "reporting_tv_discovery" : "policy_rows";
-        if (policy is not null)
+        await using var readiness = policy is null ? null : new PreparedCleanupReadiness(connection, transaction);
+        if (readiness is not null)
         {
-            ReportingTvPolicy.Configure(connection, policy, cursor.AsOf);
+            ReportingTvPolicy.Configure(connection, policy!, cursor.AsOf);
+            await readiness.PrepareAsync(policyRootFilter, ct, ("$root", request.TitleKey),
+                ("$match", search.Full), ("$libraries", JsonSerializer.Serialize(policy!.LibraryIds))).ConfigureAwait(false);
         }
+        var source = policy is null ? "reporting_tv_discovery" : PreparedCleanupReadiness.Table;
         var matching = parsed.HasTerms ? "n.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match)" : "1=1";
-        var cte = "WITH " + prefix + " matches AS (SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
+        var cte = "WITH matches AS (SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
             View(view, parsed) + """
               AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
               AND ($root IS NULL OR n.root=$root)
@@ -66,7 +68,8 @@ internal static class ReportingTvDiscovery
                 OR n.level=0 AND $source IS NULL AND $selectedSeason IS NULL AND $season IS NULL AND $episode IS NULL
                   AND EXISTS(SELECT 1 FROM reporting_tv_root_sources s WHERE s.root=n.root
                   AND ($server IS NULL OR s.connection=$server) AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))))
-            """ + (policy is not null && !request.ShowBlocked ? " AND " + ReportingTvPolicy.Visible("n") : "") + ")";
+            """ + (policy is not null && !request.ShowBlocked ?
+                $" AND {ReportingTvPolicy.Visible("n")} AND (n.own_flags=0 OR n.kind IN ('series','season')) AND n.inventory_flags=0" : "") + ")";
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
         Parameters(command, request, policy, parsed, selectedSeason, search);
@@ -79,9 +82,13 @@ internal static class ReportingTvDiscovery
         var metrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, page.Items, request, policy, cursor, ct).ConfigureAwait(false);
         var rootRows = contexts.Values.Where(row => row.Key == row.Root).ToArray();
         var rootMetrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, rootRows, request with { SourceItemId = null }, policy, cursor, ct).ConfigureAwait(false);
-        var eligibility = await ReportingTvPolicy.ReadAsync(connection, transaction, page.Items, policy, cursor.AsOf, ct).ConfigureAwait(false);
+        var eligibility = policy is null
+            ? page.Items.ToDictionary(row => row.Key, _ => new CleanupEligibility())
+            : await ReportingTvPolicy.ReadPreparedAsync(connection, transaction, page.Items, contexts, ct).ConfigureAwait(false);
         var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
         var counts = await ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct).ConfigureAwait(false);
+        var prepared = policy is null ? [] : await PreparedCleanupPage.ReadAsync(connection, transaction, page.Items,
+            metrics, rootMetrics, eligibility, policy, ct).ConfigureAwait(false);
         var hits = page.Items.Select(row =>
         {
             var count = counts[row.Key];
@@ -101,8 +108,9 @@ internal static class ReportingTvDiscovery
                 Path = ReportingTvScopeMetadata.Parents(row, contexts),
                 Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
                 Eligibility = eligibility[row.Key],
-                CanReview = reason is null,
-                CanReviewReason = reason,
+                CanReview = policy is null ? reason is null : prepared[row.Key].Complete,
+                CanReviewReason = reason ?? (policy is not null && !prepared[row.Key].Complete ? "scope-not-ready" : null),
+                PreparedSelection = policy is null ? null : prepared[row.Key],
                 EpisodeCount = count.Episodes,
                 SourceCount = count.Sources
             };

@@ -277,6 +277,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             "SELECT json FROM documents WHERE type='ContentIdentity' AND id=$id", ct, ("$id", key)).ConfigureAwait(false);
         if (identities.Length == 0)
         {
+            await ReportingCleanupInventory.RemoveAsync(connection, transaction, key, ct).ConfigureAwait(false);
             return;
         }
 
@@ -288,6 +289,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         var item = CatalogService.BuildCatalog(connections, sources, identities).Titles.SingleOrDefault();
         if (item is null)
         {
+            await ReportingCleanupInventory.RemoveAsync(connection, transaction, key, ct).ConfigureAwait(false);
             return;
         }
 

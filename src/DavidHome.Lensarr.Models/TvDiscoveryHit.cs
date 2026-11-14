@@ -29,6 +29,8 @@ public sealed record TvDiscoveryHit
     public CleanupEligibility Eligibility { get; init; } = new();
     /// <summary>Whether finite action review is structurally possible, independent of its eventual authorization.</summary>
     public bool CanReview { get; init; }
+    /// <summary>Frozen, server-prepared selection proof; absent outside administrator cleanup browsing.</summary>
+    public TvHierarchyNode? PreparedSelection { get; init; }
     /// <summary>A structured numbering/selection-limit reason independent of policy failure.</summary>
     public string? CanReviewReason { get; init; }
     /// <summary>The complete logical episode count, not capped to finite action limits.</summary>

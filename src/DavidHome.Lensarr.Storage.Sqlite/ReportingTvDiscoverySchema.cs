@@ -45,5 +45,5 @@ internal static class ReportingTvDiscoverySchema
           PRIMARY KEY(key,scope));
         CREATE INDEX IF NOT EXISTS reporting_tv_artwork_scope ON reporting_tv_artwork(scope,kind,key);
         CREATE INDEX IF NOT EXISTS reporting_tv_artwork_root ON reporting_tv_artwork(root,scope,key);
-        """;
+        """ + ReportingCleanupInventory.Schema;
 }

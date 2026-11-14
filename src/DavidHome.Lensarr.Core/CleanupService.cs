@@ -207,10 +207,10 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         var selected = keys.Select(k => candidates.FirstOrDefault(x => x.Metrics.Item.Key == k) ??
             throw new ReportingException("A selected item no longer matches the policy.", 409)).ToArray();
         var scopes = selected.Select(candidate => candidate.Metrics.Item).ToArray();
-        if (expectedScopes is not null && scopes.Any(scope => scope.ScopeKind != CleanupScopeKind.WholeTitle &&
+        if (expectedScopes is not null && scopes.Any(scope =>
             (!expectedScopes.TryGetValue(scope.Key, out var expected) || expected != scope.Fingerprint)))
         {
-            throw new ReportingException("The selected episode inventory changed. Review the hierarchy again; no new children were added to a plan.", 409);
+            throw new ReportingException("The selected inventory changed. Review the selection again; no new children were added to a plan.", 409);
         }
         if (scopes.Any(left => scopes.Any(right => left.Key != right.Key &&
             CleanupScopes.ParentKey(left.Key) == CleanupScopes.ParentKey(right.Key) && CleanupScopes.Intersects(left.Key, right.Key))) ||

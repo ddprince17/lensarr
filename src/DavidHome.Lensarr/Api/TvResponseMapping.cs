@@ -4,6 +4,22 @@ namespace DavidHome.Lensarr.Api;
 
 internal static class TvResponseMapping
 {
+    internal static object PreparedNode(TvHierarchyNode node, bool admin, string revision) => Node(node with
+    {
+        Candidate = node.Candidate with
+        {
+            Metrics = node.Candidate.Metrics with
+            {
+                Item = node.Candidate.Metrics.Item with
+                {
+                    Sources = node.Candidate.Metrics.Item.Sources.Select(source => source with { Files = [] }).ToArray(),
+                    Leaves = [],
+                    ParentSources = []
+                }
+            }
+        }
+    }, admin, revision);
+
     internal static object Node(TvHierarchyNode node, bool admin, string? revision = null) => new
     {
         node.Key,

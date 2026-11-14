@@ -13,7 +13,7 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   const requests = [];
   const observe = request => { const address = new URL(request.url()); if (address.origin === origin && address.pathname.startsWith('/api/v1/')) requests.push({ path: address.pathname, query: address.searchParams, method: request.method() }); };
   page.on('request', observe);
-  const certificates = () => requests.filter(request => /\/scopes\/[^/]+\/preview$/.test(request.path)).length;
+  const certificates = () => requests.filter(request => /\/scopes\/[^/]+\/preview$|\/cleanup\/selections\/preview$/.test(request.path)).length;
   const selectedKeys = () => page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected]);
   const take = async (name, target) => { if (target) await target.scrollIntoViewIfNeeded(); await expect(page.locator('.toast')).not.toBeVisible(); await page.screenshot({ path: path.join(artifactPath, name + '.png'), fullPage: !name.includes('mobile') }); };
   const waitDiscovery = (view, search, titleKey) => page.waitForResponse(response => { const address = new URL(response.url()); return address.pathname.endsWith('/tv/discover/preview') && address.searchParams.get('view') === view && (search === undefined || address.searchParams.get('search') === search) && (titleKey === undefined || address.searchParams.get('titleKey') === titleKey); });
@@ -47,22 +47,24 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   })));
   expect(Math.max(...rails.map(row => row.check)) - Math.min(...rails.map(row => row.check))).toBeLessThan(1);
   expect(rails.every(row => row.check < row.disclosure)).toBe(true);
-  const wholePreview = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/cleanup/selections/preview')); wholePreview.catch(() => {});
-  const whole = rootRow.locator(':scope > .tv-browser-row > input'); await whole.click();
-  expect((await (await wholePreview).json()).items[0].eligible).toBe(true); await expect(whole).toBeChecked();
-  await expect(episodeRow.locator(':scope > .tv-browser-row > input')).toBeChecked();
-  await episodeRow.locator(':scope > .tv-browser-row > input').uncheck(); expect(await selectedKeys()).not.toContain(root.key);
-  expect(await selectedKeys()).toEqual([]);
-  // Explicit season certification remains a real pending state, independent of timers/global renders.
-  let release; const gate = new Promise(resolve => { release = resolve; });
-  const hold = async route => { await Promise.race([gate, new Promise(resolve => setTimeout(resolve, 5000))]); await route.continue(); };
-  await page.route('**/api/v1/tv/*/scopes/*/preview?*', hold);
-  const checked = page.waitForResponse(response => /\/scopes\/[^/]+\/preview$/.test(new URL(response.url()).pathname));
-  const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input'); await seasonCheck.focus(); await page.keyboard.press('Space');
-  await expect(seasonRow.getByText('Checking season…', { exact: true })).toBeVisible(); await expect(seasonCheck).not.toBeChecked(); await expect(seasonCheck).toBeFocused(); await page.keyboard.press('Space'); await expect(seasonCheck).not.toBeChecked();
-  await expect(candidates.getByRole('button', { name: 'Create draft', exact: true })).toBeDisabled(); release();
-  expect((await (await checked).json()).eligible).toBe(true); await expect(seasonCheck).toBeChecked(); await expect(seasonCheck).toBeFocused();
-  await page.unroute('**/api/v1/tv/*/scopes/*/preview?*', hold);
+  const whole = rootRow.locator(':scope > .tv-browser-row > input');
+  if (await whole.isEnabled()) {
+    await whole.click(); await expect(whole).toBeChecked();
+    await expect(episodeRow.locator(':scope > .tv-browser-row > input')).toBeChecked();
+    await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
+    expect(await selectedKeys()).not.toContain(root.key);
+    expect((await selectedKeys()).length).toBe(root.episodeCount - 1);
+    await candidates.getByRole('button', { name: 'Clear selection', exact: true }).click();
+  } else {
+    // Large or unprovable parents remain navigable context for independently prepared children.
+    await expect(whole).toBeDisabled();
+  }
+  expect(certificates()).toBe(before);
+  const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input');
+  await seasonCheck.focus(); await page.keyboard.press('Space');
+  await expect(seasonCheck).toBeChecked(); await expect(seasonCheck).toBeFocused();
+  await expect(seasonRow.getByText('Checking season…', { exact: true })).toHaveCount(0);
+  expect(certificates()).toBe(before);
   await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
   await expect.poll(() => seasonCheck.evaluate(element => element.indeterminate)).toBe(true);
   const selected = await selectedKeys(); expect(selected.length).toBe(season.episodeCount - 1);

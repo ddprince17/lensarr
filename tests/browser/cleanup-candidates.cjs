@@ -8,16 +8,17 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     .concat(Array.from({ length: 72 }, (_, i) => ({ item: { ...base, kind: 'movie', key: `blocked-${i}`, title: `Preserved title ${String(i + 1).padStart(3, '0')}` }, eligible: false, reasons: ['Preservation rule: Family animation'], warnings: [] })));
   const patterns = [];
   const route = async (pattern, handler) => { patterns.push([pattern, handler]); await page.route(pattern, handler); };
-  const browseQueries = [];
+  const browseQueries = [], certifications = [];
+  const observe = request => { if (/\/scopes\/[^/]+\/preview|\/cleanup\/selections\/preview/.test(request.url())) certifications.push(request.url()); };
+  page.on('request', observe);
   await route('**/api/v1/tv/discover/preview?*', async route => {
     const q = new URL(route.request().url()).searchParams; browseQueries.push(q); const search = (q.get('search') || '').toLowerCase();
     const matches = candidates.filter(c => (q.get('showBlocked') === 'true' || c.eligible) && `${c.item.title} ${c.item.year} ${c.reasons.join(' ')}`.toLowerCase().includes(search));
     const offset = Number(q.get('cursor') || 0), size = Number(q.get('pageSize'));
-    await route.fulfill({ json: { items: matches.slice(offset, offset + size).map(c => hit(c.item, c.eligible, c.reasons)), totalCount: matches.length, revision: 'fixture', pageSize: size, hasMore: offset + size < matches.length, nextCursor: offset + size < matches.length ? String(offset + size) : null } });
-  });
-  await route('**/api/v1/cleanup/selections/preview', async route => {
-    const keys = route.request().postDataJSON().itemKeys;
-    await route.fulfill({ json: { items: candidates.filter(c => keys.includes(c.item.key)) } });
+    await route.fulfill({ json: { items: matches.slice(offset, offset + size).map(c => ({ ...hit(c.item, c.eligible, c.reasons), canReview: c.eligible,
+      preparedSelection: { ...c, key: c.item.key, complete: c.eligible, fingerprint: 'fixture-only-' + c.item.key, revision: 'fixture',
+        seasonNumber: null, episodeNumber: null, episodeCount: 0, episodeKeys: [], episodeFingerprints: {}, episodeAssets: {},
+        assetKeys: [], sourceItemIds: [], sourceLabels: {} } })), totalCount: matches.length, revision: 'fixture', pageSize: size, hasMore: offset + size < matches.length, nextCursor: offset + size < matches.length ? String(offset + size) : null } });
   });
   await route('**/api/v1/tv/*/scopes/*/overview?*', async route => {
     const key = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2));
@@ -32,7 +33,7 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     const rows = review.locator('tv-browse-list > .tv-row-list > .tv-row-group');
     const search = review.getByRole('searchbox', { name: 'Search cleanup titles', exact: true });
     const blocked = review.getByRole('checkbox', { name: 'Show ineligible titles', exact: true });
-    const selectPage = review.getByRole('checkbox', { name: 'Check and select whole titles on this page', exact: true });
+    const selectPage = review.getByRole('checkbox', { name: 'Select whole titles on this page', exact: true });
     const pagination = review.getByRole('navigation', { name: 'Titles pages', exact: true });
     const next = pagination.getByRole('button', { name: 'Next', exact: true }), previous = pagination.getByRole('button', { name: 'Previous', exact: true });
     const pageSize = pagination.getByLabel('Titles per page', { exact: true }), selection = review.locator('.cleanup-selection-summary');
@@ -62,5 +63,7 @@ module.exports = async function verifyCleanupCandidates(page, artifactPath) {
     await pageSize.selectOption('24'); await expect(rows).toHaveCount(24); await page.screenshot({ path: path.join(artifactPath, 'cleanup-pagination-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 }); await search.fill('Quiet title 001'); await expect(rows).toHaveCount(1); await inspect('Quiet title 001', 'eligible-0');
     await page.screenshot({ path: path.join(artifactPath, 'cleanup-pagination-mobile.png'), fullPage: true });
-  } finally { for (const [pattern, handler] of patterns) await page.unroute(pattern, handler); await page.setViewportSize(viewport); await page.reload(); }
+    expect(certifications).toEqual([]);
+    console.log(JSON.stringify({ fixturePageBoundaryAndAtomic200Limit: true, zeroCertificationRequests: true }));
+  } finally { page.off('request', observe); for (const [pattern, handler] of patterns) await page.unroute(pattern, handler); await page.setViewportSize(viewport); await page.reload(); }
 };

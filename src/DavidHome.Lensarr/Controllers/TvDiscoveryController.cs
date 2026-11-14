@@ -54,6 +54,7 @@ public sealed class TvDiscoveryController(ITvDiscoveryQueries queries) : Reporti
             hit.Eligibility,
             hit.CanReview,
             hit.CanReviewReason,
+            preparedSelection = hit.PreparedSelection is null ? null : TvResponseMapping.PreparedNode(hit.PreparedSelection, IsAdministrator, page.Revision),
             hit.EpisodeCount,
             hit.SourceCount
         }),

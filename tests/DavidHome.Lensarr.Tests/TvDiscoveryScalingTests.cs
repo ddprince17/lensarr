@@ -7,6 +7,7 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class TvDiscoveryScalingTests
 {
+    public TestContext TestContext { get; set; } = null!;
     [TestMethod]
     public async Task ScopedPolicyDiscoveryUsesCompactFactsOnlyForMatchingRootsAndAncestors()
     {
@@ -17,6 +18,7 @@ public sealed class TvDiscoveryScalingTests
         var before = await ObserveAsync(fixture, request, policy);
         await TvBrowseFixture.SeedAsync(fixture, 40, 120, unknown: false);
         var after = await ObserveAsync(fixture, request, policy);
+        TestContext.WriteLine($"Full prepared12row page: {before.Statements}->{after.Statements} SQL; {before.Steps}->{after.Steps} VM; {before.Bytes:N0}->{after.Bytes:N0} managed bytes.");
         Assert.AreEqual(before.Statements, after.Statements);
         Assert.IsTrue(after.Steps <= before.Steps + 5000, $"Unrelated catalog grew scoped policy work from {before.Steps} to {after.Steps} steps.");
         Assert.IsTrue(after.Bytes < 4 * 1024 * 1024);

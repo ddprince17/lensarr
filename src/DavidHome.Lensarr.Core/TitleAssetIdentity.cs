@@ -14,6 +14,17 @@ public sealed class TitleAssetIdentity
     /// <summary>Exact path identities used to detect a file referenced by other logical titles.</summary>
     public string[] FileReferenceKeys { get; }
 
+    /// <summary>Restores transactionally projected file identities for a bounded scope proof.</summary>
+    /// <param name="files">Resolved title-wide identities for every file used by the scope and its closure check.</param>
+    public TitleAssetIdentity(IEnumerable<(string Source, string Path, string Key, bool Verified)> files)
+    {
+        foreach (var file in files)
+        {
+            keys.Add((file.Source, file.Path), (file.Key, file.Verified));
+        }
+        FileReferenceKeys = [];
+    }
+
     /// <summary>Indexes only this title's files, without loading playback or unrelated catalog data.</summary>
     /// <param name="titleKey">The canonical logical movie or series identifier.</param>
     /// <param name="leaves">The movie or episode documents owning the file inventory.</param>

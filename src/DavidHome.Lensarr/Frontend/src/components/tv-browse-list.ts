@@ -116,14 +116,14 @@ export class TvBrowseList extends LightDomElement {
     }
     this.requestUpdate();
   }
-  private async choose(row: MediaDiscoveryHit, selected: boolean) {
-    const pending = this.cleanup?.checkTvSelection(row, selected, this.controller.state.revision);
-    this.requestUpdate();
-    await pending;
+  private choose(row: MediaDiscoveryHit, selected: boolean) {
+    this.cleanup?.checkTvSelection(row, selected, this.controller.state.revision);
     this.requestUpdate();
   }
   private unavailable(row: MediaDiscoveryHit) {
     if (row.canReviewReason === 'numbering-unavailable') return 'Numbering unavailable';
+    if (row.canReviewReason === 'scope-not-ready')
+      return row.preparedSelection?.reasons[0] || 'This scope is not ready for cleanup. Reload this page.';
     if (row.canReviewReason === 'selection-limit')
       return row.episodeCount > 200
         ? 'Over 200 episodes; choose individual episodes'
@@ -177,7 +177,7 @@ export class TvBrowseList extends LightDomElement {
   private row(row: MediaDiscoveryHit, depth: number, pathNode?: MediaDiscoveryTreeNode) {
     const state = this.controller.listing.state,
       child = this.childPages.get(row.key),
-      selected = !!this.cleanup?.tvSelected(row.key, row.rootKey);
+      selected = !!this.cleanup?.tvSelected(row.key, row.rootKey, row.preparedSelection?.episodeKeys);
     const count =
       this.cleanup?.selectedEpisodes(
         row.rootKey,
@@ -213,7 +213,7 @@ export class TvBrowseList extends LightDomElement {
                 aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${this.workspace.busy || state.loading || policyBlocked || (!selected && (!row.canReview || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                ?disabled=${this.workspace.busy || state.loading || policyBlocked || (!selected && (!this.cleanup.preparedSelection(row, this.controller.state.revision) || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
                 aria-disabled=${checking}
                 @click=${(event: Event) => {
                   if (checking) event.preventDefault();
@@ -280,7 +280,7 @@ export class TvBrowseList extends LightDomElement {
           ? 'whole titles'
           : '';
     const bulkRows = state.items.filter(
-      (row) => row.canReview && !this.cleanup?.policyBlocked(row),
+      (row) => !!this.cleanup?.preparedSelection(row, this.controller.state.revision),
     );
     const bulkSelected = bulkRows.filter((row) =>
       this.cleanup?.tvSelected(row.key, row.rootKey),
@@ -291,7 +291,7 @@ export class TvBrowseList extends LightDomElement {
           ? html`<label class="tv-bulk-row"
               ><input
                 type="checkbox"
-                aria-label=${`Check and select ${bulkKind} on this page`}
+                aria-label=${`Select ${bulkKind} on this page`}
                 aria-disabled=${this.cleanup.hasSelectionChecks}
                 @click=${(event: Event) => {
                   if (this.cleanup?.hasSelectionChecks) event.preventDefault();
@@ -299,8 +299,8 @@ export class TvBrowseList extends LightDomElement {
                 ?disabled=${state.loading || this.workspace.busy || !bulkRows.length}
                 .checked=${live(bulkRows.length > 0 && bulkSelected === bulkRows.length)}
                 .indeterminate=${live(bulkSelected > 0 && bulkSelected < bulkRows.length)}
-                @change=${(e: Event) => void this.cleanup?.checkPageSelections(state.items, this.controller.state.revision, (e.target as HTMLInputElement).checked)}
-              /><span>Check and select ${bulkKind} on this page</span></label
+                @change=${(e: Event) => void this.cleanup?.checkPageSelections(bulkRows, this.controller.state.revision, (e.target as HTMLInputElement).checked)}
+              /><span>Select ${bulkKind} on this page</span></label
             >`
           : nothing
       }
