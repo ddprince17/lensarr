@@ -81,6 +81,73 @@ public sealed class PersonUnlinkPerformanceTests
         CollectionAssert.AreEqual(new[] { "title-0" }, roots.ToArray(), "Account unlink must not refresh unrelated catalog facts.");
     }
 
+    [DataTestMethod]
+    [DataRow(0)]
+    [DataRow(30000)]
+    public async Task ConcurrentUnlinkWaitDoesNotIncludeHeldProviderRead(int unrelatedEvents)
+    {
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
+        var seed = AnalyticsScalabilityFixture.Create(100, 100);
+        var unrelated = seed.Events.Last();
+        var events = seed.Events.Concat(Enumerable.Range(0, unrelatedEvents).Select(i => unrelated with
+        {
+            Id = "unrelated-" + i,
+            ExternalEventId = "unrelated-" + i,
+            StartedAt = unrelated.StartedAt.AddMinutes(-i - 10),
+            EndedAt = null
+        })).ToArray();
+        await fixture.Store.CommitAsync(seed.Connections.Select(ModelJson.Change)
+            .Concat(seed.Sources.Select(ModelJson.Change)).Concat(seed.Identities.Select(ModelJson.Change))
+            .Concat(seed.People.Select(ModelJson.Change)).Concat(seed.Users.Select(ModelJson.Change))
+            .Concat(seed.Counters.Select(ModelJson.Change)).Concat(events.Select(ModelJson.Change)));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Plex.Read = async ct =>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return new ConnectorSnapshot();
+        };
+        var import = fixture.Sync.RefreshConnectionAsync("plex", "test", default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var timings = new ConcurrentBag<KeyValuePair<string, double>>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source == ReportingActivity.Source,
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity => timings.Add(new(activity.OperationName, activity.Duration.TotalMilliseconds))
+        };
+        ActivitySource.AddActivityListener(listener);
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            var separate = await new PersonAccountService(fixture.Store, fixture.Gate).UnlinkAsync(seed.Users[0].Id, "person-0", "test", default).WaitAsync(TimeSpan.FromSeconds(5));
+            watch.Stop();
+            Assert.IsFalse(import.IsCompleted);
+            TestContext.WriteLine(JsonSerializer.Serialize(new
+            {
+                scenario = "provider-read-still-held",
+                people = 100,
+                titles = 100,
+                counters = seed.Counters.Length,
+                unrelatedEvents,
+                unlinkMs = watch.Elapsed.TotalMilliseconds,
+                timings = timings.GroupBy(pair => pair.Key).ToDictionary(group => group.Key, group => Math.Round(group.Sum(pair => pair.Value), 3))
+            }));
+            listener.Dispose();
+            release.TrySetResult();
+            await import.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.AreEqual(separate.Id, (await fixture.Store.ReadAsync<ExternalUser>(seed.Users[0].Id))!.PersonId);
+            Assert.AreEqual(1, (await fixture.Queries.ActivityAsync(separate.Id, new())).Items.Length);
+            Assert.AreEqual(events.Length, (await fixture.Store.ReadAllAsync<PlayEvent>()).Length);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
     [TestMethod]
     public async Task RemovedSourceStillRefreshesItsRetainedHistoricalRootAfterUnlink()
     {
