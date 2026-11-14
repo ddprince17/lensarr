@@ -1,0 +1,82 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+
+stages:
+  - validate
+
+variables:
+  GIT_DEPTH: "0"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+application-checks:
+  stage: validate
+  image: mcr.microsoft.com/dotnet/sdk:10.0-noble
+  timeout: 30m
+  variables:
+    LENSARR_WEB_TEST_PUBLISH_PATH: $CI_PROJECT_DIR/artifacts/publish
+    NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
+    DOTNET_ROLL_FORWARD: Major
+  cache:
+    key:
+      files:
+        - src/DavidHome.Lensarr/Frontend/package-lock.json
+    paths:
+      - .npm/
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 git xz-utils
+    - curl --fail --silent --show-error --location https://nodejs.org/dist/v24.18.0/node-v24.18.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
+    - node --version && dotnet --version
+  script:
+    - cd src/DavidHome.Lensarr/Frontend
+    - npm ci
+    - npx playwright install --with-deps chromium
+    - export LENSARR_CHROME_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
+    - npm run format:check
+    - npm run test:build
+    - npm run test:startup
+    - npm run test:artwork
+    - npm run test:cleanup
+    - npm run test:dashboard
+    - npm run test:listings
+    - npm run test:people
+    - npm run test:media
+    - npm run test:requesters
+    - npm run test:settings
+    - npm run test:preservation
+    - npm run build
+    - npm audit --audit-level=high
+    - cd "$CI_PROJECT_DIR"
+    - dotnet restore DavidHome.Lensarr.sln --locked-mode
+    - dotnet tool restore
+    - python3 scripts/check-file-organization.py
+    - dotnet format style DavidHome.Lensarr.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
+    - dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
+    - dotnet publish src/DavidHome.Lensarr --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
+    - dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - artifacts/tests/
+      - artifacts/browser/
+
+compose-checks:
+  stage: validate
+  image: docker:28-cli
+  variables:
+    LENSARR_IMAGE: ghcr.io/example/lensarr:0.0.0-local
+  script:
+    - docker compose config --quiet
+    - docker compose -f compose.deploy.yaml config --quiet
+
+actions-lint:
+  stage: validate
+  image: golang:1.25-bookworm
+  script:
+    - go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+    - '"$(go env GOPATH)/bin/actionlint" -color'

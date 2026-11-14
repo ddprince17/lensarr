@@ -152,20 +152,20 @@ export class TvPlaybackHistory extends LightDomElement {
                   >
                     <option value="">All seasons</option>
                     ${
-                    this.seasonScopeKey &&
-                    !this.seasons?.state.items.some((s) => s.key === this.seasonScopeKey)
-                      ? html`<option value=${this.seasonScopeKey} selected>Specials</option>`
-                      : nothing
-                  }
+                      this.seasonScopeKey &&
+                      !this.seasons?.state.items.some((s) => s.key === this.seasonScopeKey)
+                        ? html`<option value=${this.seasonScopeKey} selected>Specials</option>`
+                        : nothing
+                    }
                     ${this.seasons?.state.items.map(
-                    (season) =>
-                      html`<option
-                        value=${season.key}
-                        ?selected=${season.key === this.seasonScopeKey}
-                      >
-                        ${season.seasonNumber == null ? 'Unknown season' : season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`}
-                      </option>`,
-                  )}
+                      (season) =>
+                        html`<option
+                          value=${season.key}
+                          ?selected=${season.key === this.seasonScopeKey}
+                        >
+                          ${season.seasonNumber == null ? 'Unknown season' : season.seasonNumber === 0 ? 'Specials' : `Season ${season.seasonNumber}`}
+                        </option>`,
+                    )}
                   </select></label
                 >`
               : nothing
