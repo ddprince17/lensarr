@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -142,14 +143,16 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         if (changes.TvChanged)
         {
             string[]? roots = null;
-            if (!changes.AllTitles && !changes.AllEvents && !changes.Usage && !changes.Accounts)
+            // Account remapping changes viewer attribution, not title-wide usage totals.
+            // Changed evidence partitions already identify every root whose precedence can change.
+            if (!changes.AllTitles && !changes.AllEvents)
             {
                 var selected = changes.TitleIds.ToHashSet();
                 foreach (var partition in changes.Partitions.Concat(changes.TvItems))
                 {
                     selected.UnionWith(await ReportingDb.KeysAsync(connection, transaction,
-                        "SELECT title FROM reporting_items WHERE connection=$connection AND external=$external", ct,
-                        ("$connection", partition.Server), ("$external", partition.Item)).ConfigureAwait(false));
+                        "SELECT title FROM reporting_items WHERE connection=$connection AND external=$external UNION SELECT title FROM reporting_membership WHERE source=$source", ct,
+                        ("$connection", partition.Server), ("$external", partition.Item), ("$source", Identity.For(partition.Server, partition.Item))).ConfigureAwait(false));
                 }
                 selected.UnionWith(await ReportingDb.KeysAsync(connection, transaction,
                     "SELECT DISTINCT c.title FROM reporting_counters c WHERE c.id IN (SELECT value FROM json_each($ids)) AND c.title IS NOT NULL", ct,
@@ -166,6 +169,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task AddAccountPartitionsAsync(HashSet<(string Server, string Item)> partitions, CancellationToken ct)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.account-partitions");
         await using var command = ReportingDb.Command(connection, transaction, """
             WITH changed AS (
               SELECT p.connection,p.external FROM reporting_previous_accounts p
@@ -205,6 +209,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RebuildAccountsAsync(CancellationToken ct)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.accounts");
         await ReportingDb.ExecuteAsync(connection, transaction, """
         DELETE FROM reporting_accounts;
         INSERT INTO reporting_accounts(connection,external,person,account)
@@ -398,6 +403,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RefreshPartitionAsync(string serverId, string itemId, CancellationToken ct, bool force = false)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.history.partition");
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_daily WHERE server=$server AND item=$item;
             DELETE FROM reporting_totals WHERE server=$server AND item=$item;
@@ -493,7 +499,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         WHERE d.type='CleanupBatch' AND d.id=$id AND json_extract(t.value,'$.status')='uncertain';
         """, ct, ("$id", id));
 
-    private Task RefreshUsageAsync(CancellationToken ct, string? id = null) => ReportingDb.ExecuteAsync(connection, transaction, $"""
+    private async Task RefreshUsageAsync(CancellationToken ct, string? id = null)
+    {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.usage");
+        await ReportingDb.ExecuteAsync(connection, transaction, $"""
         DELETE FROM reporting_counters{(id is null ? "" : " WHERE id=$id")};
         INSERT INTO reporting_counters
         SELECT d.id,json_extract(d.json,'$.connectionId'),a.person,coalesce(i.title,m.title),json_extract(d.json,'$.playCount'),
@@ -502,10 +511,12 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         LEFT JOIN reporting_items i ON i.connection=json_extract(d.json,'$.connectionId') AND i.external=json_extract(d.json,'$.externalItemId')
         LEFT JOIN reporting_membership m ON i.title IS NULL AND m.source=reporting_key(json_extract(d.json,'$.connectionId'),json_extract(d.json,'$.externalItemId'))
         LEFT JOIN documents c ON c.type='Connection' AND c.id=json_extract(d.json,'$.connectionId') WHERE d.type='UsageCounter'{(id is null ? "" : " AND d.id=$id")};
-        """, ct, ("$id", id));
+        """, ct, ("$id", id)).ConfigureAwait(false);
+    }
 
     private async Task RefreshPeopleAsync(CancellationToken ct)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.people");
         await ReportingDb.ExecuteAsync(connection, transaction,
             "DELETE FROM reporting_people WHERE NOT EXISTS(SELECT 1 FROM documents d WHERE d.type='Person' AND d.id=reporting_people.id)", ct).ConfigureAwait(false);
         await ForKeysAsync("SELECT id FROM documents WHERE type='Person' AND id>$after ORDER BY id LIMIT 128", id => RefreshPersonAsync(id, ct), ct).ConfigureAwait(false);

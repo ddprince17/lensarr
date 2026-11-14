@@ -59,7 +59,11 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
     /// <returns>The new independent profile, with no copied library access, notice consent or local-login link.</returns>
     public async Task<Person> UnlinkAsync(string accountId, string personId, string actor, CancellationToken ct)
     {
+        using var operation = ReportingActivity.Source.StartActivity("account.unlink");
+        using var wait = ReportingActivity.Source.StartActivity("account.unlink.gate-wait");
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        wait?.Stop();
+        using var preparation = ReportingActivity.Source.StartActivity("account.unlink.prepare");
         var user = await _store.ReadAsync<ExternalUser>(accountId, ct).ConfigureAwait(false) ?? throw new ReportingException("External account not found.", 404);
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         if (!people.ContainsKey(personId))
@@ -85,6 +89,7 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         var sharedEmail = email is not null && (PersonEmail.Normalize(people[personId].Email) == email ||
             accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId && PersonEmail.Normalize(account.Email) == email));
         changes.Add(ModelJson.Change(PersonDuplicateService.Decision(personId, separate.Id, sharedEmail ? email : null, actor)));
+        preparation?.Stop();
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return separate;
     }

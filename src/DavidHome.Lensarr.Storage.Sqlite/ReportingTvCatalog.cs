@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -165,6 +166,7 @@ internal static class ReportingTvCatalog
 
     internal static async Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.tv-facts");
         await ReportingDb.ExecuteAsync(connection, transaction, """
             UPDATE reporting_tv_sources AS s SET
               recorded=coalesce((SELECT sum(t.title_plays)+sum(t.native) FROM reporting_totals t WHERE t.server=s.connection AND t.item=s.external),0),
