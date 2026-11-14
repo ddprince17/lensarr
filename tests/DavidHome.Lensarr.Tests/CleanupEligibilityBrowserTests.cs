@@ -20,13 +20,15 @@ public sealed class CleanupEligibilityBrowserTests
         await using (var data = new TestFixture())
         {
             var seed = await TvBrowseFixture.SeedAsync(data, 3, 31, unknown: false);
+            var shared = seed.Episodes.Where(source => source.SeriesExternalId == "show-2").Take(2).ToArray();
             await app.SeedAsync(async store =>
             {
                 await store.WriteManyAsync(await data.Store.ReadAllAsync<Connection>());
                 await store.WriteManyAsync((await data.Store.ReadAllAsync<SourceItem>()).Select(source => source with
                 {
-                    Title = source.ExternalId == "show-1" ? "Harbor" : source.Title,
-                    SeriesTitle = source.SeriesExternalId == "show-1" ? "Harbor" : source.SeriesTitle
+                    Title = source.ExternalId == "show-1" ? "Harbor" : source.ExternalId == "show-2" ? "Shared Bay" : source.Title,
+                    SeriesTitle = source.SeriesExternalId == "show-1" ? "Harbor" : source.SeriesExternalId == "show-2" ? "Shared Bay" : source.SeriesTitle,
+                    Files = source.Id == shared[1].Id ? shared[0].Files : source.Files
                 }));
                 await store.WriteManyAsync(await data.Store.ReadAllAsync<ContentIdentity>());
                 await store.WriteAsync(new Protection { Id = "family", Name = "Family", ItemKey = seed.Roots[0] });

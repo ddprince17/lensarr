@@ -52,6 +52,28 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await expect(valid).toBeVisible();
     await expect(candidates.locator('.tv-browse-caption')).toContainText('2 matches');
     expect(certifications).toHaveLength(0);
+    // A valid closed parent cannot grant action proof to its shared-file children.
+    await search.fill('Shared Bay');
+    const sharedRoot = candidates.locator('[data-scope="series-0002"]');
+    await expect(sharedRoot).toBeVisible();
+    expect((await paintClick(sharedRoot.locator(':scope > .tv-browser-row > input'))).immediate).toBe(31);
+    await candidates.getByLabel('Show ineligible titles', { exact: true }).check();
+    await view.selectOption('episodes');
+    const sharedChild = candidates.locator('[data-scope="series-0002~tv~0:1"]');
+    await expect(sharedChild).toContainText('unselected episodes or copies');
+    await expect(sharedChild.locator('input')).toBeChecked();
+    await expect(sharedChild.locator('input')).toBeDisabled();
+    const independentChild = candidates.locator('[data-scope="series-0002~tv~0:3"] input');
+    await expect(independentChild).toBeEnabled();
+    expect((await paintClick(independentChild)).immediate).toBe(31);
+    await expect(independentChild).toBeChecked();
+    expect(await selected()).toEqual(['series-0002']);
+    await expect(page.locator('.toast')).toContainText('No selection was changed');
+    await candidates.getByRole('button', { name: 'Clear selection', exact: true }).click();
+    await candidates.getByLabel('Show ineligible titles', { exact: true }).uncheck();
+    await view.selectOption('grouped');
+    await search.fill('');
+    await expect(valid).toBeVisible();
     const whole = valid.locator(':scope > .tv-browser-row > input');
     expect((await paintClick(whole)).immediate).toBe(31);
     await expect(selection).toContainText('31 episodes selected');
@@ -96,7 +118,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await candidates.getByLabel('Show ineligible titles', { exact: true }).uncheck();
     await expect(candidates.locator('[data-scope^="series-0000~tv~"]')).toHaveCount(0);
     await search.fill('');
-    await expect(candidates.locator('.tv-browse-caption')).toContainText('62 matches');
+    await expect(candidates.locator('.tv-browse-caption')).toContainText('60 matches');
     const pager = candidates.getByRole('navigation', { name: 'Episodes pages', exact: true });
     await pager.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(pager).toContainText('Page 2');
@@ -150,8 +172,9 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(certifications).toHaveLength(0);
     await expect(candidates.getByText(/^Checking (series|season|episode)/)).toHaveCount(0);
     expect(errors).toEqual([]);
+    const realPreparation = preparation.slice();
     await require('./cleanup-candidates.cjs')(page, '/tmp/lensarr21-browser-fixture');
     console.log(JSON.stringify({ hiddenBeforePaging: true, reasonsVisible: true, zeroClickRequests: true,
-      frozenMembership: true, keyboard: true, staleCursorAndAbortedSearch: true, preparation, clickToPaint: clicks, jsErrors: errors }));
+      frozenMembership: true, keyboard: true, staleCursorAndAbortedSearch: true, preparation: realPreparation, clickToPaint: clicks, jsErrors: errors }));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

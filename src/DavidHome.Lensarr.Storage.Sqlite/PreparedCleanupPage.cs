@@ -68,7 +68,8 @@ internal static class PreparedCleanupPage
             }
         }
         var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction,
-            "SELECT json FROM reporting_cleanup_connections ORDER BY id", ct).ConfigureAwait(false);
+            "SELECT json FROM reporting_cleanup_connections WHERE id IN (SELECT value FROM json_each($connections)) ORDER BY id", ct,
+            ("$connections", JsonSerializer.Serialize(sources.Values.SelectMany(items => items).Select(item => item.ConnectionId).Distinct()))).ConfigureAwait(false);
         var resolved = new List<(string Source, string Path, string Key, bool Verified)>();
         await using (var command = ReportingDb.Command(connection, transaction, """
             SELECT source,path,asset,mapped FROM reporting_cleanup_inventory_files

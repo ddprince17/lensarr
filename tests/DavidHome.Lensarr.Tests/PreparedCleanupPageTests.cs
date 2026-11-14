@@ -15,11 +15,13 @@ public sealed class PreparedCleanupPageTests
     {
         await using var fixture = new TestFixture();
         await TvBrowseFixture.SeedAsync(fixture, 1, 3, mirrors: true, unknown: false);
+        await fixture.Store.WriteAsync(fixture.Connection("unrelated"));
         var policy = new CleanupPolicy { IncludeNeverPlayed = true };
         var page = await new SqliteTvDiscoveryQueries(fixture.DatabasePath).ReadAsync(view, new(), policy, default);
         foreach (var hit in page.Items)
         {
             var prepared = hit.PreparedSelection!;
+            Assert.IsFalse(prepared.SourceLabels.ContainsKey("unrelated"), "Proof metadata must be bounded to the selected inventory's connections.");
             var fresh = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [hit.Key], default)).Single();
             Assert.IsTrue(prepared.Complete, string.Join("; ", prepared.Candidate.Reasons));
             Assert.IsTrue(fresh.Eligible, string.Join("; ", fresh.Reasons));
@@ -52,6 +54,29 @@ public sealed class PreparedCleanupPageTests
         var shown = await query.ReadAsync("episodes", new() { ShowBlocked = true }, policy, default);
         Assert.IsTrue(shown.Items.Where(hit => hit.EpisodeNumber is 1 or 2).All(hit => !hit.CanReview &&
             hit.PreparedSelection!.Candidate.Reasons.Any(reason => reason.Contains("unselected", StringComparison.Ordinal))));
+    }
+
+    [TestMethod]
+    public async Task PartialEditionsAreFilteredBeforePagingWhileClosedSiblingsRemainSelectable()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 2, mirrors: true, unknown: false);
+        var copy = seed.Episodes.First(source => source.ConnectionId == "jf" && source.EpisodeNumber == 1);
+        await fixture.Store.WriteAsync(copy with { Files = [.. copy.Files, new("/movies/show-0/extra.mkv", 1000)] });
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        Assert.AreEqual(0L, (await query.ReadAsync("grouped", new(), policy, default)).TotalCount);
+        var page = await query.ReadAsync("episodes", new() { PageSize = 1 }, policy, default);
+        Assert.AreEqual(1L, page.TotalCount);
+        Assert.AreEqual(2, page.Items.Single().EpisodeNumber);
+        Assert.IsTrue(page.Items.Single().CanReview);
+        Assert.IsFalse(page.HasMore);
+        var shown = await query.ReadAsync("episodes", new() { ShowBlocked = true }, policy, default);
+        var blocked = shown.Items.Single(hit => hit.EpisodeNumber == 1);
+        Assert.IsFalse(blocked.CanReview);
+        Assert.IsTrue(blocked.PreparedSelection!.Candidate.Reasons.Any(reason => reason.Contains("partially overlap", StringComparison.Ordinal)));
+        var fresh = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [page.Items.Single().Key], default)).Single();
+        Assert.IsTrue(fresh.Eligible, string.Join("; ", fresh.Reasons));
     }
 
     [TestMethod]

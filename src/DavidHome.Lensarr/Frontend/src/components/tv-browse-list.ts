@@ -213,7 +213,7 @@ export class TvBrowseList extends LightDomElement {
                 aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${this.workspace.busy || state.loading || policyBlocked || (!selected && (!this.cleanup.preparedSelection(row, this.controller.state.revision) || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                ?disabled=${this.workspace.busy || state.loading || policyBlocked || !this.cleanup.preparedSelection(row, this.controller.state.revision) || (!selected && (this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
                 aria-disabled=${checking}
                 @click=${(event: Event) => {
                   if (checking) event.preventDefault();
@@ -283,7 +283,7 @@ export class TvBrowseList extends LightDomElement {
       (row) => !!this.cleanup?.preparedSelection(row, this.controller.state.revision),
     );
     const bulkSelected = bulkRows.filter((row) =>
-      this.cleanup?.tvSelected(row.key, row.rootKey),
+      this.cleanup?.tvSelected(row.key, row.rootKey, row.preparedSelection?.episodeKeys),
     ).length;
     return html`<div class="tv-row-list" aria-busy=${state.loading}>
       ${

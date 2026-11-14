@@ -25,6 +25,20 @@ public sealed class TvDiscoveryScalingTests
     }
 
     [TestMethod]
+    public async Task PreparedPolicyPagesKeepFixedBatchedReadsAsPageSizeGrows()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 2, 60, unknown: false);
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var single = await ObserveAsync(fixture, new() { TitleKey = seed.Roots[0], PageSize = 1 }, policy);
+        var page = await ObserveAsync(fixture, new() { TitleKey = seed.Roots[0], PageSize = 24 }, policy);
+        Assert.AreEqual(single.Statements, page.Statements, "Preparing the page must not add per-row queries.");
+        Assert.IsTrue(page.Statements <= 16, $"Prepared discovery used {page.Statements} statements.");
+        Assert.IsTrue(page.Bytes < 4 * 1024 * 1024, $"Prepared discovery allocated {page.Bytes} bytes for 24 hits.");
+        TestContext.WriteLine($"Prepared 1->24 rows: {single.Statements}->{page.Statements} SQL; {page.Bytes:N0} managed bytes.");
+    }
+
+    [TestMethod]
     public async Task DiscoveryKeepsFixedBatchedReadsWithoutRawCatalogOrHistoryJson()
     {
         await using var fixture = new TestFixture();
