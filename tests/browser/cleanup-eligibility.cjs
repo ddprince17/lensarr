@@ -1,0 +1,40 @@
+const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = [], certifications = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => { if (/\/scopes\/[^/]+\/preview|\/cleanup\/selections\/preview/.test(request.url())) certifications.push(request.url()); });
+    await page.goto(process.env.LENSARR_TEST_URL);
+    await page.getByLabel('Username', { exact: true }).fill('history-browser');
+    await page.getByLabel('Password', { exact: true }).fill('synthetic-history-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.goto(process.env.LENSARR_TEST_URL + '/#cleanup');
+    await page.getByRole('checkbox', { name: 'Include never-played titles', exact: true }).check();
+    await page.getByRole('button', { name: 'Refresh preview', exact: true }).click();
+    const candidates = page.getByRole('region', { name: 'Cleanup candidates', exact: true });
+    await expect(candidates.locator('[data-scope="series-0000"]')).toHaveCount(0);
+    const valid = candidates.locator('[data-scope="series-0001"]');
+    await expect(valid).toBeVisible();
+    expect(certifications).toHaveLength(0);
+    await candidates.getByRole('checkbox', { name: 'Show ineligible titles', exact: true }).check();
+    const protectedRow = candidates.locator('[data-scope="series-0000"]');
+    await expect(protectedRow).toContainText('Protected by an active preservation rule');
+    await expect(protectedRow.locator('input[type=checkbox]').first()).toBeDisabled();
+    await valid.locator('input[type=checkbox]').first().click();
+    await expect(valid.locator('input[type=checkbox]').first()).toBeChecked();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(certifications).toHaveLength(1);
+    await candidates.getByRole('combobox', { name: 'Cleanup view', exact: true }).selectOption('episodes');
+    await expect(candidates.locator('[data-scope^="series-0000~tv~"] input[type=checkbox]').first()).toBeDisabled();
+    await candidates.getByRole('checkbox', { name: 'Show ineligible titles', exact: true }).uncheck();
+    await expect(candidates.locator('[data-scope^="series-0000~tv~"]')).toHaveCount(0);
+    await expect(candidates.locator('[data-scope^="series-0001~tv~"]')).toHaveCount(3);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: '/tmp/audit19-cleanup-mobile.png', fullPage: true });
+    expect(errors).toEqual([]);
+    console.log(JSON.stringify({ hiddenBeforePaging: true, reasonsVisible: true, disabledKnownBlockers: true, selection: 'one automatic validation, no dialog', jsErrors: errors }));
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

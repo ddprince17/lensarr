@@ -11,6 +11,9 @@ internal static class ReportingTvPolicy
 
     internal static void Configure(SqliteConnection connection, CleanupPolicy policy, DateTimeOffset now)
     {
+        connection.CreateFunction("tv_now", () => ReportingDb.Date(now), isDeterministic: true);
+        connection.CreateFunction("tv_scope_root", (string key) => CleanupScopes.ParentKey(key), isDeterministic: true);
+        connection.CreateFunction("tv_intersects", (string left, string right) => CleanupScopes.Intersects(left, right), isDeterministic: true);
         connection.CreateFunction("tv_policy", (string kind, double? added, double? last, long? recorded, long? provider, long? resume, long? size) =>
         {
             var facts = new CleanupPolicyFacts(kind == "movie" ? MediaKind.Movie : MediaKind.Series,
@@ -58,8 +61,21 @@ internal static class ReportingTvPolicy
             SELECT 1 FROM policy_source_keys source WHERE source.root=n.root AND source.connection=h.server AND source.external=h.item
               AND source.library IN (SELECT value FROM json_each($libraries))))
           GROUP BY n.id
+        ), policy_safeguards AS MATERIALIZED (
+          SELECT n.id,
+            CASE WHEN EXISTS(SELECT 1 FROM reporting_protections p JOIN reporting_cleanup_rules d ON d.id=p.rule
+              WHERE p.title=n.id AND (d.expires IS NULL OR d.expires>tv_now())) THEN 1 ELSE 0 END
+            | CASE WHEN EXISTS(SELECT 1 FROM reporting_cleanup_keeps k WHERE 1=1
+              AND (k.root=n.root OR k.root IN (SELECT value FROM json_each(n.json,'$.aliases')))
+              AND tv_intersects(n.id,k.item)) THEN 2 ELSE 0 END
+            | CASE WHEN EXISTS(SELECT 1 FROM reporting_uncertain u
+              WHERE (tv_scope_root(u.item)=n.root OR tv_scope_root(u.item) IN (SELECT value FROM json_each(n.json,'$.aliases')))
+              AND tv_intersects(n.id,u.item)) THEN 4 ELSE 0 END
+            | CASE WHEN EXISTS(SELECT 1 FROM policy_members m JOIN reporting_cleanup_servers c ON c.id=m.connection
+              WHERE m.node=n.id AND c.deletion=0) THEN 8 ELSE 0 END safety_flags
+          FROM policy_catalog n
         ), policy_facts AS MATERIALIZED (
-          SELECT n.rowid rowid,n.*,tv_policy(n.kind,
+          SELECT n.rowid rowid,n.*,b.safety_flags,tv_policy(n.kind,
             CASE WHEN $libraries='[]' THEN n.added ELSE coalesce(s.added,n.added) END,
             CASE WHEN $libraries='[]' THEN n.last WHEN n.level=0 THEN max(coalesce(h.last,-1e100),coalesce(c.last,-1e100))
               ELSE coalesce(s.last,-1e100) END,
@@ -67,7 +83,7 @@ internal static class ReportingTvPolicy
             CASE WHEN n.level=0 THEN c.provider ELSE s.provider END,
             CASE WHEN n.level=0 THEN c.resume ELSE s.resume END,
             CASE WHEN $libraries='[]' THEN n.size ELSE z.size END) aggregate_flags
-          FROM policy_catalog n LEFT JOIN policy_sources s ON s.node=n.id LEFT JOIN policy_sizes z ON z.node=n.id
+          FROM policy_catalog n JOIN policy_safeguards b ON b.id=n.id LEFT JOIN policy_sources s ON s.node=n.id LEFT JOIN policy_sizes z ON z.node=n.id
           LEFT JOIN policy_root_counters c ON c.node=n.id LEFT JOIN policy_root_history h ON h.node=n.id
         ), policy_episode_assets AS (
           SELECT m.node,m.member,f.asset,max(f.size) size FROM policy_members m JOIN reporting_tv_files f ON f.source=m.id
@@ -95,7 +111,7 @@ internal static class ReportingTvPolicy
         """;
 
     internal static string Visible(string alias) =>
-        $"({alias}.own_flags & ~{UnknownMask})=0 AND ({alias}.root_flags & ~{UnknownMask})=0 AND ({alias}.parent_flags & ~{UnknownMask})=0";
+        $"{alias}.safety_flags=0 AND ({alias}.own_flags & ~{UnknownMask})=0 AND ({alias}.root_flags & ~{UnknownMask})=0 AND ({alias}.parent_flags & ~{UnknownMask})=0";
 
     internal static async Task<Dictionary<string, CleanupEligibility>> ReadAsync(SqliteConnection connection, SqliteTransaction transaction,
         TvScopeRow[] rows, CleanupPolicy? policy, DateTimeOffset now, CancellationToken ct)
@@ -107,15 +123,17 @@ internal static class ReportingTvPolicy
         Configure(connection, policy, now);
         var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, rows, ct).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, transaction,
-            "WITH " + Cte + " SELECT id,own_flags FROM policy_rows WHERE id IN (SELECT value FROM json_each($keys))",
+            "WITH " + Cte + " SELECT id,own_flags,safety_flags FROM policy_rows WHERE id IN (SELECT value FROM json_each($keys))",
             ("$libraries", JsonSerializer.Serialize(policy.LibraryIds)), ("$keys", JsonSerializer.Serialize(contexts.Keys)),
             ("$policyRoots", JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct())));
         var flags = new Dictionary<string, CleanupPolicyFailure>();
+        var safeguards = new Dictionary<string, long>();
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 flags[reader.GetString(0)] = (CleanupPolicyFailure)reader.GetInt64(1);
+                safeguards[reader.GetString(0)] = reader.GetInt64(2);
             }
         }
         CleanupPolicyIssue[] Reasons(string key) => CleanupPolicyRules.Reasons(flags.GetValueOrDefault(key), key)
@@ -126,12 +144,35 @@ internal static class ReportingTvPolicy
             var ancestorFlags = ancestorKeys.Aggregate(CleanupPolicyFailure.None, (value, key) => value | flags.GetValueOrDefault(key));
             return new CleanupEligibility
             {
+                BlockingReasons = BlockingReasons(safeguards[row.Key]),
                 PolicyEligible = CleanupPolicyRules.Eligible(flags[row.Key]),
                 OwnReasons = Reasons(row.Key),
                 AncestorPolicyEligible = CleanupPolicyRules.Eligible(ancestorFlags),
                 AncestorReasons = ancestorKeys.SelectMany(Reasons).ToArray()
             };
         });
+    }
+
+    private static string[] BlockingReasons(long flags)
+    {
+        var reasons = new List<string>();
+        if ((flags & 1) != 0)
+        {
+            reasons.Add("Protected by an active preservation rule");
+        }
+        if ((flags & 2) != 0)
+        {
+            reasons.Add("Pending keep request");
+        }
+        if ((flags & 4) != 0)
+        {
+            reasons.Add("A prior deletion outcome is uncertain; verify and resolve it before planning this title again");
+        }
+        if ((flags & 8) != 0)
+        {
+            reasons.Add("Deletion is disabled on a source media server");
+        }
+        return [.. reasons];
     }
 
     private static string OrFlags(string column) => string.Join(" | ", Enum.GetValues<CleanupPolicyFailure>()

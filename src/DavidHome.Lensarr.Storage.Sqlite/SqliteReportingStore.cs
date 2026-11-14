@@ -150,11 +150,14 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     /// <inheritdoc />
     public async Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default)
     {
+        using var wait = ReportingActivity.Source.StartActivity("storage.write.wait");
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
+        wait?.Stop();
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var transaction = connection.BeginTransaction();
+            using var write = ReportingActivity.Source.StartActivity("storage.write.transaction");
             var projection = new ReportingChanges();
             foreach (var change in changes)
             {
@@ -169,7 +172,10 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 projection.Add(change, before);
                 await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
             }
-            await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
+            using (ReportingActivity.Source.StartActivity("storage.write.projection"))
+            {
+                await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
+            }
             transaction.Commit();
         }
         finally

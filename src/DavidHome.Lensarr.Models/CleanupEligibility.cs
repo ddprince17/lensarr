@@ -3,6 +3,8 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>Policy decisions kept separate from finite inventory proof, action limits and deletion authorization.</summary>
 public sealed record CleanupEligibility
 {
+    /// <summary>Known current safeguards that prevent selection, independently of policy and inventory proof.</summary>
+    public string[] BlockingReasons { get; init; } = [];
     /// <summary>True for evaluated policy pass, false for known failure, or null for unavailable/unevaluated facts.</summary>
     public bool? PolicyEligible { get; init; }
     /// <summary>Structured own-scope policy failures or missing facts.</summary>

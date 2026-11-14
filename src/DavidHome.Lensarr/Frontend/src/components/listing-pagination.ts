@@ -13,6 +13,7 @@ export class ListingPagination extends LightDomElement {
     revision: { type: Number },
     retryable: { type: Boolean },
     reloadLabel: {},
+    fixedSize: { type: Boolean },
   };
   listing!: PagedListing<unknown>;
   label = 'Results';
@@ -20,6 +21,7 @@ export class ListingPagination extends LightDomElement {
   revision = 0;
   retryable = true;
   reloadLabel = 'Start over';
+  fixedSize = false;
 
   private async navigate(delta: number, event: Event): Promise<void> {
     const button = event.currentTarget as HTMLButtonElement;
@@ -63,16 +65,20 @@ export class ListingPagination extends LightDomElement {
           ${s.loading ? html`<span class="spinner sync-spinner" aria-hidden="true"></span> Updating…` : `${s.items.length} ${(s.items.length === 1 && this.singularLabel ? this.singularLabel : this.label).toLocaleLowerCase()} on this page`}
         </span>
         <div class="listing-controls">
-          <label
-            >Per page
-            <select
-              aria-label=${`${this.label} per page`}
-              .value=${live(String(s.pageSize))}
-              @change=${(event: Event) => void this.listing.resize(Number((event.target as HTMLSelectElement).value))}
-            >
-              ${[12, 24, 48, 96].map((size) => html`<option value=${size} .selected=${s.pageSize === size}>${size}</option>`)}
-            </select></label
-          >
+          ${
+            this.fixedSize
+              ? nothing
+              : html`<label
+                  >Per page
+                  <select
+                    aria-label=${`${this.label} per page`}
+                    .value=${live(String(s.pageSize))}
+                    @change=${(event: Event) => void this.listing.resize(Number((event.target as HTMLSelectElement).value))}
+                  >
+                    ${[12, 24, 48, 96].map((size) => html`<option value=${size} .selected=${s.pageSize === size}>${size}</option>`)}
+                  </select></label
+                >`
+          }
           <span class="listing-page">Page ${s.page}</span>
           <button
             class="button small"

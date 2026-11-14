@@ -88,6 +88,45 @@ public sealed class TvBrowseController(ITvBrowseQueries queries, CurrentPersonSe
         return Ok(await queries.ActivityAsync(rootKey, scopeKey, personId, request, ct));
     }
 
+    /// <summary>Returns chronological playback records across all authorized viewers of an exact catalog scope.</summary>
+    /// <param name="rootKey">Canonical catalog root.</param>
+    /// <param name="scopeKey">Exact root, season or episode scope.</param>
+    /// <param name="request">Optional viewer and master-series season filters.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>At most four records, each identifying its viewer.</returns>
+    [HttpGet("{rootKey}/scopes/{scopeKey}/history")]
+    public async Task<IActionResult> AggregateHistoryAsync(string rootKey, string scopeKey, [FromQuery] ListingRequest request, CancellationToken ct)
+    {
+        var person = await HistoryPersonAsync(ct);
+        var page = await queries.HistoryAsync(rootKey, scopeKey, request, person, ct);
+        return Ok(page with
+        {
+            Items = [.. page.Items.Select(record => record with { ConnectionName = IsAdministrator ? record.ConnectionName : record.MediaServer.ToString() })]
+        });
+    }
+
+    /// <summary>Returns current catalog seasons for the master-series history filter.</summary>
+    /// <param name="rootKey">Canonical master series.</param>
+    /// <param name="request">Bounded paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>A bounded page of season choices.</returns>
+    [HttpGet("{rootKey}/history/seasons")]
+    public async Task<IActionResult> HistorySeasonsAsync(string rootKey, [FromQuery] ListingRequest request, CancellationToken ct)
+    {
+        await HistoryPersonAsync(ct);
+        return Ok(await queries.SeasonsAsync(rootKey, request, ct));
+    }
+
+    private async Task<string?> HistoryPersonAsync(CancellationToken ct)
+    {
+        if (IsAdministrator)
+        {
+            return null;
+        }
+        return await people.PersonIdAsync(HttpContext, ct)
+            ?? throw new ReportingException("Link your account to view playback records.", 403);
+    }
+
     private ListingRequest Defaults(ListingRequest request) => request.TitleKey is not null && !HttpContext.Request.Query.ContainsKey("pageSize") ?
         request with { PageSize = 12 } : request;
 

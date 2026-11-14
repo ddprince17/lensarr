@@ -13,6 +13,15 @@ public sealed record ListingRequest
     /// <summary>An optional explicit TV season scope: nonnegative numbering or unknown, intersected with parsed search.</summary>
     [MaxLength(32)]
     public string? Season { get; init; }
+    /// <summary>An optional exact viewer within the caller's authorized history.</summary>
+    [MaxLength(300)]
+    public string? PersonId { get; init; }
+    /// <summary>An optional viewer display-name substring applied before history paging.</summary>
+    [MaxLength(100)]
+    public string? Viewer { get; init; }
+    /// <summary>An optional catalog season key, accepted only for a master series history.</summary>
+    [MaxLength(300)]
+    public string? SeasonScopeKey { get; init; }
     /// <summary>The supported ordering for this listing.</summary>
     public string? Sort { get; init; }
     /// <summary>Optional linked-account provider filter.</summary>

@@ -1,0 +1,76 @@
+const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = [], calls = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => { if (request.url().includes('/history')) calls.push(request.url()); });
+    const base = process.env.LENSARR_TEST_URL;
+    await page.goto(base);
+    await page.getByLabel('Username', { exact: true }).fill('history-browser');
+    await page.getByLabel('Password', { exact: true }).fill('synthetic-history-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Media library', exact: true }).click();
+    await page.locator('library-page .tv-title-button').filter({ hasText: 'Show 0000' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('[data-evidence="history"] > summary').click();
+    const history = dialog.locator('tv-playback-history'), rows = history.locator('.tv-playback-row');
+    await expect(rows).toHaveCount(4);
+    await expect(history.locator('.tv-person')).toHaveText(['Alice', 'Bob', 'Alice', 'Bob']);
+    await expect(history.getByLabel('Playback records per page', { exact: true })).toHaveCount(0);
+    await expect(history.getByText('Find a person', { exact: true })).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(calls.filter(url => !url.includes('/seasons')).length).toBe(1);
+    const pager = history.getByRole('navigation', { name: 'Playback records pages', exact: true });
+    await pager.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(pager).toContainText('Page 2');
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('Alice');
+    await expect(rows).toHaveCount(3);
+    await expect(history.locator('.tv-person')).toHaveText(['Alice', 'Alice', 'Alice']);
+    await expect(pager).toContainText('Page 1');
+    const seasons = history.getByLabel('Filter by season', { exact: true });
+    await seasons.selectOption({ label: 'Season 1' });
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Episode 0030');
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('Nobody');
+    await expect(history.getByText('No playback records found.', { exact: true })).toBeVisible();
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('');
+    await seasons.selectOption('');
+    await expect(rows).toHaveCount(4);
+    await page.screenshot({ path: '/tmp/audit19-history-desktop.png', fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(rows).toHaveCount(4);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: '/tmp/audit19-history-mobile.png', fullPage: true });
+    // A delayed old viewer result must not overwrite the most recent filter.
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/history?*', async route => {
+      if (new URL(route.request().url()).searchParams.get('viewer') === 'Alice') { await gate; }
+      await route.continue().catch(() => {});
+    });
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('Alice');
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('Bob');
+    await expect(rows).toHaveCount(3);
+    release();
+    await expect(history.locator('.tv-person')).toHaveText(['Bob', 'Bob', 'Bob']);
+    await page.unroute('**/history?*');
+    await page.route('**/history?*', route => route.fulfill({ status: 503, json: { error: 'Synthetic history unavailable' } }));
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('retry');
+    await expect(history.getByRole('alert')).toBeVisible();
+    await page.unroute('**/history?*');
+    await history.getByLabel('Filter by viewer name', { exact: true }).fill('');
+    await expect(rows).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await page.getByRole('combobox', { name: 'Media library view', exact: true }).selectOption('episodes');
+    await page.locator('library-page .tv-title-button').filter({ hasText: 'Show 0000' }).first().click();
+    await dialog.locator('[data-evidence="history"] > summary').click();
+    await expect(rows).toHaveCount(3);
+    await expect(history.getByLabel('Filter by season', { exact: true })).toHaveCount(0);
+    expect(calls.at(-1)).toMatch(/scopes\/[^/]+~tv~/);
+    expect(errors).toEqual([]);
+    console.log(JSON.stringify({ desktop: '4 rows', mobile: '4 rows, no overflow', pagination: '4+2', viewerSeason: 'passed', staleResponse: 'passed', jsErrors: errors }));
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
