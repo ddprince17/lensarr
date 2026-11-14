@@ -9,7 +9,7 @@ import type { TvBrowsePage } from '../models/tv-browse-page';
 import { ApiRequestError } from '../models/api-request-error';
 import { browseTv } from '../services/tv-browse-api';
 
-/** One bounded browse cursor; it never requests cleanup proof or retains visited descendants. */
+/** One bounded browse cursor; cleanup pages include prepared proofs before selection. */
 export class TvBrowseController extends FeatureController<TvBrowseState> {
   readonly listing: PagedListing<MediaDiscoveryHit>;
   constructor(
@@ -26,11 +26,14 @@ export class TvBrowseController extends FeatureController<TvBrowseState> {
       totalCount: 0,
       changed: false,
     });
-    this.listing = new PagedListing(
+    this.listing = new PagedListing<MediaDiscoveryHit>(
       workspace,
       async (query, signal) => {
         try {
-          return await browseTv(query, this.context().policy, signal);
+          const policy = this.context().policy;
+          const preparedPolicyKey = JSON.stringify(policy);
+          const page = await browseTv(query, policy, signal);
+          return { ...page, items: page.items.map((row) => ({ ...row, preparedPolicyKey })) };
         } catch (error) {
           if (!signal.aborted && error instanceof ApiRequestError && error.status === 409) {
             this.state.changed = true;

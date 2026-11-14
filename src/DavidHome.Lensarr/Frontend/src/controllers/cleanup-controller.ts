@@ -1,7 +1,7 @@
 import { cleanupPolicyBlock } from '../utils/cleanup-policy-block';
 import type { TvNode } from '../models/tv-node';
 import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
-import { ApiRequestError } from '../models/api-request-error';
+import { changeCleanupSelection } from './cleanup-selection';
 import type { TvBrowseController } from './tv-browse-controller';
 import type { TvViewMode } from '../models/tv-view-mode';
 import type { Batch } from '../models/batch';
@@ -161,15 +161,20 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   get partialEpisodeCount() {
-    return [...this.state.selected]
-      .filter((key) => key.includes('~tv~'))
-      .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
+    return new Set(
+      [...this.state.selected].flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? []),
+    ).size;
   }
 
-  tvSelected(key: string, rootKey = key.split('~tv~')[0]) {
+  tvSelected(key: string, _rootKey = key.split('~tv~')[0], members?: string[]) {
     return (
       this.state.selected.has(key) ||
-      this.state.selected.has(rootKey) ||
+      (!!members?.length &&
+        members.every((episode) =>
+          [...this.state.selected].some((parent) =>
+            this.tvSelections.get(parent)?.episodeKeys.includes(episode),
+          ),
+        )) ||
       [...this.state.selected].some((parent) =>
         this.tvSelections.get(parent)?.episodeKeys.includes(key),
       )
@@ -177,17 +182,15 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   selectedEpisodes(rootKey: string, season?: number | null) {
-    return [...this.state.selected].reduce((count, key) => {
-      const proof = this.tvSelections.get(key);
-      return (
-        count +
-        (key.startsWith(rootKey + '~tv~') &&
-        proof &&
-        (season === undefined || proof.seasonNumber === season)
-          ? proof.episodeCount
-          : 0)
-      );
-    }, 0);
+    return new Set(
+      [...this.state.selected]
+        .flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? [])
+        .filter(
+          (key) =>
+            key.startsWith(rootKey + '~tv~') &&
+            (season === undefined || Number(key.split('~tv~')[1].split(':')[0]) === season),
+        ),
+    ).size;
   }
 
   checkingSelection(key: string) {
@@ -227,31 +230,52 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.selectionIssues.clear();
   }
 
-  async checkPageSelections(rows: MediaDiscoveryHit[], revision: string, selected: boolean) {
-    const reviewable = rows.filter((row) => row.canReview && !this.policyBlocked(row));
-    if (!selected) {
-      for (const row of rows) await this.checkTvSelection(row, false, revision);
-      return;
-    }
-    const additions = reviewable.filter((row) => !this.tvSelected(row.key, row.rootKey));
-    const finite = additions.reduce(
-      (count, row) => count + (row.kind === 'episode' ? row.episodeCount : 0),
-      0,
+  preparedSelection(row: MediaDiscoveryHit, revision: string) {
+    const proof = row.preparedSelection;
+    return row.canReview &&
+      !this.policyBlocked(row) &&
+      proof?.complete &&
+      proof.eligible &&
+      proof.fingerprint &&
+      proof.revision === revision &&
+      row.preparedPolicyKey === JSON.stringify(this.state.policy)
+      ? proof
+      : null;
+  }
+
+  checkPageSelections(rows: MediaDiscoveryHit[], revision: string, selected: boolean) {
+    const nodes = rows.map((row) =>
+      selected
+        ? this.preparedSelection(row, revision)
+        : (this.tvSelections.get(row.key) ?? row.preparedSelection),
     );
-    if (
-      this.partialEpisodeCount + finite > this.selectionLimit ||
-      this.state.selected.size + additions.length > this.selectionLimit
-    ) {
+    if (nodes.some((node) => !node)) {
       this.workspace.notify(
-        'This page exceeds the 200-item selection limit. Choose fewer items. No items from this page were added.',
+        'A selection is no longer ready. Reload this page. No selection was changed.',
       );
       return;
     }
-    const epoch = this.selectionEpoch;
-    for (const row of additions) {
-      if (epoch !== this.selectionEpoch) return;
-      await this.checkTvSelection(row, true, revision);
+    this.applyPreparedSelection(nodes as TvNode[], selected);
+  }
+
+  private applyPreparedSelection(nodes: TvNode[], selected: boolean) {
+    const next = changeCleanupSelection(
+      { selected: this.state.selected, proofs: this.tvSelections },
+      nodes,
+      selected,
+      this.selectionLimit,
+    );
+    if (!next) {
+      this.workspace.notify(
+        'This change cannot form a verified selection within 200 episodes. No selection was changed. Remove the parent first to choose independent safe scopes.',
+      );
+      return;
     }
+    this.tvSelections.clear();
+    for (const [key, proof] of next.proofs) this.tvSelections.set(key, proof);
+    this.state.selected = next.selected;
+    this.pruneSelectionProofs();
+    this.workspace.requestUpdate();
   }
 
   policyBlocked(row: MediaDiscoveryHit): boolean {
@@ -310,73 +334,13 @@ export class CleanupController extends FeatureController<CleanupState> {
     return [...this.state.selected].some((key) => this.selectionIssues.has(key));
   }
 
-  async checkTvSelection(row: MediaDiscoveryHit, selected: boolean, revision: string) {
-    this.selectionRequests.get(row.key)?.abort();
-    this.selectionRequests.delete(row.key);
+  checkTvSelection(row: MediaDiscoveryHit, selected: boolean, revision: string) {
+    const proof = selected
+      ? this.preparedSelection(row, revision)
+      : (this.tvSelections.get(row.key) ?? row.preparedSelection);
+    if (!proof) return;
     this.selectionIssues.delete(row.key);
-    if (!selected && (row.kind === 'movie' || row.kind === 'series')) {
-      this.selectCandidate({ item: row.item, eligible: false, reasons: [], warnings: [] }, false);
-      return;
-    }
-    if (!selected) {
-      const proof = this.tvSelections.get(row.key);
-      this.selectTv(
-        proof ??
-          ({
-            key: row.key,
-            episodeKeys:
-              row.kind === 'season'
-                ? [...this.state.selected].filter((key) => key.startsWith(row.key + ':'))
-                : [row.key],
-            episodeCount: row.episodeCount,
-            seasonNumber: row.seasonNumber,
-            episodeNumber: row.episodeNumber,
-            item: row.item,
-          } as TvNode),
-        false,
-        row.rootKey,
-      );
-      return;
-    }
-    if (!row.canReview || !revision || this.policyBlocked(row)) return;
-    const request = new AbortController(),
-      epoch = this.selectionEpoch;
-    this.selectionRequests.set(row.key, request);
-    this.selectionRows.set(row.key, row);
-    this.workspace.requestUpdate();
-    try {
-      const { reviewMediaSelection } = await import('../services/review-media-selection');
-      const review = await reviewMediaSelection(row, revision, this.state.policy, request.signal);
-      if (request.signal.aborted || epoch !== this.selectionEpoch || this.policyBlocked(row))
-        return;
-      if (!review.verified) {
-        this.selectionIssues.set(
-          row.key,
-          review.candidate.reasons.length
-            ? review.candidate.reasons
-            : ['This scope cannot be verified for cleanup.'],
-        );
-        return;
-      }
-      if (review.node) this.selectTv(review.node, true, row.rootKey);
-      else this.selectCandidate(review.candidate, true);
-    } catch (error) {
-      if (!request.signal.aborted && epoch === this.selectionEpoch) {
-        this.selectionIssues.set(row.key, [
-          error instanceof ApiRequestError && error.status === 409
-            ? 'The library changed or this scope cannot be certified. Reload this list and review the selection.'
-            : error instanceof Error
-              ? error.message
-              : 'This selection could not be checked.',
-        ]);
-      }
-    } finally {
-      if (this.selectionRequests.get(row.key) === request) {
-        this.selectionRequests.delete(row.key);
-        this.selectionRows.delete(row.key);
-      }
-      this.workspace.requestUpdate();
-    }
+    this.applyPreparedSelection([proof], selected);
   }
 
   private pruneSelectionProofs() {
@@ -386,53 +350,8 @@ export class CleanupController extends FeatureController<CleanupState> {
       if (!this.state.selected.has(key)) this.selectionNames.delete(key);
   }
 
-  selectTv(node: TvNode, selected: boolean, parentKey?: string) {
-    if (selected && (!node.complete || !node.eligible)) return;
-    this.tvSelections.set(node.key, node);
-    const next = new Set(this.state.selected);
-    const root = parentKey ?? node.item.parentTitleKey ?? node.key.split('~tv~')[0];
-    const broad = next.delete(root);
-    for (const key of [...next]) {
-      const parent = this.tvSelections.get(key);
-      if (parent?.episodeKeys.includes(node.key) && key !== node.key) {
-        next.delete(key);
-        for (const child of parent.episodeKeys)
-          if (child !== node.key) {
-            next.add(child);
-            if (!this.tvSelections.has(child))
-              this.tvSelections.set(child, {
-                ...parent,
-                key: child,
-                episodeCount: 1,
-                episodeKeys: [child],
-                fingerprint: parent.episodeFingerprints[child],
-                assetKeys: parent.episodeAssets[child] || [],
-              });
-          }
-      }
-    }
-    if (selected) {
-      if (!node.complete || !node.eligible) return;
-      for (const child of node.episodeKeys) next.delete(child);
-      next.add(node.key);
-    } else {
-      next.delete(node.key);
-      for (const child of node.episodeKeys) next.delete(child);
-    }
-    const count = [...next]
-      .filter((key) => key.includes('~tv~'))
-      .reduce((sum, key) => sum + (this.tvSelections.get(key)?.episodeCount ?? 1), 0);
-    if (count > 200 || next.size > this.selectionLimit) {
-      this.pruneSelectionProofs();
-      this.workspace.notify('Choose at most 200 finite episodes. This selection was not added.');
-      return;
-    }
-    this.state.selected = next;
-    this.pruneSelectionProofs();
-    if (broad)
-      this.workspace.notify(
-        'Whole-series selection cleared. Only your explicit finite selections remain.',
-      );
+  selectTv(node: TvNode, selected: boolean, _parentKey?: string) {
+    this.applyPreparedSelection([node], selected);
   }
 
   async setView(view: TvViewMode) {
@@ -646,9 +565,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       policy: this.state.policy,
       itemKeys: [...this.state.selected],
       scopeFingerprints: Object.fromEntries(
-        [...this.state.selected]
-          .filter((key) => key.includes('~tv~'))
-          .map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
+        [...this.state.selected].map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
       ),
     });
     this.batchListing.reset();

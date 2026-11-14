@@ -34,13 +34,18 @@ public sealed class TvDiscoveryQueryTests
         Assert.AreEqual(30L, specials.TotalCount);
         Assert.IsTrue(specials.Items.All(hit => hit.SeasonNumber == 0));
         var unknown = await query.ReadAsync("episodes", request with { Season = "unknown" }, policy, default);
-        Assert.AreEqual(1L, unknown.TotalCount);
-        Assert.IsNull(unknown.Items.Single().SeasonNumber);
+        Assert.AreEqual(cleanup ? 0L : 1L, unknown.TotalCount);
+        var shownUnknown = await query.ReadAsync("episodes", request with { Season = "unknown", ShowBlocked = true }, policy, default);
+        Assert.IsNull(shownUnknown.Items.Single().SeasonNumber);
+        if (cleanup)
+        {
+            Assert.IsFalse(shownUnknown.Items.Single().CanReview);
+        }
         var unknownSeries = await query.ReadAsync("series", request with { TitleKey = null, Season = "unknown" }, policy, default);
         Assert.AreEqual(1L, unknownSeries.TotalCount);
         Assert.AreEqual(seed.Roots[0], unknownSeries.Items.Single().Key);
         var all = await query.ReadAsync("episodes", request with { Season = null }, policy, default);
-        Assert.AreEqual(66L, all.TotalCount);
+        Assert.AreEqual(cleanup ? 65L : 66L, all.TotalCount);
         var conflict = await query.ReadAsync("episodes", request with { Search = "s2e3" }, policy, default);
         Assert.AreEqual(0L, conflict.TotalCount);
         Assert.AreEqual(0, conflict.Items.Length);
@@ -107,8 +112,13 @@ public sealed class TvDiscoveryQueryTests
         var wrongCopy = await query.ReadAsync("episodes", new() { SourceItemId = seed.Episodes.First(e => e.ConnectionId == "jf").Id }, policy, default);
         Assert.AreEqual(0L, wrongCopy.TotalCount);
         var selected = await query.ReadAsync("episodes", new() { MediaServerId = "plex", PageSize = 1 }, policy, default);
-        Assert.AreEqual(3L, selected.TotalCount);
-        Assert.AreEqual(1, selected.Items.Single().SourceCount);
+        Assert.AreEqual(0L, selected.TotalCount, "Unselected mirrored copies still own the same files.");
+        var restricted = await query.ReadAsync("episodes", new() { MediaServerId = "plex", PageSize = 1, ShowBlocked = true }, policy, default);
+        Assert.AreEqual(3L, restricted.TotalCount);
+        Assert.AreEqual(1, restricted.Items.Single().SourceCount);
+        Assert.IsFalse(restricted.Items.Single().CanReview);
+        var current = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [restricted.Items.Single().Key], default)).Single();
+        Assert.IsFalse(current.Eligible, "Prepared list and authoritative admission must agree about file closure.");
         await fixture.Store.WriteAsync(new UsageCounter
         {
             Id = "series-counter",

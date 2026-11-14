@@ -94,7 +94,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByRole('heading', { name: 'Make room, thoughtfully' })).toBeVisible();
   await verifyCleanupCandidates(page, artifactPath);
   await verifyCleanupWorkflow(page, artifactPath);
-  await page.getByRole('checkbox', { name: 'Check and select whole titles on this page', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Select whole titles on this page', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Create draft', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Create draft', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Prepare notices', exact: true }).first()).toBeVisible();

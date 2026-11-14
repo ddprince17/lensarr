@@ -31,7 +31,21 @@ const toHit = (candidate) => ({
   seasonNumber: null,
   episodeNumber: null,
   kind: 'movie',
-  canReview: true,
+  canReview: candidate.eligible,
+  preparedSelection: {
+    ...candidate,
+    key: candidate.item.key,
+    complete: candidate.eligible,
+    fingerprint: 'inventory-' + candidate.item.key,
+    revision: 'browse-v1',
+    episodeCount: 0,
+    episodeKeys: [],
+    episodeFingerprints: {},
+    episodeAssets: {},
+    assetKeys: [],
+    sourceItemIds: [],
+    sourceLabels: {},
+  },
   eligibility: {
     ...eligibility(candidate.eligible),
     ownReasons: candidate.reasons.map((message) => ({
@@ -110,7 +124,9 @@ function setup(context, count = 72) {
 }
 const selectPage = (review, selected = true) =>
   review.checkPageSelections(
-    review.tvBrowse.listing.state.items,
+    review.tvBrowse.listing.state.items.filter((row) =>
+      review.preparedSelection(row, review.tvBrowse.state.revision),
+    ),
     review.tvBrowse.state.revision,
     selected,
   );
@@ -171,7 +187,7 @@ test('overflow bulk leaves the existing selection intact instead of silently tru
   await review.tvBrowse.listing.navigate(1);
   await selectPage(review);
   assert.equal(review.state.selected.size, 192);
-  assert.match(notifications.at(-1), /No items/);
+  assert.match(notifications.at(-1), /No selection was changed/);
   for (const row of review.tvBrowse.listing.state.items.slice(0, 8))
     await review.checkTvSelection(row, true, 'browse-v1');
   assert.equal(review.state.selected.size, 200);
@@ -234,10 +250,10 @@ test('finite season narrowing removes the parent and whole-series scope never su
   review.selectTv(child, false);
   assert.deepEqual([...review.state.selected], keys.slice(1));
   assert.equal(review.partialEpisodeCount, 2);
-  review.selectCandidate(root, true);
+  review.selectTv({ ...season, key: root.item.key }, true);
   assert.deepEqual([...review.state.selected], [root.item.key]);
   review.selectTv(child, false);
-  assert.deepEqual([...review.state.selected], []);
+  assert.deepEqual([...review.state.selected], keys.slice(1));
 });
 
 test('finite selections reject overflow atomically and submit observed inventory digests', async (context) => {
@@ -292,206 +308,88 @@ const proofFor = (row, eligible = true) => ({
   sourceLabels: {},
 });
 
-test('only a completed eligible explicit certification selects a TV scope', async (context) => {
-  const { review, setCertification, calls } = setup(context);
-  const row = tvRow();
-  let respond;
-  setCertification((request, options) => {
-    assert.equal(request.searchParams.get('revision'), 'browse-v1');
-    assert.equal(options.method, 'POST');
-    return new Promise((resolve) => {
-      respond = resolve;
-    });
-  });
-  const pending = review.checkTvSelection(row, true, 'browse-v1');
-  assert.equal(review.hasSelectionChecks, true);
+test('prepared checkbox and page selection are synchronous and issue zero requests', async (context) => {
+  const { review, calls } = setup(context);
+  await review.loadCandidates();
+  const rows = review.tvBrowse.listing.state.items;
+  const before = calls.length;
+  review.checkTvSelection(rows[0], true, 'browse-v1');
+  assert.deepEqual([...review.state.selected], [rows[0].key]);
+  review.checkPageSelections(rows, 'browse-v1', true);
+  assert.equal(review.state.selected.size, 24);
+  assert.equal(calls.length, before);
+  assert.equal(review.hasSelectionChecks, false);
+  review.checkPageSelections(rows, 'browse-v1', false);
   assert.equal(review.state.selected.size, 0);
-  await flush();
-  respond(Response.json(proofFor(row)));
-  await pending;
+  assert.equal(calls.length, before);
+});
+
+test('missing, failed, stale revision and stale policy proofs never become selected', (context) => {
+  const { review, calls } = setup(context);
+  const row = tvRow();
+  row.preparedSelection = { ...proofFor(row), revision: 'browse-v1' };
+  row.preparedPolicyKey = JSON.stringify(review.state.policy);
+  for (const invalid of [
+    { ...row, preparedSelection: null },
+    { ...row, preparedSelection: { ...row.preparedSelection, complete: false } },
+    { ...row, preparedSelection: { ...row.preparedSelection, eligible: false } },
+    { ...row, preparedSelection: { ...row.preparedSelection, revision: 'older' } },
+    { ...row, preparedPolicyKey: 'older-policy' },
+  ])
+    review.checkTvSelection(invalid, true, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(calls.length, 0);
+  review.checkTvSelection(row, true, 'browse-v1');
   assert.deepEqual([...review.state.selected], [row.key]);
-  assert.equal(review.tvSelections.get(row.key).fingerprint, 'frozen-v1');
-  assert.equal(review.hasSelectionChecks, false);
-  assert.equal(calls.filter((call) => call.pathname.includes('/scopes/')).length, 1);
-  review.clearSelection();
-  assert.equal(review.tvSelections.size, 0);
-});
-
-test('blocked certification remains unchecked and keeps the actual reason', async (context) => {
-  const { review, setCertification } = setup(context);
-  const row = tvRow();
-  setCertification(() => Response.json(proofFor(row, false)));
-  await review.checkTvSelection(row, true, 'browse-v1');
+  review.policyUpdate('inactiveDays', 500);
+  review.checkTvSelection(row, true, 'browse-v1');
   assert.equal(review.state.selected.size, 0);
-  assert.equal(review.tvSelections.size, 0);
-  assert.deepEqual(review.selectionIssues.get(row.key), ['Protected: Family']);
+  assert.equal(calls.length, 0);
 });
 
-test('policy change and clear selection suppress even late certification responses', async (context) => {
-  const { review, setCertification } = setup(context);
+test('known ancestor and exact safeguards block prepared direct and bulk selection without affecting siblings', (context) => {
+  const { review, calls } = setup(context);
   const row = tvRow();
-  let respond;
-  setCertification(
-    () =>
-      new Promise((resolve) => {
-        respond = resolve;
-      }),
-  );
-  const pending = review.checkTvSelection(row, true, 'browse-v1');
-  await flush();
-  review.policyUpdate('inactiveDays', review.state.policy.inactiveDays + 1);
-  await flush();
-  respond(Response.json(proofFor(row)));
-  await pending;
-  assert.equal(review.state.selected.size, 0);
-  assert.equal(review.tvSelections.size, 0);
-  assert.equal(review.hasSelectionChecks, false);
-});
-
-test('revision rejection neither stores stale proof nor clears other frozen selections', async (context) => {
-  const { review, setCertification } = setup(context);
-  const row = tvRow();
-  review.selectCandidate(candidate(5), true);
-  setCertification(() => Response.json({ error: 'Catalog revision changed.' }, { status: 409 }));
-  await review.checkTvSelection(row, true, 'old-revision');
-  assert.deepEqual([...review.state.selected], ['title-5']);
-  assert.equal(review.tvSelections.has(row.key), false);
-  assert.match(review.selectionIssues.get(row.key)[0], /Reload this list/);
-});
-
-test('known ancestor rejection cancels an in-flight child check and a late eligible reply cannot restore it', async (context) => {
-  const { review, setCertification } = setup(context);
-  const row = {
-    ...tvRow(),
-    eligibility: eligibility(),
-    root: { key: 'series', title: 'Harbor', kind: 'series' },
-  };
-  let respond;
-  setCertification(
-    () =>
-      new Promise((resolve) => {
-        respond = resolve;
-      }),
-  );
-  const pending = review.checkTvSelection(row, true, 'browse-v1');
-  await flush();
+  const prepared = (value) => ({
+    ...value,
+    eligibility: eligibility(true),
+    preparedSelection: { ...proofFor(value), revision: 'browse-v1' },
+    preparedPolicyKey: JSON.stringify(review.state.policy),
+  });
+  const first = prepared(row);
+  const sibling = prepared({ ...row, key: 'series~tv~2:1', seasonNumber: 2 });
   review.observeDiscovery([
     {
-      ...row,
-      key: 'series',
-      kind: 'series',
-      eligibility: {
-        ...eligibility(false),
-        ownReasons: [
-          {
-            code: 'recentActivity',
-            message: 'Series has recent activity',
-            scopeKey: 'series',
-            kind: 'series',
-          },
-        ],
-      },
-    },
-  ]);
-  assert.equal(review.hasSelectionChecks, false);
-  respond(Response.json(proofFor(row)));
-  await pending;
-  assert.equal(review.state.selected.size, 0);
-  assert.match(review.selectionIssues.get(row.key)[0], /read-only/);
-  await review.checkTvSelection(row, true, 'browse-v1');
-  assert.equal(review.state.selected.size, 0);
-});
-test('one blocked leaf does not disable its sibling; unknown broad certification permits a finite child check', async (context) => {
-  const { review, setCertification } = setup(context);
-  const row = { ...tvRow(), eligibility: eligibility(), root: { key: 'series' } };
-  review.observeDiscovery([
-    { ...row, key: 'series~tv~1:2', eligibility: eligibility(false) },
-    {
-      ...row,
+      ...first,
       key: 'series~tv~1',
       kind: 'season',
-      canReview: false,
-      canReviewReason: 'selection-limit',
-      episodeCount: 500,
-      eligibility: eligibility(),
+      eligibility: { ...eligibility(false), blockingReasons: ['Protected'] },
     },
   ]);
-  assert.equal(review.policyBlocked(row), false);
-  setCertification(() => Response.json(proofFor(row)));
-  await review.checkTvSelection(row, true, 'browse-v1');
-  assert.deepEqual([...review.state.selected], [row.key]);
-});
-test('whole-series selection uses its own preview contract without finite episode certification', async (context) => {
-  const { review, calls, setRecords } = setup(context);
-  const whole = { ...candidate(1), item: { ...candidate(1).item, kind: 'series' } };
-  setRecords([whole]);
-  await review.loadCandidates();
-  const row = { ...review.tvBrowse.listing.state.items[0], kind: 'series', episodeCount: 500 };
-  await review.checkTvSelection(row, true, 'browse-v1');
-  assert.deepEqual([...review.state.selected], [whole.item.key]);
-  assert.ok(calls.some((call) => call.pathname.endsWith('/cleanup/selections/preview')));
-  assert.equal(
-    calls.some((call) => call.pathname.includes('/scopes/')),
-    false,
-  );
+  review.checkTvSelection(first, true, 'browse-v1');
+  review.checkPageSelections([first, sibling], 'browse-v1', true);
+  assert.equal(review.state.selected.size, 0, 'A mixed invalid page must roll back atomically.');
+  review.checkPageSelections([sibling], 'browse-v1', true);
+  assert.deepEqual([...review.state.selected], [sibling.key]);
+  assert.equal(calls.length, 0);
 });
 
-test('unknown-number source keys use explicit ancestry when displaying and clearing a whole-series selection', async (context) => {
-  const { review } = setup(context);
-  const root = { ...candidate(1), item: { ...candidate(1).item, key: 'series', kind: 'series' } };
-  review.selectCandidate(root, true);
-  const row = {
-    ...tvRow(),
-    key: 'series~unmapped~exact-source',
-    canReview: false,
-    seasonNumber: null,
-    episodeNumber: null,
+test('whole-series proof freezes membership and counts, including after off-page discovery', (context) => {
+  const { review, calls } = setup(context);
+  const episodes = [1, 2].map((n) => 'series~tv~1:' + n);
+  const row = { ...tvRow(), key: 'series', kind: 'series', episodeCount: 2 };
+  row.preparedSelection = {
+    ...proofFor(row),
+    revision: 'browse-v1',
+    episodeCount: 2,
+    episodeKeys: episodes,
+    episodeFingerprints: Object.fromEntries(episodes.map((key) => [key, key])),
   };
-  assert.equal(review.tvSelected(row.key, row.rootKey), true);
-  await review.checkTvSelection(row, false, 'browse-v1');
-  assert.equal(review.state.selected.size, 0);
-  assert.equal(review.tvSelections.size, 0);
-});
-
-test('known safeguard blockers prevent direct and bulk selection without starting certification', async (context) => {
-  const { review, calls, setRecords } = setup(context);
-  setRecords([candidate(1), candidate(2)]);
-  await review.loadCandidates();
-  const blocked = {
-    ...review.tvBrowse.listing.state.items[0],
-    eligibility: {
-      ...eligibility(true),
-      blockingReasons: ['Protected by an active preservation rule'],
-    },
-  };
-  const allowed = review.tvBrowse.listing.state.items[1];
-  const before = calls.length;
-  await review.checkTvSelection(blocked, true, 'browse-v1');
-  assert.equal(calls.length, before);
-  review.selectCandidate({ ...candidate(1), eligibility: blocked.eligibility }, true);
-  assert.equal(review.state.selected.size, 0);
-  await review.checkPageSelections([blocked, allowed], 'browse-v1', true);
-  assert.deepEqual([...review.state.selected], [allowed.key]);
-});
-
-test('a new exact safeguard cancels late selection proof without disabling sibling seasons', async (context) => {
-  const { review, setCertification } = setup(context);
-  const row = { ...tvRow(), eligibility: eligibility(true) };
-  let respond;
-  setCertification(
-    () =>
-      new Promise((resolve) => {
-        respond = resolve;
-      }),
-  );
-  const pending = review.checkTvSelection(row, true, 'browse-v1');
-  await flush();
-  review.observeDiscovery([
-    { ...row, eligibility: { ...eligibility(true), blockingReasons: ['Pending keep request'] } },
-  ]);
-  assert.equal(review.hasSelectionChecks, false);
-  respond(Response.json(proofFor(row)));
-  await pending;
-  assert.equal(review.state.selected.size, 0);
-  assert.equal(review.policyBlocked({ ...row, key: 'series~tv~2:1', seasonNumber: 2 }), false);
+  row.preparedPolicyKey = JSON.stringify(review.state.policy);
+  review.checkTvSelection(row, true, 'browse-v1');
+  assert.equal(review.partialEpisodeCount, 2);
+  assert.equal(review.selectedEpisodes('series', 1), 2);
+  assert.equal(review.tvSelected('series~tv~1:99', 'series'), false);
+  assert.equal(review.tvSelected(episodes[0], 'series'), true);
+  assert.equal(calls.length, 0);
 });

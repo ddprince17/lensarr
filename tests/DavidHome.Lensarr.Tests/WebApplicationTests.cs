@@ -191,6 +191,7 @@ public sealed class WebApplicationTests
             SeasonNumber = coordinate.Season,
             EpisodeNumber = coordinate.Episode,
             EpisodeEndNumber = null,
+            ItemDeletionVerified = true,
             Files = [new("/synthetic/season-route/" + index + ".mkv", 1000)]
         }).ToArray();
         var identity = new ContentIdentity { Id = key, Kind = MediaKind.Series, SourceItemIds = [root.Id] };
@@ -219,11 +220,17 @@ public sealed class WebApplicationTests
                 var specials = await PageAsync("&season=0");
                 Assert.AreEqual(1L, specials.GetProperty("totalCount").GetInt64());
                 Assert.AreEqual(0, specials.GetProperty("items")[0].GetProperty("seasonNumber").GetInt32());
-                var unknown = await PageAsync("&season=unknown");
+                if (preview)
+                {
+                    Assert.IsTrue(first.GetProperty("items")[0].GetProperty("preparedSelection").GetProperty("complete").GetBoolean());
+                    var hiddenUnknown = await PageAsync("&season=unknown");
+                    Assert.AreEqual(0L, hiddenUnknown.GetProperty("totalCount").GetInt64());
+                }
+                var unknown = await PageAsync("&season=unknown" + (preview ? "&showBlocked=true" : ""));
                 Assert.AreEqual(1L, unknown.GetProperty("totalCount").GetInt64());
                 Assert.AreEqual(JsonValueKind.Null, unknown.GetProperty("items")[0].GetProperty("seasonNumber").ValueKind);
                 var all = await PageAsync("");
-                Assert.AreEqual(5L, all.GetProperty("totalCount").GetInt64());
+                Assert.AreEqual(preview ? 4L : 5L, all.GetProperty("totalCount").GetInt64());
                 var conflict = await PageAsync("&season=1&search=season2");
                 Assert.AreEqual(0L, conflict.GetProperty("totalCount").GetInt64());
                 var wrongCopy = await PageAsync("&season=1&sourceItemId=" + leaves[3].Id);
