@@ -38,7 +38,7 @@ export class MediaDetail extends ControllerView<MediaController> {
     await this.updateComplete;
     this.querySelector<import('../components/tv-playback-history').TvPlaybackHistory>(
       'tv-playback-history',
-    )?.selectPerson(id, name);
+    )?.selectViewer(id, name);
     this.querySelector<HTMLElement>('[data-evidence="history"] > summary')?.focus();
   }
   render() {

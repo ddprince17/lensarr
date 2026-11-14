@@ -39,4 +39,19 @@ public interface ITvBrowseQueries
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>Only the requested person's selected playback records for this scope.</returns>
     Task<CursorPage<PersonWatchActivity>> ActivityAsync(string rootKey, string scopeKey, string personId, ListingRequest request, CancellationToken ct);
+    /// <summary>Pages exact-scope history with viewer filters intersected with the authorized person.</summary>
+    /// <param name="rootKey">Canonical catalog root.</param>
+    /// <param name="scopeKey">Exact root, season or episode scope.</param>
+    /// <param name="request">Bounded history filters.</param>
+    /// <param name="authorizedPersonId">Canonical self, or null for an administrator.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>Up to four chronological playback records.</returns>
+    Task<CursorPage<MediaHistoryRecord>> HistoryAsync(string rootKey, string scopeKey, ListingRequest request, string? authorizedPersonId, CancellationToken ct);
+
+    /// <summary>Pages current season choices for a master series.</summary>
+    /// <param name="rootKey">Canonical series root.</param>
+    /// <param name="request">Paging controls.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>A bounded season page.</returns>
+    Task<CursorPage<TvScopeContext>> SeasonsAsync(string rootKey, ListingRequest request, CancellationToken ct);
 }

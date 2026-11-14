@@ -82,7 +82,10 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         builder.Services.AddHostedService(services => services.GetRequiredService<ApplicationStartupService>());
         builder.Services.AddSingleton<BackgroundOperations>();
         builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
-        builder.Services.AddControllersWithViews().AddApplicationPart(typeof(StartupController).Assembly);
+        builder.Services.AddControllersWithViews().AddJsonOptions(options =>
+        {
+            options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase));
+        }).AddApplicationPart(typeof(StartupController).Assembly);
         builder.Services.AddApiVersioning(options => options.ApiVersionReader = new Asp.Versioning.UrlSegmentApiVersionReader()).AddMvc();
         builder.Services.AddAntiforgery(options => options.HeaderName = "X-CSRF-TOKEN");
         builder.Services.AddAuthorization(options => options.AddPolicy("admin", policy => policy.RequireRole("admin")));

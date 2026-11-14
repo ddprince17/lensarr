@@ -102,4 +102,31 @@ public sealed class SqliteTvBrowseQueries(string path) : ITvBrowseQueries
         }
         return await ReportingTvHistory.ActivityAsync(connection, transaction, rootKey, scopeKey, personId, request, ct).ConfigureAwait(false);
     }
+    /// <inheritdoc />
+    public async Task<CursorPage<MediaHistoryRecord>> HistoryAsync(string rootKey, string scopeKey, ListingRequest request, string? authorizedPersonId, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReportingMediaHistory.ReadAsync(connection, transaction, rootKey, scopeKey, request, authorizedPersonId, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CursorPage<TvScopeContext>> SeasonsAsync(string rootKey, ListingRequest request, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var row = await ReportingTvScopeMetadata.RequireAsync(connection, transaction, rootKey, rootKey, request, ct).ConfigureAwait(false);
+        if (row.Kind != "series")
+        {
+            throw new ReportingException("Season filters require a master series.");
+        }
+        var revision = await ReportingTvCatalog.RevisionAsync(connection, transaction, ct).ConfigureAwait(false);
+        var cursor = ReportingTvCursor.Create(request, "history-seasons:" + rootKey, [new("season"), new("id")], revision);
+        await using var command = ReportingDb.Command(connection, transaction, "");
+        command.CommandText = $"SELECT *,{cursor.Columns} FROM reporting_tv_discovery WHERE root=$root AND kind='season' AND {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
+        cursor.AddPeriod(command, request);
+        command.Parameters.AddWithValue("$root", rootKey);
+        var page = await SqliteReportingQueries.PageAsync(command, request, cursor, reader => ReportingTvScopeMetadata.Read(reader).Context, ct).ConfigureAwait(false);
+        return page with { NextCursor = ReportingTvCursor.Encode(page.NextCursor, revision) };
+    }
 }
