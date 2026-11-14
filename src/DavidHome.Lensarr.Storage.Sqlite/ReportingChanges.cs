@@ -17,6 +17,9 @@ internal sealed class ReportingChanges
     internal HashSet<string> CounterIds { get; } = [];
     internal HashSet<string> SourceIds { get; } = [];
     internal HashSet<string> TitleIds { get; } = [];
+    internal HashSet<string> IdentityIds { get; } = [];
+    internal HashSet<string> HistoryServers { get; } = [];
+    internal HashSet<(string Server, string Before, string After)> CoverageWindows { get; } = [];
     internal HashSet<string> BatchIds { get; } = [];
     internal HashSet<string> KeepIds { get; } = [];
     internal HashSet<string> ConnectionIds { get; } = [];
@@ -52,10 +55,28 @@ internal sealed class ReportingChanges
                 AllTitles = true;
             }
 
-            if (Changed("enabled", "kind", "libraryIds", "estimateWatchTime", "detailedHistoryFrom", "mediaServerConnectionId") ||
-                (Get(old?.RootElement, "detailedHistoryFrom").Length > 0 || Get(updated?.RootElement, "detailedHistoryFrom").Length > 0) && Changed("lastSuccessfulSync"))
+            if (Changed("enabled", "kind", "libraryIds", "estimateWatchTime", "detailedHistoryFrom", "mediaServerConnectionId"))
             {
-                AllEvents = true;
+                foreach (var document in new[] { old, updated }.OfType<JsonDocument>())
+                {
+                    var server = Get(document.RootElement, "mediaServerConnectionId");
+                    HistoryServers.Add(server.Length > 0 ? server : change.Id);
+                }
+            }
+            else if ((Get(old?.RootElement, "detailedHistoryFrom").Length > 0 || Get(updated?.RootElement, "detailedHistoryFrom").Length > 0) && Changed("lastSuccessfulSync"))
+            {
+                var server = Get(updated?.RootElement, "mediaServerConnectionId");
+                server = server.Length > 0 ? server : change.Id;
+                var beforeThrough = Get(old?.RootElement, "lastSuccessfulSync");
+                var afterThrough = Get(updated?.RootElement, "lastSuccessfulSync");
+                if (beforeThrough.Length > 0 && afterThrough.Length > 0)
+                {
+                    CoverageWindows.Add((server, beforeThrough, afterThrough));
+                }
+                else
+                {
+                    HistoryServers.Add(server);
+                }
             }
 
             if (Changed("enabled"))
@@ -75,8 +96,9 @@ internal sealed class ReportingChanges
 
         if (change.Type == nameof(ContentIdentity))
         {
-            Items = AllEvents = Usage = true;
+            Items = Usage = true;
             TitleIds.Add(change.Id);
+            IdentityIds.Add(change.Id);
         }
         if (change.Type == nameof(UsageCounter))
         {
@@ -105,7 +127,8 @@ internal sealed class ReportingChanges
             {
                 if (Changed("connectionId", "externalId", "seriesExternalId", "kind"))
                 {
-                    Items = AllEvents = Usage = true;
+                    Items = Usage = true;
+                    HistoryServers.Add(Get(root, "connectionId"));
                 }
 
                 if (Changed("connectionId", "externalId", "seriesExternalId", "kind", "title", "year", "libraryId", "libraryName", "genres", "tags",

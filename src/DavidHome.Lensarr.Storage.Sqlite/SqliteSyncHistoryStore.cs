@@ -76,7 +76,11 @@ public sealed class SqliteSyncHistoryStore : ISyncHistoryStore
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT json FROM documents WHERE type='SyncRun' AND json_extract(json, '$.status') IN ('queued','running')";
+        command.CommandText = """
+            SELECT json FROM documents WHERE type='SyncRun' AND (
+              json_extract(json,'$.status') IN ('queued','running') OR
+              (json_extract(json,'$.status')='succeeded' AND json_extract(json,'$.reportingReady')=0))
+            """;
         return await ReadAsync(command, ct).ConfigureAwait(false);
     }
 
