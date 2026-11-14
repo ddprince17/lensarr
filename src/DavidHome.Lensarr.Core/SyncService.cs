@@ -45,8 +45,8 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     /// <returns>A task that completes when the operation finishes.</returns>
     public async Task RefreshAsync(CancellationToken ct = default, string actor = "scheduler", string trigger = "scheduled", string? queueId = null)
     {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        await RefreshUnlockedAsync(ct, actor, trigger, queueId).ConfigureAwait(false);
+        using var lease = await _gate.EnterImportAsync(ct).ConfigureAwait(false);
+        await RefreshCoreAsync(ct, actor, trigger, queueId, lease).ConfigureAwait(false);
     }
 
     /// <summary>Imports complete snapshots when the caller already holds the shared operation gate.</summary>
@@ -55,7 +55,10 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     /// <param name="trigger">The manual, scheduled or cleanup trigger.</param>
     /// <param name="queueId">The optional request registration whose waiting status ends after import records are persisted.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public async Task RefreshUnlockedAsync(CancellationToken ct, string actor = "scheduler", string trigger = "scheduled", string? queueId = null)
+    public Task RefreshUnlockedAsync(CancellationToken ct, string actor = "scheduler", string trigger = "scheduled", string? queueId = null) =>
+        RefreshCoreAsync(ct, actor, trigger, queueId, null);
+
+    private async Task RefreshCoreAsync(CancellationToken ct, string actor, string trigger, string? queueId, ImportOperationLease? importLease)
     {
         if (_runtime.DemoMode)
         {
@@ -63,7 +66,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
         var connections = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).Where(connection => connection.Enabled)
             .OrderBy(connection => connection.Kind is ProviderKind.Plex or ProviderKind.Jellyfin ? 0 : 1).ToArray();
-        await RefreshConnectionsUnlockedAsync(connections, actor, trigger, ct, queueId).ConfigureAwait(false);
+        await RefreshConnectionsUnlockedAsync(connections, actor, trigger, ct, queueId, importLease).ConfigureAwait(false);
     }
 
     /// <summary>Imports one enabled connection while preserving the same serialization and diagnostics as a complete sync.</summary>
@@ -79,7 +82,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         {
             return;
         }
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        using var lease = await _gate.EnterImportAsync(ct).ConfigureAwait(false);
         var connection = await _store.ReadAsync<Connection>(id, ct).ConfigureAwait(false) ?? throw new ReportingException("Connection not found.", 404);
         if (!connection.Enabled)
         {
@@ -89,10 +92,10 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         {
             throw new ReportingException("A full-history rescan is available for Plex connections.");
         }
-        await RefreshConnectionsUnlockedAsync([connection], actor, fullHistory ? "full-history" : "manual", ct, queueId).ConfigureAwait(false);
+        await RefreshConnectionsUnlockedAsync([connection], actor, fullHistory ? "full-history" : "manual", ct, queueId, lease).ConfigureAwait(false);
     }
 
-    private async Task RefreshConnectionsUnlockedAsync(Connection[] connections, string actor, string trigger, CancellationToken ct, string? queueId)
+    private async Task RefreshConnectionsUnlockedAsync(Connection[] connections, string actor, string trigger, CancellationToken ct, string? queueId, ImportOperationLease? importLease)
     {
         _status.Started();
         SyncRun[] runs = [];
@@ -106,7 +109,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             {
                 current = index;
                 _status.ConnectionStarted(connections[index].Id);
-                runs[index] = await RefreshConnectionUnlockedAsync(connections[index], runs[index], ct).ConfigureAwait(false);
+                runs[index] = await RefreshConnectionUnlockedAsync(connections[index], runs[index], ct, importLease).ConfigureAwait(false);
             }
             current = -1;
             _status.ConnectionsCompleted();
@@ -145,7 +148,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
     }
 
-    private async Task<SyncRun> RefreshConnectionUnlockedAsync(Connection c, SyncRun run, CancellationToken ct)
+    private async Task<SyncRun> RefreshConnectionUnlockedAsync(Connection c, SyncRun run, CancellationToken ct, ImportOperationLease? importLease)
     {
         await _history.StageAsync(run, SyncRunStage.Reading, ct).ConfigureAwait(false);
         var attempt = run.StartedAt!.Value;
@@ -153,7 +156,10 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         ConnectorSnapshot snapshot;
         try
         {
-            snapshot = await adapter.ReadAsync(c, c.Kind == ProviderKind.Plex ? run.HistorySince : c.LastSuccessfulSync?.AddDays(-2), ct).ConfigureAwait(false);
+            var since = c.Kind == ProviderKind.Plex ? run.HistorySince : c.LastSuccessfulSync?.AddDays(-2);
+            snapshot = importLease is null
+                ? await adapter.ReadAsync(c, since, ct).ConfigureAwait(false)
+                : await importLease.ReadExternalAsync(() => adapter.ReadAsync(c, since, ct), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ProviderOperations.IsExpectedFailure(ex, ct))
         {
@@ -187,7 +193,15 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         if (artwork is not null)
         {
             await _history.StageAsync(run, SyncRunStage.Artwork, ct).ConfigureAwait(false);
-            images = await artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct).ConfigureAwait(false);
+            images = importLease is null
+                ? await artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct).ConfigureAwait(false)
+                : await importLease.ReadExternalAsync(() => artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct), ct).ConfigureAwait(false);
+            if (importLease is not null)
+            {
+                // An account may have been detached or relinked while images were fetched.
+                // Build attribution and enrichment from durable state only after reacquiring ownership.
+                existingUsers = (await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false)).ToDictionary(x => x.Id);
+            }
         }
         var changes = new List<StoredChange>();
         foreach (var item in snapshot.Items)

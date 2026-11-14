@@ -20,7 +20,7 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
     /// <returns>A task completing after the account and audit event are committed.</returns>
     public async Task LinkAsync(string accountId, string personId, string? previousPersonId, string actor, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
         var user = await _store.ReadAsync<ExternalUser>(accountId, ct).ConfigureAwait(false) ?? throw new ReportingException("External account not found.", 404);
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var person = people.GetValueOrDefault(personId) ?? throw new ReportingException("Person not found.", 404);
@@ -61,7 +61,7 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
     {
         using var operation = ReportingActivity.Source.StartActivity("account.unlink");
         using var wait = ReportingActivity.Source.StartActivity("account.unlink.gate-wait");
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
         wait?.Stop();
         using var preparation = ReportingActivity.Source.StartActivity("account.unlink.prepare");
         var user = await _store.ReadAsync<ExternalUser>(accountId, ct).ConfigureAwait(false) ?? throw new ReportingException("External account not found.", 404);
