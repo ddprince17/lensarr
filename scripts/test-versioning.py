@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 environment = dict(os.environ)
 for key in list(environment):
-    if key.startswith(("GITHUB_", "GITVERSION_")):
+    if key.startswith(("GITHUB_", "GITLAB_", "CI_", "GITVERSION_")):
         environment.pop(key)
 environment["DOTNET_ROLL_FORWARD"] = "Major"
 environment.setdefault("DOTNET_CLI_HOME", str(Path(tempfile.gettempdir()) / "lensarr-version-cli"))
