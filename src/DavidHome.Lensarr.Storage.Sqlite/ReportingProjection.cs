@@ -353,7 +353,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             var scope = JsonSerializer.Deserialize<CatalogTitle>(reader.GetString(0), ModelJson.Options)!;
-            await MatchRuleAsync(scope, rule, ct).ConfigureAwait(false);
+            await MatchRuleAsync(scope with { Aliases = [.. scope.Aliases, root] }, rule, ct).ConfigureAwait(false);
         }
     }
 

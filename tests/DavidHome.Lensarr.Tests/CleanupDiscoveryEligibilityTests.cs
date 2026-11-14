@@ -54,6 +54,22 @@ public sealed class CleanupDiscoveryEligibilityTests
     }
 
     [TestMethod]
+    public async Task ActiveRootProtectionAlsoHidesUnnumberedChildrenWithoutChangingTheirPolicyState()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 2);
+        await fixture.Store.WriteAsync(new Protection { Id = "root", Name = "Family", ItemKey = seed.Roots[0] });
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        Assert.AreEqual(0L, (await query.ReadAsync("episodes", new(), policy, default)).TotalCount);
+        var shown = await query.ReadAsync("episodes", new() { ShowBlocked = true }, policy, default);
+        var unknown = shown.Items.Single(row => row.SeasonNumber is null);
+        Assert.AreEqual(1, unknown.Eligibility.BlockingReasons.Length);
+        Assert.AreEqual(true, unknown.Eligibility.PolicyEligible);
+        Assert.AreEqual("numbering-unavailable", unknown.CanReviewReason);
+    }
+
+    [TestMethod]
     public async Task ScopedProtectionDoesNotDisableSiblingsAndRefreshesWhenRuleOrCatalogChanges()
     {
         await using var fixture = new TestFixture();
