@@ -161,14 +161,20 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   get partialEpisodeCount() {
-    return new Set([...this.state.selected].flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? [])).size;
+    return new Set(
+      [...this.state.selected].flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? []),
+    ).size;
   }
 
   tvSelected(key: string, _rootKey = key.split('~tv~')[0], members?: string[]) {
     return (
       this.state.selected.has(key) ||
-      !!members?.length && members.every((episode) => [...this.state.selected].some((parent) =>
-        this.tvSelections.get(parent)?.episodeKeys.includes(episode))) ||
+      (!!members?.length &&
+        members.every((episode) =>
+          [...this.state.selected].some((parent) =>
+            this.tvSelections.get(parent)?.episodeKeys.includes(episode),
+          ),
+        )) ||
       [...this.state.selected].some((parent) =>
         this.tvSelections.get(parent)?.episodeKeys.includes(key),
       )
@@ -176,9 +182,15 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   selectedEpisodes(rootKey: string, season?: number | null) {
-    return new Set([...this.state.selected].flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? [])
-      .filter((key) => key.startsWith(rootKey + '~tv~') &&
-        (season === undefined || Number(key.split('~tv~')[1].split(':')[0]) === season))).size;
+    return new Set(
+      [...this.state.selected]
+        .flatMap((key) => this.tvSelections.get(key)?.episodeKeys ?? [])
+        .filter(
+          (key) =>
+            key.startsWith(rootKey + '~tv~') &&
+            (season === undefined || Number(key.split('~tv~')[1].split(':')[0]) === season),
+        ),
+    ).size;
   }
 
   checkingSelection(key: string) {
@@ -220,26 +232,43 @@ export class CleanupController extends FeatureController<CleanupState> {
 
   preparedSelection(row: MediaDiscoveryHit, revision: string) {
     const proof = row.preparedSelection;
-    return row.canReview && !this.policyBlocked(row) && proof?.complete && proof.eligible &&
-      proof.fingerprint && proof.revision === revision &&
-      row.preparedPolicyKey === JSON.stringify(this.state.policy) ? proof : null;
+    return row.canReview &&
+      !this.policyBlocked(row) &&
+      proof?.complete &&
+      proof.eligible &&
+      proof.fingerprint &&
+      proof.revision === revision &&
+      row.preparedPolicyKey === JSON.stringify(this.state.policy)
+      ? proof
+      : null;
   }
 
   checkPageSelections(rows: MediaDiscoveryHit[], revision: string, selected: boolean) {
-    const nodes = rows.map((row) => selected ? this.preparedSelection(row, revision) :
-      this.tvSelections.get(row.key) ?? row.preparedSelection);
+    const nodes = rows.map((row) =>
+      selected
+        ? this.preparedSelection(row, revision)
+        : (this.tvSelections.get(row.key) ?? row.preparedSelection),
+    );
     if (nodes.some((node) => !node)) {
-      this.workspace.notify('A selection is no longer ready. Reload this page. No selection was changed.');
+      this.workspace.notify(
+        'A selection is no longer ready. Reload this page. No selection was changed.',
+      );
       return;
     }
     this.applyPreparedSelection(nodes as TvNode[], selected);
   }
 
   private applyPreparedSelection(nodes: TvNode[], selected: boolean) {
-    const next = changeCleanupSelection({ selected: this.state.selected, proofs: this.tvSelections },
-      nodes, selected, this.selectionLimit);
+    const next = changeCleanupSelection(
+      { selected: this.state.selected, proofs: this.tvSelections },
+      nodes,
+      selected,
+      this.selectionLimit,
+    );
     if (!next) {
-      this.workspace.notify('This change cannot form a verified selection within 200 episodes. No selection was changed. Remove the parent first to choose independent safe scopes.');
+      this.workspace.notify(
+        'This change cannot form a verified selection within 200 episodes. No selection was changed. Remove the parent first to choose independent safe scopes.',
+      );
       return;
     }
     this.tvSelections.clear();
@@ -306,8 +335,9 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   checkTvSelection(row: MediaDiscoveryHit, selected: boolean, revision: string) {
-    const proof = selected ? this.preparedSelection(row, revision) :
-      this.tvSelections.get(row.key) ?? row.preparedSelection;
+    const proof = selected
+      ? this.preparedSelection(row, revision)
+      : (this.tvSelections.get(row.key) ?? row.preparedSelection);
     if (!proof) return;
     this.selectionIssues.delete(row.key);
     this.applyPreparedSelection([proof], selected);
@@ -535,8 +565,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       policy: this.state.policy,
       itemKeys: [...this.state.selected],
       scopeFingerprints: Object.fromEntries(
-        [...this.state.selected]
-          .map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
+        [...this.state.selected].map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
       ),
     });
     this.batchListing.reset();

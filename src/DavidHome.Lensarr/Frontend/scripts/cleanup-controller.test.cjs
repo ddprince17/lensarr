@@ -33,10 +33,18 @@ const toHit = (candidate) => ({
   kind: 'movie',
   canReview: candidate.eligible,
   preparedSelection: {
-    ...candidate, key: candidate.item.key, complete: candidate.eligible,
-    fingerprint: 'inventory-' + candidate.item.key, revision: 'browse-v1',
-    episodeCount: 0, episodeKeys: [], episodeFingerprints: {}, episodeAssets: {},
-    assetKeys: [], sourceItemIds: [], sourceLabels: {},
+    ...candidate,
+    key: candidate.item.key,
+    complete: candidate.eligible,
+    fingerprint: 'inventory-' + candidate.item.key,
+    revision: 'browse-v1',
+    episodeCount: 0,
+    episodeKeys: [],
+    episodeFingerprints: {},
+    episodeAssets: {},
+    assetKeys: [],
+    sourceItemIds: [],
+    sourceLabels: {},
   },
   eligibility: {
     ...eligibility(candidate.eligible),
@@ -116,7 +124,9 @@ function setup(context, count = 72) {
 }
 const selectPage = (review, selected = true) =>
   review.checkPageSelections(
-    review.tvBrowse.listing.state.items.filter((row) => review.preparedSelection(row, review.tvBrowse.state.revision)),
+    review.tvBrowse.listing.state.items.filter((row) =>
+      review.preparedSelection(row, review.tvBrowse.state.revision),
+    ),
     review.tvBrowse.state.revision,
     selected,
   );
@@ -325,7 +335,8 @@ test('missing, failed, stale revision and stale policy proofs never become selec
     { ...row, preparedSelection: { ...row.preparedSelection, eligible: false } },
     { ...row, preparedSelection: { ...row.preparedSelection, revision: 'older' } },
     { ...row, preparedPolicyKey: 'older-policy' },
-  ]) review.checkTvSelection(invalid, true, 'browse-v1');
+  ])
+    review.checkTvSelection(invalid, true, 'browse-v1');
   assert.equal(review.state.selected.size, 0);
   assert.equal(calls.length, 0);
   review.checkTvSelection(row, true, 'browse-v1');
@@ -339,13 +350,22 @@ test('missing, failed, stale revision and stale policy proofs never become selec
 test('known ancestor and exact safeguards block prepared direct and bulk selection without affecting siblings', (context) => {
   const { review, calls } = setup(context);
   const row = tvRow();
-  const prepared = (value) => ({ ...value, eligibility: eligibility(true),
+  const prepared = (value) => ({
+    ...value,
+    eligibility: eligibility(true),
     preparedSelection: { ...proofFor(value), revision: 'browse-v1' },
-    preparedPolicyKey: JSON.stringify(review.state.policy) });
+    preparedPolicyKey: JSON.stringify(review.state.policy),
+  });
   const first = prepared(row);
   const sibling = prepared({ ...row, key: 'series~tv~2:1', seasonNumber: 2 });
-  review.observeDiscovery([{ ...first, key: 'series~tv~1', kind: 'season',
-    eligibility: { ...eligibility(false), blockingReasons: ['Protected'] } }]);
+  review.observeDiscovery([
+    {
+      ...first,
+      key: 'series~tv~1',
+      kind: 'season',
+      eligibility: { ...eligibility(false), blockingReasons: ['Protected'] },
+    },
+  ]);
   review.checkTvSelection(first, true, 'browse-v1');
   review.checkPageSelections([first, sibling], 'browse-v1', true);
   assert.equal(review.state.selected.size, 0, 'A mixed invalid page must roll back atomically.');
@@ -358,8 +378,13 @@ test('whole-series proof freezes membership and counts, including after off-page
   const { review, calls } = setup(context);
   const episodes = [1, 2].map((n) => 'series~tv~1:' + n);
   const row = { ...tvRow(), key: 'series', kind: 'series', episodeCount: 2 };
-  row.preparedSelection = { ...proofFor(row), revision: 'browse-v1', episodeCount: 2,
-    episodeKeys: episodes, episodeFingerprints: Object.fromEntries(episodes.map((key) => [key, key])) };
+  row.preparedSelection = {
+    ...proofFor(row),
+    revision: 'browse-v1',
+    episodeCount: 2,
+    episodeKeys: episodes,
+    episodeFingerprints: Object.fromEntries(episodes.map((key) => [key, key])),
+  };
   row.preparedPolicyKey = JSON.stringify(review.state.policy);
   review.checkTvSelection(row, true, 'browse-v1');
   assert.equal(review.partialEpisodeCount, 2);

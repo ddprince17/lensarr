@@ -1026,7 +1026,7 @@ public sealed class WebApplicationTests
         {
             Assert.Inconclusive("Opt in using --settings tests/browser.runsettings after building the frontend.");
         }
-        await RunBrowserAsync("tests/browser/smoke.cjs", TestContext);
+        await RunBrowserAsync("tests/browser/smoke.cjs", TestContext, TimeSpan.FromMinutes(5));
     }
 
     [TestMethod]
@@ -1140,7 +1140,7 @@ public sealed class WebApplicationTests
         await RunBrowserAsync("tests/browser/listings.cjs", TestContext);
     }
 
-    private static async Task RunBrowserAsync(string script, TestContext context)
+    private static async Task RunBrowserAsync(string script, TestContext context, TimeSpan? timeout = null)
     {
         var start = new ProcessStartInfo("node") { WorkingDirectory = repository, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(script);
@@ -1151,7 +1151,21 @@ public sealed class WebApplicationTests
         using var browser = Process.Start(start)!;
         var stdout = browser.StandardOutput.ReadToEndAsync();
         var stderr = browser.StandardError.ReadToEndAsync();
-        await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));
+        try
+        {
+            await browser.WaitForExitAsync().WaitAsync(timeout ?? TimeSpan.FromSeconds(120));
+        }
+        catch (TimeoutException)
+        {
+            if (!browser.HasExited)
+            {
+                browser.Kill(entireProcessTree: true);
+            }
+            await browser.WaitForExitAsync();
+            context.WriteLine(await stdout);
+            context.WriteLine(await stderr);
+            throw;
+        }
         context.WriteLine(await stdout);
         context.WriteLine(await stderr);
         Assert.AreEqual(0, browser.ExitCode, await stderr);

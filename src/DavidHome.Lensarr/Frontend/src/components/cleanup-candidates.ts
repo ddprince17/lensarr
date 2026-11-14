@@ -71,7 +71,8 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         ${checkbox('Show ineligible titles', state.showBlocked, (show) => controller.showBlockedCandidates(show))}
       </div>
       <p class="tv-browse-caption">
-        ${resultStatus} Selections are ready to add. Drafts are checked again before planning.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
+        ${resultStatus} Selections are ready to add. Drafts are checked again before
+        planning.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
         ${state.search ? html`<button class="button small" @click=${() => controller.searchCandidates('')}>Clear search</button>` : nothing}
       </p>
       <div class="cleanup-selection">

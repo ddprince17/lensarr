@@ -56,8 +56,11 @@ export function changeCleanupSelection(
     if (selected) {
       const covered = [...next.selected].some((key) => {
         const parent = next.proofs.get(key);
-        return key !== node.key && node.episodeKeys.length > 0 &&
-          node.episodeKeys.every((episode) => parent?.episodeKeys.includes(episode));
+        return (
+          key !== node.key &&
+          node.episodeKeys.length > 0 &&
+          node.episodeKeys.every((episode) => parent?.episodeKeys.includes(episode))
+        );
       });
       if (!covered) {
         next.selected.add(node.key);

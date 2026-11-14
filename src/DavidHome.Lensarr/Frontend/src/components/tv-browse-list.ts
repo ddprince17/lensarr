@@ -123,7 +123,10 @@ export class TvBrowseList extends LightDomElement {
   private unavailable(row: MediaDiscoveryHit) {
     if (row.canReviewReason === 'numbering-unavailable') return 'Numbering unavailable';
     if (row.canReviewReason === 'scope-not-ready')
-      return row.preparedSelection?.reasons[0] || 'This scope is not ready for cleanup. Reload this page.';
+      return (
+        row.preparedSelection?.reasons[0] ||
+        'This scope is not ready for cleanup. Reload this page.'
+      );
     if (row.canReviewReason === 'selection-limit')
       return row.episodeCount > 200
         ? 'Over 200 episodes; choose individual episodes'
@@ -177,7 +180,11 @@ export class TvBrowseList extends LightDomElement {
   private row(row: MediaDiscoveryHit, depth: number, pathNode?: MediaDiscoveryTreeNode) {
     const state = this.controller.listing.state,
       child = this.childPages.get(row.key),
-      selected = !!this.cleanup?.tvSelected(row.key, row.rootKey, row.preparedSelection?.episodeKeys);
+      selected = !!this.cleanup?.tvSelected(
+        row.key,
+        row.rootKey,
+        row.preparedSelection?.episodeKeys,
+      );
     const count =
       this.cleanup?.selectedEpisodes(
         row.rootKey,

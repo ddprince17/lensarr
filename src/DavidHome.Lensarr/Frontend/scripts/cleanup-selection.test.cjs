@@ -35,7 +35,10 @@ test('a page selection is atomic and does not mutate its input', () => {
 
 test('overlapping parent and child bulk selections normalize to the frozen parent', () => {
   const parent = scope('series', [1, 2, 3]);
-  for (const nodes of [[parent, scope(episode(2), [2])], [scope(episode(2), [2]), parent]]) {
+  for (const nodes of [
+    [parent, scope(episode(2), [2])],
+    [scope(episode(2), [2]), parent],
+  ]) {
     const after = changeCleanupSelection(empty(), nodes, true, 200);
     assert.deepEqual([...after.selected], ['series']);
     assert.equal(after.proofs.size, 1);
@@ -65,8 +68,20 @@ test('a valid closed parent cannot manufacture independently invalid shared-file
 
 test('invalid proof in a mixed page cannot partially select the valid rows', () => {
   const before = empty();
-  assert.equal(changeCleanupSelection(before, [scope(episode(1), [1]), {
-    ...scope(episode(2), [2]), eligible: false,
-  }], true, 200), null);
+  assert.equal(
+    changeCleanupSelection(
+      before,
+      [
+        scope(episode(1), [1]),
+        {
+          ...scope(episode(2), [2]),
+          eligible: false,
+        },
+      ],
+      true,
+      200,
+    ),
+    null,
+  );
   assert.equal(before.selected.size, 0);
 });
