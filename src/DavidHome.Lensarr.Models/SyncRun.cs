@@ -25,6 +25,16 @@ public sealed record SyncRun : Entity
     public DateTimeOffset? StartedAt { get; set; }
     /// <summary>When the attempt completed or was interrupted.</summary>
     public DateTimeOffset? FinishedAt { get; set; }
+    /// <summary>Whether the provider snapshot and its indexes were durably committed, independent of batch reconciliation.</summary>
+    public bool SourceCommitted { get; set; }
+    /// <summary>Whether final batch reconciliation completed; null when no batch readiness was recorded.</summary>
+    public bool? ReportingReady { get; set; }
+    /// <summary>When final batch reconciliation or interruption was recorded.</summary>
+    public DateTimeOffset? BatchFinishedAt { get; set; }
+    /// <summary>Monotonic connection duration through the durable snapshot commit, in milliseconds.</summary>
+    public double? ElapsedMilliseconds { get; set; }
+    /// <summary>Monotonic full batch duration including final reconciliation, in milliseconds.</summary>
+    public double? BatchElapsedMilliseconds { get; set; }
     /// <summary>The current or final attempt outcome.</summary>
     public SyncRunStatus Status { get; set; }
     /// <summary>The current or last completed stage.</summary>

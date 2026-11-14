@@ -150,15 +150,20 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     /// <inheritdoc />
     public async Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default)
     {
+        var elapsed = Stopwatch.StartNew();
         using var wait = ReportingActivity.Source.StartActivity("storage.write.wait");
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var waitMilliseconds = elapsed.Elapsed.TotalMilliseconds;
         wait?.Stop();
         try
         {
             await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
             await using var transaction = connection.BeginTransaction();
+            var beginMilliseconds = elapsed.Elapsed.TotalMilliseconds - waitMilliseconds;
             using var write = ReportingActivity.Source.StartActivity("storage.write.transaction");
             var projection = new ReportingChanges();
+            var canonicalStart = elapsed.Elapsed.TotalMilliseconds;
+            var changedDocuments = 0;
             foreach (var change in changes)
             {
                 await using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
@@ -171,12 +176,22 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
 
                 projection.Add(change, before);
                 await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
+                changedDocuments++;
             }
+            var canonicalMilliseconds = elapsed.Elapsed.TotalMilliseconds - canonicalStart;
+            var projectionStart = elapsed.Elapsed.TotalMilliseconds;
+            var reporting = new ReportingProjection(connection, transaction);
             using (ReportingActivity.Source.StartActivity("storage.write.projection"))
             {
-                await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
+                await reporting.ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
             }
+            var projectionMilliseconds = elapsed.Elapsed.TotalMilliseconds - projectionStart;
+            var commitStart = elapsed.Elapsed.TotalMilliseconds;
             transaction.Commit();
+            var metrics = reporting.Metrics;
+            _logger?.LogInformation("Storage commit completed: total {TotalMilliseconds} ms, wait {WriterWaitMilliseconds} ms, begin {BeginMilliseconds} ms, canonical {CanonicalMilliseconds} ms, projection {ProjectionMilliseconds} ms, commit {CommitMilliseconds} ms; documents {ChangedDocuments}, partitions {Partitions}, full event rewrites {RewrittenEvents}, titles {Titles}, global event refreshes {GlobalEventRefreshes}, global usage refreshes {GlobalUsageRefreshes}.",
+                elapsed.Elapsed.TotalMilliseconds, waitMilliseconds, beginMilliseconds, canonicalMilliseconds, projectionMilliseconds, elapsed.Elapsed.TotalMilliseconds - commitStart,
+                changedDocuments, metrics.Partitions, metrics.RewrittenEvents, metrics.Titles, metrics.GlobalEventRefreshes, metrics.GlobalUsageRefreshes);
         }
         finally
         {
