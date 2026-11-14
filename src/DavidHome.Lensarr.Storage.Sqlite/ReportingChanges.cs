@@ -18,6 +18,8 @@ internal sealed class ReportingChanges
     internal HashSet<string> SourceIds { get; } = [];
     internal HashSet<string> TitleIds { get; } = [];
     internal HashSet<string> BatchIds { get; } = [];
+    internal HashSet<string> KeepIds { get; } = [];
+    internal HashSet<string> ConnectionIds { get; } = [];
     internal HashSet<string> RuleIds { get; } = [];
     internal HashSet<(string Connection, string User)> EvidenceUsers { get; } = [];
     internal HashSet<(string Server, string Item)> ForcePartitions { get; } = [];
@@ -38,8 +40,13 @@ internal sealed class ReportingChanges
         using var old = before is null ? null : JsonDocument.Parse(before);
         using var updated = change.Json is null ? null : JsonDocument.Parse(change.Json);
         bool Changed(params string[] fields) => fields.Any(field => Value(old?.RootElement, field) != Value(updated?.RootElement, field));
+        if (change.Type == nameof(KeepRequest))
+        {
+            KeepIds.Add(change.Id);
+        }
         if (change.Type == nameof(Connection))
         {
+            ConnectionIds.Add(change.Id);
             if (Changed("enabled", "kind", "storageRoots", "sharedMediaGroupId"))
             {
                 AllTitles = true;

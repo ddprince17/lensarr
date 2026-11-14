@@ -145,6 +145,7 @@ export class CleanupController extends FeatureController<CleanupState> {
     if (
       selected &&
       (!candidate.eligible ||
+        !!candidate.eligibility?.blockingReasons?.length ||
         candidate.eligibility?.policyEligible === false ||
         candidate.eligibility?.ancestorPolicyEligible === false)
     )
@@ -255,6 +256,7 @@ export class CleanupController extends FeatureController<CleanupState> {
 
   policyBlocked(row: MediaDiscoveryHit): boolean {
     if (
+      !!row.eligibility?.blockingReasons?.length ||
       row.eligibility?.policyEligible === false ||
       row.eligibility?.ancestorPolicyEligible === false
     )
@@ -266,6 +268,7 @@ export class CleanupController extends FeatureController<CleanupState> {
     for (const row of rows) {
       if (!row.eligibility) continue;
       const blocked =
+        !!row.eligibility.blockingReasons?.length ||
         row.eligibility.policyEligible === false ||
         row.eligibility.ancestorPolicyEligible === false;
       if (blocked) this.policyDecisions.set(row.key, row);

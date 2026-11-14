@@ -12,6 +12,7 @@ export function cleanupPolicyBlock(
   },
 ): boolean {
   if (row.rootKey !== decision.rootKey) return false;
+  if (row.key === decision.key && decision.eligibility.blockingReasons?.length) return true;
   const includes = (kind: string, key: string) =>
     kind === 'series' || kind === 'movie'
       ? true

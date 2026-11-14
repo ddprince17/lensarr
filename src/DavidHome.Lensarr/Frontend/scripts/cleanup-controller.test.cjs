@@ -452,3 +452,46 @@ test('unknown-number source keys use explicit ancestry when displaying and clear
   assert.equal(review.state.selected.size, 0);
   assert.equal(review.tvSelections.size, 0);
 });
+
+test('known safeguard blockers prevent direct and bulk selection without starting certification', async (context) => {
+  const { review, calls, setRecords } = setup(context);
+  setRecords([candidate(1), candidate(2)]);
+  await review.loadCandidates();
+  const blocked = {
+    ...review.tvBrowse.listing.state.items[0],
+    eligibility: {
+      ...eligibility(true),
+      blockingReasons: ['Protected by an active preservation rule'],
+    },
+  };
+  const allowed = review.tvBrowse.listing.state.items[1];
+  const before = calls.length;
+  await review.checkTvSelection(blocked, true, 'browse-v1');
+  assert.equal(calls.length, before);
+  review.selectCandidate({ ...candidate(1), eligibility: blocked.eligibility }, true);
+  assert.equal(review.state.selected.size, 0);
+  await review.checkPageSelections([blocked, allowed], 'browse-v1', true);
+  assert.deepEqual([...review.state.selected], [allowed.key]);
+});
+
+test('a new exact safeguard cancels late selection proof without disabling sibling seasons', async (context) => {
+  const { review, setCertification } = setup(context);
+  const row = { ...tvRow(), eligibility: eligibility(true) };
+  let respond;
+  setCertification(
+    () =>
+      new Promise((resolve) => {
+        respond = resolve;
+      }),
+  );
+  const pending = review.checkTvSelection(row, true, 'browse-v1');
+  await flush();
+  review.observeDiscovery([
+    { ...row, eligibility: { ...eligibility(true), blockingReasons: ['Pending keep request'] } },
+  ]);
+  assert.equal(review.hasSelectionChecks, false);
+  respond(Response.json(proofFor(row)));
+  await pending;
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(review.policyBlocked({ ...row, key: 'series~tv~2:1', seasonNumber: 2 }), false);
+});

@@ -17,6 +17,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             DELETE FROM reporting_events; DELETE FROM reporting_daily; DELETE FROM reporting_totals; DELETE FROM reporting_history; DELETE FROM reporting_history_people;
             DELETE FROM reporting_counters; DELETE FROM reporting_people; DELETE FROM reporting_uncertain;
             """, ct).ConfigureAwait(false);
+        await ReportingCleanupSafety.RebuildAsync(connection, transaction, ct).ConfigureAwait(false);
         await RebuildItemsAsync(ct).ConfigureAwait(false);
         await RebuildAccountsAsync(ct).ConfigureAwait(false);
         await ForKeysAsync("SELECT id FROM documents WHERE type='ContentIdentity' AND id>$after ORDER BY id LIMIT 128",
@@ -31,6 +32,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     internal async Task ApplyAsync(ReportingChanges changes, CancellationToken ct)
     {
+        await ReportingCleanupSafety.ApplyAsync(connection, transaction, changes, ct).ConfigureAwait(false);
         foreach (var batch in changes.BatchIds)
         {
             await RefreshBatchAsync(batch, ct).ConfigureAwait(false);
@@ -320,6 +322,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 var rule = (await ReportingDb.ReadAsync<Protection>(connection, transaction,
                     "SELECT json FROM documents WHERE type='Protection' AND id=$id", ct, ("$id", id)).ConfigureAwait(false)).Single();
                 await MatchRuleAsync(item, rule, ct).ConfigureAwait(false);
+                await MatchScopeRuleAsync(item.Key, rule, ct).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
     }
 
@@ -338,11 +341,24 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             var title = (await ReportingDb.ReadAsync<CatalogTitle>(connection, transaction,
                 "SELECT json FROM reporting_titles WHERE id=$id", ct, ("$id", key)).ConfigureAwait(false)).Single();
             await MatchRuleAsync(title, rule, ct).ConfigureAwait(false);
+            await MatchScopeRuleAsync(title.Key, rule, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
+    private async Task MatchScopeRuleAsync(string root, Protection rule, CancellationToken ct)
+    {
+        await using var command = ReportingDb.Command(connection, transaction,
+            "SELECT json FROM reporting_tv_discovery WHERE root=$root AND id<>$root", ("$root", root));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var scope = JsonSerializer.Deserialize<CatalogTitle>(reader.GetString(0), ModelJson.Options)!;
+            await MatchRuleAsync(scope, rule, ct).ConfigureAwait(false);
+        }
+    }
+
     private Task MatchRuleAsync(CatalogTitle title, Protection rule, CancellationToken ct) =>
-        ProtectionService.ItemKeys(rule).Any(key => key == title.Key || title.Aliases.Contains(key)) || rule.Rule is not null && ProtectionService.Matches(rule.Rule, title)
+        ProtectionService.ItemKeys(rule).Any(key => CleanupScopes.Overlaps(title, key)) || rule.Rule is not null && ProtectionService.Matches(rule.Rule, title)
             ? ReportingDb.ExecuteAsync(connection, transaction, "INSERT OR IGNORE INTO reporting_protections(title,rule) VALUES($title,$rule)", ct,
                 ("$title", title.Key), ("$rule", rule.Id)) : Task.CompletedTask;
 

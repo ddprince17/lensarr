@@ -3,6 +3,10 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvDiscoverySchema
 {
     internal const string Sql = """
+        CREATE TABLE IF NOT EXISTS reporting_cleanup_rules(id TEXT PRIMARY KEY,expires REAL);
+        CREATE TABLE IF NOT EXISTS reporting_cleanup_keeps(id TEXT PRIMARY KEY,item TEXT NOT NULL,root TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reporting_cleanup_keeps_root ON reporting_cleanup_keeps(root,item);
+        CREATE TABLE IF NOT EXISTS reporting_cleanup_servers(id TEXT PRIMARY KEY,deletion INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS reporting_tv_files_source ON reporting_tv_files(source,file_index,asset,size);
         CREATE TABLE IF NOT EXISTS reporting_tv_discovery_state(id INTEGER PRIMARY KEY CHECK(id=1),ready INTEGER NOT NULL);
         INSERT OR IGNORE INTO reporting_tv_discovery_state(id,ready) VALUES(1,0);

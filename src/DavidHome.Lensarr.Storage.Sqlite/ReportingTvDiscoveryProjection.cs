@@ -9,7 +9,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvDiscoveryProjection
 {
     internal static Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root; DELETE FROM reporting_tv_root_sources WHERE root=$root; DELETE FROM reporting_tv_history_sources WHERE root=$root", ct, ("$root", root));
+        ReportingDb.ExecuteAsync(connection, transaction, "DELETE FROM reporting_protections WHERE title IN (SELECT id FROM reporting_tv_discovery WHERE root=$root); DELETE FROM reporting_tv_discovery WHERE root=$root; DELETE FROM reporting_tv_artwork WHERE root=$root; DELETE FROM reporting_tv_root_sources WHERE root=$root; DELETE FROM reporting_tv_history_sources WHERE root=$root", ct, ("$root", root));
 
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         SourceItem[] inventory, Connection[] connections, CancellationToken ct)
