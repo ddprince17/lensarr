@@ -15,6 +15,13 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   page.on('request', observe);
   const certificates = () => requests.filter(request => /\/scopes\/[^/]+\/preview$|\/cleanup\/selections\/preview$/.test(request.path)).length;
   const selectedKeys = () => page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected]);
+  const selectLocally = async action => {
+    await page.waitForLoadState('networkidle');
+    const beforeClick = requests.length;
+    await action();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(requests.slice(beforeClick)).toEqual([]);
+  };
   const take = async (name, target) => { if (target) await target.scrollIntoViewIfNeeded(); await expect(page.locator('.toast')).not.toBeVisible(); await page.screenshot({ path: path.join(artifactPath, name + '.png'), fullPage: !name.includes('mobile') }); };
   const waitDiscovery = (view, search, titleKey) => page.waitForResponse(response => { const address = new URL(response.url()); return address.pathname.endsWith('/tv/discover/preview') && address.searchParams.get('view') === view && (search === undefined || address.searchParams.get('search') === search) && (titleKey === undefined || address.searchParams.get('titleKey') === titleKey); });
   await page.getByRole('checkbox', { name: 'Include never-played titles', exact: true }).check();
@@ -22,7 +29,11 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   const candidates = page.getByRole('region', { name: 'Cleanup candidates', exact: true });
   const view = candidates.getByRole('combobox', { name: 'Cleanup view', exact: true });
   const search = candidates.getByRole('searchbox', { name: 'Search cleanup titles', exact: true });
+  const rootResponse = waitDiscovery('grouped', root.title);
   await search.fill(root.title);
+  const rootPage = await (await rootResponse).json();
+  const rootHit = rootPage.items.find(item => item.key === root.key);
+  expect(rootHit).toBeTruthy();
   const rootRow = candidates.locator(`[data-scope="${root.key}"]`).first();
   const expand = rootRow.getByRole('button', { name: 'Expand seasons in ' + root.title, exact: true });
   await expect(expand).toBeVisible();
@@ -49,11 +60,48 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   expect(rails.every(row => row.check < row.disclosure)).toBe(true);
   const whole = rootRow.locator(':scope > .tv-browser-row > input');
   if (await whole.isEnabled()) {
-    await whole.click(); await expect(whole).toBeChecked();
+    // Library summary DTOs do not calculate TV membership. Compare the exact prepared
+    // scope with the complete revision-matched server inventory before interaction.
+    const frozen = rootHit.preparedSelection;
+    expect(frozen.complete && frozen.eligible).toBe(true);
+    const inventoryKeys = [];
+    let inventoryCursor = null;
+    do {
+      const query = new URLSearchParams({ view: 'episodes', titleKey: root.key, pageSize: '96' });
+      if (inventoryCursor) query.set('cursor', inventoryCursor);
+      const response = await page.request.get(origin + '/api/v1/tv/discover?' + query);
+      expect(response.ok()).toBe(true);
+      const inventory = await response.json();
+      expect(inventory.revision).toBe(rootPage.revision);
+      expect(inventory.totalCount).toBe(rootHit.episodeCount);
+      inventoryKeys.push(...inventory.items.map(item => item.key));
+      inventoryCursor = inventory.nextCursor;
+    } while (inventoryCursor);
+    expect(new Set(inventoryKeys).size).toBe(inventoryKeys.length);
+    expect(frozen.episodeCount).toBe(inventoryKeys.length);
+    expect([...frozen.episodeKeys].sort()).toEqual([...inventoryKeys].sort());
+    expect(frozen.episodeKeys).toContain(episode.key);
+    await whole.scrollIntoViewIfNeeded();
+    await selectLocally(() => whole.click()); await expect(whole).toBeChecked();
+    expect(await selectedKeys()).toEqual([root.key]);
+    await expect(candidates.locator('.cleanup-selection-summary')).toContainText(frozen.episodeCount + ' episodes selected');
     await expect(episodeRow.locator(':scope > .tv-browser-row > input')).toBeChecked();
-    await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
-    expect(await selectedKeys()).not.toContain(root.key);
-    expect((await selectedKeys()).length).toBe(root.episodeCount - 1);
+    await episodeRow.locator(':scope > .tv-browser-row > input').scrollIntoViewIfNeeded();
+    await selectLocally(() => episodeRow.locator(':scope > .tv-browser-row > input').uncheck());
+    const remaining = inventoryKeys.filter(key => key !== episode.key);
+    if (remaining.every(key => frozen.episodeFingerprints[key])) {
+      expect([...(await selectedKeys())].sort()).toEqual([...remaining].sort());
+      const proofs = await page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.tvSelections]
+        .map(([key, proof]) => [key, proof.fingerprint]));
+      expect(Object.fromEntries(proofs)).toEqual(Object.fromEntries(remaining.map(key => [key, frozen.episodeFingerprints[key]])));
+      await expect(candidates.locator('.cleanup-selection-summary')).toContainText(remaining.length + ' episodes selected');
+    } else {
+      expect(await selectedKeys()).toEqual([root.key]);
+      await expect(candidates.locator('.cleanup-selection-summary')).toContainText(frozen.episodeCount + ' episodes selected');
+      await expect(page.locator('.toast')).toContainText('No selection was changed');
+    }
+    console.log(JSON.stringify({ frozenRootInventory: inventoryKeys.length, preparedCount: frozen.episodeCount,
+      librarySummaryCount: root.episodeCount, exactNarrowingOrRollback: true, zeroClickApiRequests: true }));
     await candidates.getByRole('button', { name: 'Clear selection', exact: true }).click();
   } else {
     // Large or unprovable parents remain navigable context for independently prepared children.
@@ -61,11 +109,12 @@ module.exports = async function verifyTvScopes(page, artifactPath, options = {})
   }
   expect(certificates()).toBe(before);
   const seasonCheck = seasonRow.locator(':scope > .tv-browser-row > input');
-  await seasonCheck.focus(); await page.keyboard.press('Space');
+  await seasonCheck.focus(); await selectLocally(() => page.keyboard.press('Space'));
   await expect(seasonCheck).toBeChecked(); await expect(seasonCheck).toBeFocused();
   await expect(seasonRow.getByText('Checking season…', { exact: true })).toHaveCount(0);
   expect(certificates()).toBe(before);
-  await episodeRow.locator(':scope > .tv-browser-row > input').uncheck();
+  await episodeRow.locator(':scope > .tv-browser-row > input').scrollIntoViewIfNeeded();
+  await selectLocally(() => episodeRow.locator(':scope > .tv-browser-row > input').uncheck());
   await expect.poll(() => seasonCheck.evaluate(element => element.indeterminate)).toBe(true);
   const selected = await selectedKeys(); expect(selected.length).toBe(season.episodeCount - 1);
   await expect(candidates.locator('.cleanup-selection-summary')).toContainText(selected.length + ' episodes selected');
