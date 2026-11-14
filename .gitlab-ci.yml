@@ -15,10 +15,9 @@ variables:
 
 application-checks:
   stage: validate
-  image: mcr.microsoft.com/dotnet/sdk:10.0-bookworm-slim
+  image: mcr.microsoft.com/dotnet/sdk:10.0-noble
   timeout: 30m
   variables:
-    LENSARR_CHROME_PATH: /usr/bin/chromium
     LENSARR_WEB_TEST_PUBLISH_PATH: $CI_PROJECT_DIR/artifacts/publish
     NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
     DOTNET_ROLL_FORWARD: Major
@@ -29,12 +28,14 @@ application-checks:
     paths:
       - .npm/
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends ca-certificates curl chromium python3 git xz-utils
+    - apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 git xz-utils
     - curl --fail --silent --show-error --location https://nodejs.org/dist/v24.18.0/node-v24.18.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
-    - node --version && dotnet --version && chromium --version
+    - node --version && dotnet --version
   script:
     - cd src/DavidHome.Lensarr/Frontend
     - npm ci
+    - npx playwright install --with-deps chromium
+    - export LENSARR_CHROME_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
     - npm run format:check
     - npm run test:build
     - npm run test:startup
