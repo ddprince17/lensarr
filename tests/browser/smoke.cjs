@@ -33,9 +33,11 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByText('Opening Lensarr…', { exact: true })).not.toBeVisible();
   await expect(page.getByRole('heading', { name: 'Community & invitations', exact: true })).toHaveCount(0);
   const artifactPath = path.resolve('artifacts/browser'); fs.mkdirSync(artifactPath, { recursive: true });
+  console.log('Browser workflow: themes and overview');
   await verifyThemes(browser, page, artifactPath);
   await page.screenshot({ path: path.join(artifactPath, 'overview-desktop.png'), fullPage: true });
 
+  console.log('Browser workflow: media library');
   await page.getByRole('link', { name: 'Media library', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Every title, in focus' })).toBeVisible();
   await verifySearchSpacing(page, artifactPath);
@@ -55,6 +57,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await verifyMediaLoading(page, artifactPath);
   await require('./media-requesters.cjs')(page, artifactPath);
 
+  console.log('Browser workflow: people');
   await page.getByRole('link', { name: 'People', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'The people behind the plays' })).toBeVisible();
   await verifyPersonAccounts(page, artifactPath);
@@ -64,6 +67,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
 
+  console.log('Browser workflow: preservation');
   await page.getByRole('link', { name: 'Preservation rules', exact: true }).click();
   await page.getByRole('button', { name: 'Add preservation rule', exact: true }).click();
   await page.getByLabel('Rule name', { exact: true }).fill('Browser-reviewed drama');
@@ -85,6 +89,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await verifyPreservationRules(page, artifactPath);
   await verifyPreservationTitles(page, artifactPath);
   await verifyManualPreservationAi(page);
+  console.log('Browser workflow: cleanup');
   await page.getByRole('link', { name: /Library cleanup/ }).click();
   await expect(page.getByRole('heading', { name: 'Make room, thoughtfully' })).toBeVisible();
   await verifyCleanupCandidates(page, artifactPath);
@@ -102,6 +107,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByRole('heading', { name: /Other planned items/ })).toBeVisible();
   await page.screenshot({ path: path.join(artifactPath, 'personalized-report.png'), fullPage: true });
 
+  console.log('Browser workflow: settings');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Platform connections' })).toBeVisible();
   await verifyConnectionSettings(page, artifactPath);
