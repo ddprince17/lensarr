@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DavidHome.Lensarr.Models;
 
 namespace DavidHome.Lensarr.Core;
 
@@ -7,6 +8,7 @@ public sealed class SyncStatus
 {
     private int activeImports;
     private string? activeConnectionId;
+    private int activePhase = -1;
     private readonly ConcurrentDictionary<string, (string ConnectionId, bool Started)> queued = new();
 
     /// <summary>Whether an import is running in any application scope.</summary>
@@ -17,6 +19,16 @@ public sealed class SyncStatus
 
     /// <summary>The connection currently being imported, or null during catalog reconciliation.</summary>
     public string? ActiveConnectionId => Volatile.Read(ref activeConnectionId);
+
+    /// <summary>The current import phase, including final reconciliation, or null when idle.</summary>
+    public SyncPhase? Phase
+    {
+        get
+        {
+            var phase = Volatile.Read(ref activePhase);
+            return phase < 0 ? null : (SyncPhase)phase;
+        }
+    }
 
     /// <summary>Whether a complete-library import request is waiting to start.</summary>
     public bool AllConnectionsQueued => queued.Values.Any(request => !request.Started && request.ConnectionId.Length == 0);
@@ -47,12 +59,18 @@ public sealed class SyncStatus
         }
     }
 
-    internal void Started() => Interlocked.Increment(ref activeImports);
+    internal void Started()
+    {
+        Interlocked.Increment(ref activeImports);
+        SetPhase(SyncPhase.Queuing);
+    }
+    internal void SetPhase(SyncPhase phase) => Volatile.Write(ref activePhase, (int)phase);
     internal void ConnectionStarted(string id) => Volatile.Write(ref activeConnectionId, id);
     internal void ConnectionsCompleted() => Volatile.Write(ref activeConnectionId, null);
     internal void Completed()
     {
         Volatile.Write(ref activeConnectionId, null);
+        Volatile.Write(ref activePhase, -1);
         Interlocked.Decrement(ref activeImports);
     }
 }

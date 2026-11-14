@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Extensions.Logging;
@@ -98,6 +99,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     private async Task RefreshConnectionsUnlockedAsync(Connection[] connections, string actor, string trigger, CancellationToken ct, string? queueId, ImportOperationLease? importLease)
     {
         _status.Started();
+        var batchElapsed = Stopwatch.StartNew();
         SyncRun[] runs = [];
         var completed = false;
         var current = -1;
@@ -113,8 +115,16 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             }
             current = -1;
             _status.ConnectionsCompleted();
-            await ReconcilePeopleUnlockedAsync(actor, ct).ConfigureAwait(false);
-            await _catalog.ReconcileAsync(ct).ConfigureAwait(false);
+            _status.SetPhase(SyncPhase.ReconcilingPeople);
+            using (new SyncStageTimer(_logger, "people-reconciliation", runs.FirstOrDefault()?.BatchId ?? ""))
+            {
+                await ReconcilePeopleUnlockedAsync(actor, ct).ConfigureAwait(false);
+            }
+            _status.SetPhase(SyncPhase.ReconcilingCatalog);
+            using (new SyncStageTimer(_logger, "catalog-reconciliation", runs.FirstOrDefault()?.BatchId ?? ""))
+            {
+                await _catalog.ReconcileAsync(ct).ConfigureAwait(false);
+            }
             completed = true;
         }
         catch (Exception exception) when (!ct.IsCancellationRequested)
@@ -129,8 +139,17 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
         finally
         {
-            _status.Completed();
-            await _history.FinishBatchAsync(runs, completed, ct.IsCancellationRequested).ConfigureAwait(false);
+            try
+            {
+                _status.SetPhase(SyncPhase.Finalizing);
+                await _history.FinishBatchAsync(runs, completed, ct.IsCancellationRequested, batchElapsed.Elapsed.TotalMilliseconds).ConfigureAwait(false);
+            }
+            finally
+            {
+                _status.Completed();
+                _logger.LogInformation("Import batch {BatchId} ended after {ElapsedMilliseconds} ms. Reporting reconciled: {ReportingReady}.",
+                    runs.FirstOrDefault()?.BatchId, batchElapsed.Elapsed.TotalMilliseconds, completed);
+            }
         }
     }
 
@@ -150,12 +169,15 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
 
     private async Task<SyncRun> RefreshConnectionUnlockedAsync(Connection c, SyncRun run, CancellationToken ct, ImportOperationLease? importLease)
     {
+        using var connectionElapsed = new SyncStageTimer(_logger, "connection", run.BatchId, c.Id);
+        _status.SetPhase(SyncPhase.Reading);
         await _history.StageAsync(run, SyncRunStage.Reading, ct).ConfigureAwait(false);
         var attempt = run.StartedAt!.Value;
         var adapter = Adapter(c);
         ConnectorSnapshot snapshot;
         try
         {
+            using var reading = new SyncStageTimer(_logger, "provider-read", run.BatchId, c.Id);
             var since = c.Kind == ProviderKind.Plex ? run.HistorySince : c.LastSuccessfulSync?.AddDays(-2);
             snapshot = importLease is null
                 ? await adapter.ReadAsync(c, since, ct).ConfigureAwait(false)
@@ -167,6 +189,8 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             return run;
         }
 
+        using var preparation = new SyncStageTimer(_logger, "prepare", run.BatchId, c.Id);
+        _status.SetPhase(SyncPhase.Preparing);
         await _history.StageAsync(run, SyncRunStage.Preparing, ct).ConfigureAwait(false);
         var identityIssue = await IdentityIssueAsync(c, snapshot.Probe, ct).ConfigureAwait(false);
         if (identityIssue is not null)
@@ -192,10 +216,16 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         (int Downloaded, int Reused, int Failed, string[] Warnings) images = (0, 0, 0, []);
         if (artwork is not null)
         {
+            preparation.Pause();
+            _status.SetPhase(SyncPhase.Artwork);
+            using var artworkElapsed = new SyncStageTimer(_logger, "artwork", run.BatchId, c.Id);
             await _history.StageAsync(run, SyncRunStage.Artwork, ct).ConfigureAwait(false);
             images = importLease is null
                 ? await artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct).ConfigureAwait(false)
                 : await importLease.ReadExternalAsync(() => artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct), ct).ConfigureAwait(false);
+            preparation.Resume();
+            _status.SetPhase(SyncPhase.Preparing);
+            await _history.StageAsync(run, SyncRunStage.Preparing, ct).ConfigureAwait(false);
             if (importLease is not null)
             {
                 // An account may have been detached or relinked while images were fetched.
@@ -309,9 +339,9 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         var uniqueItems = snapshot.Items.DistinctBy(item => item.Id).ToArray();
         var completed = run with
         {
-            Status = SyncRunStatus.Succeeded,
-            Stage = SyncRunStage.Completed,
-            FinishedAt = DateTimeOffset.UtcNow,
+            Status = SyncRunStatus.Running,
+            Stage = SyncRunStage.Saving,
+            SourceCommitted = true,
             Counts = new SyncImportCounts
             {
                 Movies = uniqueItems.Count(item => item.Kind == MediaKind.Movie),
@@ -341,10 +371,21 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             ],
             Warnings = [.. c.Warnings.Take(20).Select(warning => warning[..Math.Min(500, warning.Length)])]
         };
+        preparation.Dispose();
+        using var saving = new SyncStageTimer(_logger, "snapshot-save", run.BatchId, c.Id);
+        _status.SetPhase(SyncPhase.Saving);
         await _history.StageAsync(run, SyncRunStage.Saving, ct).ConfigureAwait(false);
         changes.Add(ModelJson.Change(completed));
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
-        return completed;
+        saving.Dispose();
+        // This marker and the counts describe the already durable transaction, even if
+        // recording the terminal diagnostic or final batch reconciliation later fails.
+        run.SourceCommitted = true;
+        run.Counts = completed.Counts;
+        run.Titles = completed.Titles;
+        run.People = completed.People;
+        run.Warnings = completed.Warnings;
+        return await _history.SucceedAsync(run, connectionElapsed.ElapsedMilliseconds, ct).ConfigureAwait(false);
     }
 
     private static bool SameRequestMedia(MediaRequest previous, MediaRequest current) => previous.Kind == current.Kind &&

@@ -37,7 +37,11 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
     {
         foreach (var run in await _queries.UnfinishedAsync(ct).ConfigureAwait(false))
         {
-            SetInterrupted(run, false, "The application restarted before this import finished.");
+            SetInterrupted(run, false, run.SourceCommitted
+                ? "Source data was imported, but the application restarted before batch reporting readiness was recorded."
+                : "The application restarted before this import finished.");
+            run.ReportingReady = false;
+            run.BatchFinishedAt = _clock.GetUtcNow();
             await _store.WriteAsync(run, ct).ConfigureAwait(false);
         }
         await PruneAsync(ct).ConfigureAwait(false);
@@ -59,6 +63,7 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
             QueuedAt = queuedAt,
             Status = SyncRunStatus.Queued,
             Stage = SyncRunStage.Queued,
+            ReportingReady = false,
             HistoryScope = connection.Kind == ProviderKind.Plex ? connection.LastSuccessfulSync is null || trigger == "full-history" ? "all-retained" : "incremental" : null,
             HistorySince = connection.Kind == ProviderKind.Plex && trigger != "full-history" ? connection.LastSuccessfulSync?.AddDays(-2) : null
         }).ToArray();
@@ -99,24 +104,46 @@ public sealed class SyncHistoryService(IReportingStore store, ISyncHistoryStore 
             run.Id, run.Kind, run.Stage, run.ErrorCode);
     }
 
-    internal async Task FinishBatchAsync(SyncRun[] runs, bool completed, bool cancelled)
+    internal async Task<SyncRun> SucceedAsync(SyncRun run, double elapsedMilliseconds, CancellationToken ct)
     {
-        foreach (var run in runs.Where(run => run.Status is SyncRunStatus.Queued or SyncRunStatus.Running ||
-            !completed && run.Status == SyncRunStatus.Succeeded))
+        var finished = run with
         {
-            SetInterrupted(run, cancelled, run.Status == SyncRunStatus.Succeeded
-                ? "Source data was imported, but the batch stopped before the reporting refresh completed."
-                : cancelled ? "The application stopped or the caller cancelled this import." : "The import batch stopped before this connection finished.");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
+            Status = SyncRunStatus.Succeeded,
+            Stage = SyncRunStage.Completed,
+            FinishedAt = _clock.GetUtcNow(),
+            ElapsedMilliseconds = elapsedMilliseconds
+        };
+        await _store.WriteAsync(finished, ct).ConfigureAwait(false);
+        return finished;
+    }
+
+    internal async Task FinishBatchAsync(SyncRun[] runs, bool completed, bool cancelled, double elapsedMilliseconds)
+    {
+        if (runs.Length == 0)
+        {
+            return;
+        }
+        foreach (var run in runs)
+        {
+            run.ReportingReady = completed;
+            run.BatchFinishedAt = _clock.GetUtcNow();
+            run.BatchElapsedMilliseconds = elapsedMilliseconds;
+            if (run.Status is SyncRunStatus.Queued or SyncRunStatus.Running || !completed && run.Status == SyncRunStatus.Succeeded)
             {
-                await _store.WriteAsync(run, timeout.Token).ConfigureAwait(false);
+                SetInterrupted(run, cancelled, run.SourceCommitted
+                    ? "Source data was imported, but the batch stopped before the reporting refresh completed."
+                    : cancelled ? "The application stopped or the caller cancelled this import." : "The import batch stopped before this connection finished.");
             }
-            catch (Exception ex) when (ex is DbException or IOException or UnauthorizedAccessException or OperationCanceledException)
-            {
-                // Preserve the import failure already propagating. Startup recovery handles an unfinished record.
-                _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false), "Interrupted import {SyncRunId} status could not be saved; startup recovery will retry.", run.Id);
-            }
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await _store.WriteManyAsync(runs, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!completed && (ex is DbException or IOException or UnauthorizedAccessException or OperationCanceledException))
+        {
+            // Preserve the import failure already propagating. Startup recovery handles unfinished records.
+            _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false), "Interrupted batch status could not be saved; startup recovery will retry.");
         }
     }
 

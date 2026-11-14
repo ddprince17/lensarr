@@ -9,6 +9,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal sealed class ReportingProjection(SqliteConnection connection, SqliteTransaction transaction)
 {
     private const int BatchSize = 128;
+    internal ReportingProjectionMetrics Metrics { get; } = new();
 
     internal async Task RebuildAsync(CancellationToken ct)
     {
@@ -129,6 +130,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
                 await RefreshPersonAsync(person, ct).ConfigureAwait(false);
             }
         }
+        await ReportingHistoryInvalidation.ExpandAsync(connection, transaction, changes, ct).ConfigureAwait(false);
         if (changes.AllEvents)
         {
             await RefreshAllEventsAsync(ct).ConfigureAwait(false);
@@ -266,6 +268,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RefreshTitleAsync(string key, CancellationToken ct)
     {
+        Metrics.Titles++;
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_titles WHERE id=$id;
             DELETE FROM reporting_posters WHERE title=$id;
@@ -371,6 +374,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RefreshAllEventsAsync(CancellationToken ct)
     {
+        Metrics.GlobalEventRefreshes++;
         // Include removed partitions so deletion/disabled connections cannot leave obsolete summaries behind.
         string afterServer = "", afterItem = "";
         while (true)
@@ -405,7 +409,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RefreshPartitionAsync(string serverId, string itemId, CancellationToken ct, bool force = false)
     {
+        Metrics.Partitions++;
         using var activity = ReportingActivity.Source.StartActivity("reporting.history.partition");
+        activity?.SetTag("reporting.force", force);
+        var rewritten = 0;
         await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_daily WHERE server=$server AND item=$item;
             DELETE FROM reporting_totals WHERE server=$server AND item=$item;
@@ -459,6 +466,8 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             {
                 var json = reader.GetString(1);
                 var play = JsonSerializer.Deserialize<PlayEvent>(json, ModelJson.Options)!;
+                Metrics.RewrittenEvents++;
+                rewritten++;
                 var time = duration.Calculate([play]);
                 var started = ReportingDb.Date(play.StartedAt);
                 await ReportingDb.ExecuteAsync(connection, transaction, """
@@ -491,6 +500,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             FROM reporting_daily WHERE server=$server AND item=$item GROUP BY server,item,person,title;
             DELETE FROM reporting_selection;
             """, ct, ("$server", serverId), ("$item", itemId)).ConfigureAwait(false);
+        activity?.SetTag("reporting.events.rewritten", rewritten);
     }
 
 
@@ -503,6 +513,10 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
 
     private async Task RefreshUsageAsync(CancellationToken ct, string? id = null)
     {
+        if (id is null)
+        {
+            Metrics.GlobalUsageRefreshes++;
+        }
         using var activity = ReportingActivity.Source.StartActivity("reporting.usage");
         await ReportingDb.ExecuteAsync(connection, transaction, $"""
         DELETE FROM reporting_counters{(id is null ? "" : " WHERE id=$id")};
