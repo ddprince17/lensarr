@@ -101,6 +101,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     if (this.session?.authenticated) {
       this.session = { ...this.session, authenticated: false };
       this.modal = null;
+      this.people.clearSelection();
       this.error = 'Your session expired. Sign in again.';
     }
   };
@@ -189,6 +190,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
 
   async logout(): Promise<void> {
     this.session = await this.workspaceService.logout();
+    this.people.clearSelection();
     this.modal = null;
   }
 
@@ -479,6 +481,13 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           .controller=${this.settings}
           .revision=${revision}
         ></connection-form>`;
+        break;
+      case 'peopleBulk':
+        heading = 'Edit selected people';
+        content = html`<people-bulk-form
+          .controller=${this.people}
+          .revision=${revision}
+        ></people-bulk-form>`;
         break;
       case 'person':
         heading = 'Manage person & accounts';

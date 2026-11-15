@@ -17,7 +17,37 @@ export class PeopleController extends FeatureController<PeopleState> {
   readonly listing: PagedListing<Person>;
   readonly activityListing: PagedListing<PersonWatchActivity>;
   readonly duplicates: PeopleDuplicatesController;
+  selected = new Map<string, string>();
+  bulkAccess = '';
+  bulkNotices = '';
   private activityEpoch = 0;
+
+  selectPerson(person: Person, selected: boolean): void {
+    if (selected) this.selected.set(person.id, person.name);
+    else this.selected.delete(person.id);
+    this.workspace.requestUpdate();
+  }
+  selectPage(selected: boolean): void {
+    for (const person of this.listing.state.items) this.selectPerson(person, selected);
+  }
+  clearSelection(): void {
+    this.selected.clear();
+    this.workspace.requestUpdate();
+  }
+  async openBulk(): Promise<void> {
+    this.bulkAccess = '';
+    this.bulkNotices = '';
+    await this.workspace.openModal('peopleBulk');
+  }
+  async applyBulk(): Promise<void> {
+    const result = await api<{ changed: number; unchanged: number }>('/people/bulk', 'PATCH', {
+      ids: [...this.selected.keys()],
+      libraryAccessConfirmed: this.bulkAccess === '' ? null : this.bulkAccess === 'true',
+      reportEnabled: this.bulkNotices === '' ? null : this.bulkNotices === 'true',
+    });
+    await this.loadResults();
+    this.workspace.notify(`${result.changed} changed, ${result.unchanged} unchanged.`);
+  }
   constructor(workspace: WorkspaceHost) {
     super(workspace, {
       people: [],

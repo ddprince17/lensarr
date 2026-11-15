@@ -114,7 +114,7 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         }
         else
         {
-            var people = new HashSet<string>();
+            var people = new HashSet<string>(changes.PersonIds);
             foreach (var (accountConnection, user) in changes.EvidenceUsers)
             {
                 foreach (var person in await ReportingDb.KeysAsync(connection, transaction,

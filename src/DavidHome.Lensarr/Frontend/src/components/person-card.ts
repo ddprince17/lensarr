@@ -14,6 +14,19 @@ export class PersonCard extends ControllerView<PeopleController> {
     const p = this.person;
     if (!p) return nothing;
     return html`<article class="card person-card" aria-label=${p.name}>
+      ${
+        this.workspace.admin
+          ? html`<label
+              ><input
+                type="checkbox"
+                aria-label=${`Select ${p.name}`}
+                .checked=${this.controller.selected.has(p.id)}
+                @change=${(e: Event) => this.controller.selectPerson(p, (e.target as HTMLInputElement).checked)}
+              />
+              Select</label
+            >`
+          : nothing
+      }
       <div class="person-identity">
         ${avatar(p.name, p.avatarUrl)}
         <div class="person-name">

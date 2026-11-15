@@ -239,3 +239,58 @@ test('a superseded activity period cannot replace history or clear the current l
   assert.equal(people.state.activityLoading, false);
   people.hostDisconnected();
 });
+
+test('bulk selection persists across pages and retains choices after a failed request', async (context) => {
+  const people = controller();
+  people.listing.state.items = [{ id: 'one', name: 'One' }];
+  people.selectPage(true);
+  people.listing.state.items = [{ id: 'two', name: 'Two' }];
+  people.selectPage(true);
+  await people.openBulk();
+  people.bulkNotices = 'false';
+  let sent;
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return response({ error: 'Try again' }, false);
+  });
+  await assert.rejects(people.applyBulk());
+  assert.deepEqual(sent, {
+    ids: ['one', 'two'],
+    libraryAccessConfirmed: null,
+    reportEnabled: false,
+  });
+  assert.equal(people.selected.size, 2);
+  assert.equal(people.bulkNotices, 'false');
+  assert.equal(people.workspace.modal, 'peopleBulk');
+});
+
+test('bulk choices reset on open, send independent fields and report server counts', async (context) => {
+  const people = controller();
+  people.selectPerson({ id: 'one', name: 'One' }, true);
+  people.bulkAccess = 'true';
+  people.bulkNotices = 'false';
+  await people.openBulk();
+  assert.equal(people.bulkAccess, '');
+  assert.equal(people.bulkNotices, '');
+  const payloads = [],
+    notices = [];
+  people.workspace.notify = (message) => notices.push(message);
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.method === 'PATCH') {
+      payloads.push(JSON.parse(options.body));
+      return response({ changed: 0, unchanged: 1 });
+    }
+    return response(result('one', false));
+  });
+  people.bulkAccess = 'false';
+  await people.applyBulk();
+  assert.deepEqual(payloads[0], {
+    ids: ['one'],
+    libraryAccessConfirmed: false,
+    reportEnabled: null,
+  });
+  assert.deepEqual(notices, ['0 changed, 1 unchanged.']);
+  assert.equal(people.selected.size, 1);
+  people.clearSelection();
+  assert.equal(people.selected.size, 0);
+});
