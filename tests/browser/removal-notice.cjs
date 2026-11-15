@@ -8,7 +8,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       const page = await context.newPage();
       for (const run of ['cold', 'repeat']) {
         const started = performance.now();
-        await page.goto(process.env.LENSARR_TEST_URL + '/#reports');
+        await (run === 'repeat' ? page.reload() : page.goto(process.env.LENSARR_TEST_URL + '/#reports'));
         const batch = page.getByLabel('Report batch');
         await expect(batch.locator('option').filter({ hasText: 'Two movie report · Notices' })).toHaveCount(1);
         const navigationMs = performance.now() - started;
