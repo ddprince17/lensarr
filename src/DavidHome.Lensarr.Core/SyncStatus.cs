@@ -4,11 +4,28 @@ using DavidHome.Lensarr.Models;
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Shares synchronization activity across request and background-operation scopes.</summary>
-public sealed class SyncStatus
+/// <param name="clock">Clock providing monotonic elapsed time and UTC progress timestamps.</param>
+public sealed class SyncStatus(TimeProvider? clock = null) : IProgress<ProviderReadProgress>
 {
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
+    private readonly object progressGate = new();
     private int activeImports;
     private string? activeConnectionId;
     private int activePhase = -1;
+    private long batchStarted;
+    private long connectionStarted;
+    private long phaseStarted;
+    private long lastProgress;
+    private DateTimeOffset lastProgressAt;
+    private long catalogRows;
+    private long counterRows;
+    private long pages;
+    private int? mediaPrepared;
+    private int? countersPrepared;
+    private int imagesProcessed;
+    private int? imagesTotal;
+    private int recordsProcessed;
+    private int? recordsTotal;
     private readonly ConcurrentDictionary<string, (string ConnectionId, bool Started)> queued = new();
 
     /// <summary>Whether an import is running in any application scope.</summary>
@@ -28,6 +45,138 @@ public sealed class SyncStatus
             var phase = Volatile.Read(ref activePhase);
             return phase < 0 ? null : (SyncPhase)phase;
         }
+    }
+
+    /// <summary>Actual active work; reading this snapshot never advances progress.</summary>
+    public SyncProgress? Progress
+    {
+        get
+        {
+            lock (progressGate)
+            {
+                if (!Running || activePhase < 0)
+                {
+                    return null;
+                }
+                var now = clock.GetTimestamp();
+                return new SyncProgress
+                {
+                    Phase = (SyncPhase)activePhase,
+                    ElapsedMilliseconds = clock.GetElapsedTime(activeConnectionId is null ? batchStarted : connectionStarted, now).TotalMilliseconds,
+                    PhaseElapsedMilliseconds = clock.GetElapsedTime(phaseStarted, now).TotalMilliseconds,
+                    LastProgressAt = lastProgressAt,
+                    LastProgressAgoMilliseconds = clock.GetElapsedTime(lastProgress, now).TotalMilliseconds,
+                    CatalogRowsRead = catalogRows,
+                    CounterRowsRead = counterRows,
+                    PagesRead = pages,
+                    MediaPrepared = mediaPrepared,
+                    CountersPrepared = countersPrepared,
+                    ImagesProcessed = imagesProcessed,
+                    ImagesTotal = imagesTotal,
+                    RecordsProcessed = recordsProcessed,
+                    RecordsTotal = recordsTotal
+                };
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void Report(ProviderReadProgress value)
+    {
+        lock (progressGate)
+        {
+            if (!IsCurrent(value.ConnectionId))
+            {
+                return;
+            }
+            if (value.Phase is { } phase)
+            {
+                SetPhaseCore(phase);
+            }
+            if (value.CatalogRows > 0 || value.CounterRows > 0 || value.Pages > 0)
+            {
+                catalogRows += Math.Max(0, value.CatalogRows);
+                counterRows += Math.Max(0, value.CounterRows);
+                pages += Math.Max(0, value.Pages);
+                Advanced();
+            }
+        }
+    }
+
+    internal void ReportPrepared(string id, int media, int counters)
+    {
+        lock (progressGate)
+        {
+            if (IsCurrent(id) && (mediaPrepared != media || countersPrepared != counters))
+            {
+                mediaPrepared = media;
+                countersPrepared = counters;
+                Advanced();
+            }
+        }
+    }
+
+    internal void ReportImages(string id, int processed, int total)
+    {
+        lock (progressGate)
+        {
+            if (IsCurrent(id) && Phase == SyncPhase.Artwork && (processed > imagesProcessed || imagesTotal != total))
+            {
+                imagesProcessed = Math.Max(imagesProcessed, processed);
+                imagesTotal = total;
+                Advanced();
+            }
+        }
+    }
+
+    internal void ReportStorage(string id, StorageWriteProgress value)
+    {
+        lock (progressGate)
+        {
+            if (!IsCurrent(id))
+            {
+                return;
+            }
+            SetPhaseCore(value.Stage switch
+            {
+                StorageWriteStage.Waiting => SyncPhase.WaitingToSave,
+                StorageWriteStage.Canonical => SyncPhase.Saving,
+                StorageWriteStage.Projection => SyncPhase.UpdatingReports,
+                _ => SyncPhase.Committing
+            });
+            if (value.RecordsProcessed > recordsProcessed || recordsTotal != value.RecordsTotal)
+            {
+                recordsProcessed = Math.Max(recordsProcessed, value.RecordsProcessed);
+                recordsTotal = value.RecordsTotal;
+                Advanced();
+            }
+        }
+    }
+
+    private bool IsCurrent(string id) => Running && activeConnectionId == id;
+
+    private void Advanced()
+    {
+        lastProgress = clock.GetTimestamp();
+        lastProgressAt = clock.GetUtcNow();
+    }
+
+    private void SetPhaseCore(SyncPhase phase)
+    {
+        if (activePhase != (int)phase)
+        {
+            Volatile.Write(ref activePhase, (int)phase);
+            phaseStarted = clock.GetTimestamp();
+            Advanced();
+        }
+    }
+
+    private void ResetCounts()
+    {
+        catalogRows = counterRows = pages = 0;
+        mediaPrepared = countersPrepared = null;
+        imagesProcessed = recordsProcessed = 0;
+        imagesTotal = recordsTotal = null;
     }
 
     /// <summary>Whether a complete-library import request is waiting to start.</summary>
@@ -61,16 +210,48 @@ public sealed class SyncStatus
 
     internal void Started()
     {
-        Interlocked.Increment(ref activeImports);
-        SetPhase(SyncPhase.Queuing);
+        lock (progressGate)
+        {
+            Interlocked.Increment(ref activeImports);
+            batchStarted = clock.GetTimestamp();
+            ResetCounts();
+            SetPhaseCore(SyncPhase.Queuing);
+        }
     }
-    internal void SetPhase(SyncPhase phase) => Volatile.Write(ref activePhase, (int)phase);
-    internal void ConnectionStarted(string id) => Volatile.Write(ref activeConnectionId, id);
-    internal void ConnectionsCompleted() => Volatile.Write(ref activeConnectionId, null);
+    internal void SetPhase(SyncPhase phase)
+    {
+        lock (progressGate)
+        {
+            SetPhaseCore(phase);
+        }
+    }
+    internal void ConnectionStarted(string id)
+    {
+        lock (progressGate)
+        {
+            Volatile.Write(ref activeConnectionId, id);
+            connectionStarted = clock.GetTimestamp();
+            ResetCounts();
+            Volatile.Write(ref activePhase, -1);
+            SetPhaseCore(SyncPhase.Reading);
+        }
+    }
+    internal void ConnectionsCompleted()
+    {
+        lock (progressGate)
+        {
+            Volatile.Write(ref activeConnectionId, null);
+            ResetCounts();
+            SetPhaseCore(SyncPhase.ReconcilingPeople);
+        }
+    }
     internal void Completed()
     {
-        Volatile.Write(ref activeConnectionId, null);
-        Volatile.Write(ref activePhase, -1);
-        Interlocked.Decrement(ref activeImports);
+        lock (progressGate)
+        {
+            Volatile.Write(ref activeConnectionId, null);
+            Volatile.Write(ref activePhase, -1);
+            Interlocked.Decrement(ref activeImports);
+        }
     }
 }

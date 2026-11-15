@@ -5,6 +5,7 @@ import type { SyncConnection } from '../models/sync-connection';
 import { badge } from '../templates/badge';
 import { icon } from '../templates/icon';
 import { syncOutcome, syncStage } from '../templates/sync-outcome';
+import { syncProgress } from '../templates/sync-progress';
 import { dateTime, number, titleCase } from '../utils/formatting';
 
 export class SyncConnectionCard extends ControllerView<SynchronizationController> {
@@ -32,7 +33,7 @@ export class SyncConnectionCard extends ControllerView<SynchronizationController
       <p class="field-help mt-3">
         Last successful import<br /><strong>${dateTime(connection.lastSuccessfulSync)}</strong>
       </p>
-      ${run?.status === 'running' ? html`<p class="field-help" role="status">${syncStage(run.stage)}</p>` : nothing}
+      ${overview.running && overview.activeConnectionId === connection.id && overview.progress ? html`<p class="field-help" role="status">${syncProgress(overview.progress)}</p>` : run?.status === 'running' ? html`<p class="field-help" role="status">${syncStage(run.stage)}</p>` : nothing}
       ${run?.status === 'succeeded' ? html`<p class="field-help">${number(run.counts.movies + run.counts.series)} titles · ${number(run.counts.episodes)} episodes · ${number(run.counts.people)} people<br />${number(run.counts.playbackRecords)} playback records · ${number(run.counts.watchTimeBuckets ?? 0)} watch-time buckets processed</p>` : nothing}
       ${run?.error || connection.error ? html`<p class="error mt-3 mb-0">${run?.error || connection.error}</p>` : nothing}
       ${run?.remediation[0] ? html`<p class="field-help">${run.remediation[0]}</p>` : nothing}

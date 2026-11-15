@@ -20,9 +20,10 @@ public sealed class ArtworkSyncService(IArtworkCache cache, ILogger<ArtworkSyncS
     /// <param name="items">Imported root media items and episodes.</param>
     /// <param name="users">Imported provider identities, including invited users.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <param name="progress">Completed artwork attempts and the known workload, without image locations.</param>
     /// <returns>Downloaded/reused image counts, failures and bounded diagnostic notes.</returns>
     public async Task<(int Downloaded, int Reused, int Failed, string[] Warnings)> ImportAsync(Connection connection,
-        IEnumerable<SourceItem> items, IEnumerable<ExternalUser> users, CancellationToken ct)
+        IEnumerable<SourceItem> items, IEnumerable<ExternalUser> users, CancellationToken ct, Action<int, int>? progress = null)
     {
         var work = items.Where(item => item.Kind != MediaKind.Episode && item.Poster is not null)
             .Select(item => (Key: Identity.For("poster", item.Id), Reference: item.Poster!, Fallback: item.PosterImage,
@@ -33,6 +34,8 @@ public sealed class ArtworkSyncService(IArtworkCache cache, ILogger<ArtworkSyncS
         var downloaded = 0;
         var reused = 0;
         var failed = 0;
+        var processed = 0;
+        progress?.Invoke(processed, work.Length);
         await Parallel.ForEachAsync(work, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (entry, token) =>
         {
             try
@@ -60,6 +63,7 @@ public sealed class ArtworkSyncService(IArtworkCache cache, ILogger<ArtworkSyncS
                 entry.Apply(entry.Fallback);
                 Interlocked.Increment(ref failed);
             }
+            progress?.Invoke(Interlocked.Increment(ref processed), work.Length);
         }).ConfigureAwait(false);
         return (downloaded, reused, failed, failed > 0 ? [$"{failed} artwork images could not be refreshed. Cached images or initials are used; check provider image access and the artwork data directory."] : []);
     }

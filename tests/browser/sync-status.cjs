@@ -73,21 +73,30 @@ module.exports = async function verifySyncStatus(page, artifactPath) {
   await expect(history.getByRole('row')).toHaveCount(2);
 
   let mode = 'running';
+  const detailedProgress = () => mode.startsWith('progress') ? {
+    phase: mode === 'progress-reading' ? 'readingCounters' : 'updatingReports',
+    elapsedMilliseconds: 8806, phaseElapsedMilliseconds: 1000, lastProgressAgoMilliseconds: 2000,
+    lastProgressAt: '2026-11-14T23:00:00Z', catalogRowsRead: 4462, counterRowsRead: 40482, pagesRead: 63,
+    mediaPrepared: 4462, countersPrepared: 40482, imagesProcessed: 866, imagesTotal: 866,
+    recordsProcessed: 44946, recordsTotal: mode === 'progress-reading' ? null : 44946,
+  } : null;
   const statusRoute = async route => {
     const response = await route.fetch();
     const status = await response.json();
-    const importing = mode === 'running' || mode.startsWith('batch');
+    const importing = mode === 'running' || mode.startsWith('batch') || mode.startsWith('progress');
     await route.fulfill({ response, json: { ...status, syncRunning: importing, syncQueued: mode === 'queued' || mode.startsWith('batch'),
-      activeConnection: importing ? 'Plex · Home' : null, syncFailureCount: mode === 'failed' ? 1 : 0 } });
+      syncProgress: detailedProgress(), activeConnection: importing ? 'Plex · Home' : null, syncFailureCount: mode === 'failed' ? 1 : 0 } });
   };
   const overviewRoute = async route => {
     const response = await route.fetch();
     const data = await response.json();
     const batch = mode.startsWith('batch');
-    data.running = mode === 'running' || batch; data.queued = mode === 'queued' || batch; data.allConnectionsQueued = mode === 'queued';
+    data.progress = detailedProgress();
+    if (data.progress) data.activeConnectionId = 'demo-plex';
+    data.running = mode === 'running' || batch || mode.startsWith('progress'); data.queued = mode === 'queued' || batch; data.allConnectionsQueued = mode === 'queued';
     data.queuedConnectionIds = [];
     const connection = data.connections.find(item => item.id === 'demo-plex');
-    if (mode === 'running' || batch) connection.lastRun = { ...connection.lastRun, status: 'running', stage: 'reading', finishedAt: null };
+    if (mode === 'running' || batch || mode.startsWith('progress')) connection.lastRun = { ...connection.lastRun, status: 'running', stage: 'reading', finishedAt: null };
     if (batch) {
       const jellyfin = data.connections.find(item => item.id === 'demo-jellyfin');
       jellyfin.lastRun = { ...jellyfin.lastRun, status: mode === 'batch-failed' ? 'failed' : 'succeeded' };
@@ -115,6 +124,21 @@ module.exports = async function verifySyncStatus(page, artifactPath) {
       await expect(card('Tautulli').locator('.tag')).toHaveText('Queued');
       if (outcome === 'succeeded') {
         await page.screenshot({ path: path.join(artifactPath, 'sync-batch-independent-status.png'), fullPage: true });
+      }
+    }
+    for (const phase of ['reading', 'reporting']) {
+      mode = `progress-${phase}`;
+      await page.reload();
+      const label = phase === 'reading' ? 'Reading user counters' : 'Updating reports';
+      await expect(page.locator('sync-activity')).toContainText(label);
+      await expect(page.locator('sync-activity')).toContainText('8s elapsed');
+      await expect(card('Plex · Home')).toContainText(label);
+      await expect(card('Plex · Home')).toContainText('Last progress 2s ago');
+      await expect(card('Plex · Home').locator('.tag')).toHaveText('Importing');
+      if (phase === 'reading') {
+        await expect(card('Plex · Home')).toContainText('40,482 user-data entries');
+      } else {
+        await expect(card('Plex · Home')).toContainText('44,946 / 44,946 records processed in pending save');
       }
     }
     mode = 'queued';

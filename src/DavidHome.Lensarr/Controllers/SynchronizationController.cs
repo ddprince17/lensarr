@@ -52,6 +52,7 @@ public sealed class SynchronizationController(BackgroundOperations operations, I
             queued = _status.Queued,
             _status.ActiveConnectionId,
             _status.Phase,
+            progress = _status.Progress,
             _status.AllConnectionsQueued,
             _status.QueuedConnectionIds,
             retentionDays = _runtime.SyncHistoryRetentionDays,

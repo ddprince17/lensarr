@@ -85,6 +85,33 @@ public sealed class TvCounterFactsIndexTests
         Assert.IsTrue(large <= small + 500, $"Unrelated counters grew facts from {small} to {large} VM steps.");
     }
 
+    [TestMethod]
+    public async Task FailedProjectionRollsBackCanonicalFreshnessAndCounterFacts()
+    {
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
+        var source = Source("001", "001");
+        var counter = Counter("001", "001", 0) with { ObservedAt = fixture.Now };
+        await fixture.Store.CommitAsync([ModelJson.Change(fixture.Connection("001", ProviderKind.Jellyfin)), ModelJson.Change(source),
+            ModelJson.Change(new ContentIdentity { Id = "target", Kind = MediaKind.Movie, SourceItemIds = [source.Id] }), ModelJson.Change(counter)]);
+        await using var db = new SqliteConnection("Data Source=" + fixture.DatabasePath);
+        await db.OpenAsync();
+        await using (var fail = db.CreateCommand())
+        {
+            fail.CommandText = "CREATE TRIGGER synthetic_projection_failure BEFORE UPDATE ON reporting_tv_sources BEGIN SELECT RAISE(ABORT,'synthetic projection failure'); END";
+            await fail.ExecuteNonQueryAsync();
+        }
+        await Assert.ThrowsExceptionAsync<SqliteException>(() => fixture.Store.WriteAsync(counter with
+        {
+            ObservedAt = fixture.Now.AddHours(1),
+            PlayCount = 20,
+            LastPlayedAt = fixture.Now,
+            HasResumePosition = true
+        }));
+        Assert.AreEqual(counter, await fixture.Store.ReadAsync<UsageCounter>(counter.Id));
+        await AssertFactsAsync(db, source.Id, 1, 0, -1e100);
+    }
+
     private static async Task<long> ObserveFactsAsync(TestFixture fixture)
     {
         await using var db = new SqliteConnection("Data Source=" + fixture.DatabasePath);
