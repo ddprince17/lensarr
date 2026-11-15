@@ -40,6 +40,33 @@ public sealed class TvArtworkQueryTests
     }
 
     [TestMethod]
+    public async Task EpisodeSearchContextsRetainExactArtworkAlongsideDirectSeriesHit()
+    {
+        await using var fixture = new TestFixture();
+        var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 65, unknown: false);
+        var sources = await fixture.Store.ReadAllAsync<SourceItem>();
+        await fixture.Store.WriteManyAsync(sources.Select(source => source with
+        {
+            Poster = new ArtworkReference(source.Kind == MediaKind.Series ? "/library/metadata/root/thumb/1234567" : "/library/metadata/episode-" + source.ExternalId + "/thumb/1234567"),
+            SeasonExternalId = source.Kind == MediaKind.Episode ? "season-" + source.SeasonNumber : null,
+            SeasonPoster = source.Kind == MediaKind.Episode ? new ArtworkReference(source.SeasonNumber == 2 ?
+                "/library/metadata/root/thumb/7654321" : "/library/metadata/season-" + source.SeasonNumber + "/thumb/1234567") : null
+        }));
+        var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
+        var direct = (await query.ReadAsync("grouped", new() { Search = "Show 0000", ShowBlocked = true }, new CleanupPolicy(), default)).Items.Single();
+        var episode = (await query.ReadAsync("grouped", new() { Search = "Episode 0031", ShowBlocked = true }, new CleanupPolicy(), default)).Items.Single();
+        CollectionAssert.AreEqual(new[] { "series", "season" }, episode.Path.Select(context => context.Kind).ToArray());
+        CollectionAssert.AreEqual(new[] { "Show 0000", "Season 1" }, episode.Path.Select(context => context.Title).ToArray());
+        Assert.AreEqual(direct.Artwork.Candidates.Single().Url, episode.Path[0].Artwork.Candidates.Single().Url);
+        Assert.IsTrue(episode.Path[1].Artwork.HasDistinctOwn);
+        CollectionAssert.AreEqual(new[] { "season", "series" }, episode.Path[1].Artwork.Candidates.Select(candidate => candidate.Kind).ToArray());
+        CollectionAssert.AreEqual(new[] { "episode", "season", "series" }, episode.Artwork.Candidates.Select(candidate => candidate.Kind).ToArray());
+        var inherited = (await query.ReadAsync("grouped", new() { Search = "Episode 0061", ShowBlocked = true }, new CleanupPolicy(), default)).Items.Single();
+        Assert.IsFalse(inherited.Path[1].Artwork.HasDistinctOwn);
+        Assert.AreEqual(seed.Roots[0], inherited.Path[1].Artwork.Candidates.Single().OriginScopeKey);
+    }
+
+    [TestMethod]
     public async Task RetainedArtworkHasExactProvenanceAndBoundedOwnSeasonSeriesFallbacks()
     {
         await using var fixture = new TestFixture();

@@ -36,7 +36,7 @@ internal static class ReportingTvArtwork
                 list.Add((candidate, Convert.ToInt32(reader["distinct_own"]) != 0));
             }
         }
-        return rows.ToDictionary(row => row.Key, row =>
+        return contexts.Values.ToDictionary(row => row.Key, row =>
         {
             var keys = new[] { row.Key, row.Parent, row.Root }.OfType<string>().Distinct().ToArray();
             var candidates = keys.SelectMany(key => images.GetValueOrDefault(key) ?? [])

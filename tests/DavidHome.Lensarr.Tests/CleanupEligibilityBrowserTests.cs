@@ -28,6 +28,10 @@ public sealed class CleanupEligibilityBrowserTests
                 {
                     Title = source.ExternalId == "show-1" ? "Harbor" : source.ExternalId == "show-2" ? "Shared Bay" : source.Title,
                     SeriesTitle = source.SeriesExternalId == "show-1" ? "Harbor" : source.SeriesExternalId == "show-2" ? "Shared Bay" : source.SeriesTitle,
+                    Poster = new ArtworkReference(source.Kind == MediaKind.Series ? "/library/metadata/" + source.ExternalId + "/thumb/1234567" : "/library/metadata/episode-" + source.ExternalId + "/thumb/1234567"),
+                    SeasonExternalId = source.Kind == MediaKind.Episode ? "season-" + source.SeasonNumber : null,
+                    SeasonPoster = source.Kind == MediaKind.Episode ? new ArtworkReference(source.SeasonNumber == 0 ?
+                        "/library/metadata/" + source.SeriesExternalId + "/thumb/7654321" : "/library/metadata/season-" + source.SeasonNumber + "/thumb/1234567") : null,
                     Files = source.Id == shared[1].Id ? shared[0].Files : source.Files
                 }));
                 await store.WriteManyAsync(await data.Store.ReadAllAsync<ContentIdentity>());
