@@ -190,6 +190,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         }
 
         using var preparation = new SyncStageTimer(_logger, "prepare", run.BatchId, c.Id);
+        _status.ReportPrepared(c.Id, snapshot.Items.Count, snapshot.Counters.Count);
         _status.SetPhase(SyncPhase.Preparing);
         await _history.StageAsync(run, SyncRunStage.Preparing, ct).ConfigureAwait(false);
         var identityIssue = await IdentityIssueAsync(c, snapshot.Probe, ct).ConfigureAwait(false);
@@ -221,8 +222,8 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             using var artworkElapsed = new SyncStageTimer(_logger, "artwork", run.BatchId, c.Id);
             await _history.StageAsync(run, SyncRunStage.Artwork, ct).ConfigureAwait(false);
             images = importLease is null
-                ? await artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct).ConfigureAwait(false)
-                : await importLease.ReadExternalAsync(() => artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct), ct).ConfigureAwait(false);
+                ? await artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct, (done, total) => _status.ReportImages(c.Id, done, total)).ConfigureAwait(false)
+                : await importLease.ReadExternalAsync(() => artwork.ImportAsync(c, snapshot.Items, snapshot.Users, ct, (done, total) => _status.ReportImages(c.Id, done, total)), ct).ConfigureAwait(false);
             preparation.Resume();
             _status.SetPhase(SyncPhase.Preparing);
             await _history.StageAsync(run, SyncRunStage.Preparing, ct).ConfigureAwait(false);
@@ -376,7 +377,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         _status.SetPhase(SyncPhase.Saving);
         await _history.StageAsync(run, SyncRunStage.Saving, ct).ConfigureAwait(false);
         changes.Add(ModelJson.Change(completed));
-        await _store.CommitAsync(changes, ct).ConfigureAwait(false);
+        await _store.CommitWithProgressAsync(changes, new SyncWriteProgress(_status, c.Id), ct).ConfigureAwait(false);
         saving.Dispose();
         // This marker and the counts describe the already durable transaction, even if
         // recording the terminal diagnostic or final batch reconciliation later fails.

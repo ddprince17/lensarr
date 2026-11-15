@@ -10,7 +10,9 @@ namespace DavidHome.Lensarr.Integrations.Jellyfin;
 /// <param name="http">Bounded provider HTTP transport with configured authentication.</param>
 /// <param name="logger">Reports optional provider failures with their exception details.</param>
 /// <param name="diagnostics">Removes provider credentials before logging.</param>
-public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnector> logger, IExceptionDiagnostics diagnostics) : PlatformConnector(http)
+/// <param name="progress">Optional active import progress observer.</param>
+public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnector> logger, IExceptionDiagnostics diagnostics,
+    IProgress<ProviderReadProgress>? progress = null) : PlatformConnector(http)
 {
     private readonly ILogger<JellyfinConnector> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -40,6 +42,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     /// <inheritdoc />
     public override async Task<ConnectorSnapshot> ReadAsync(Connection c, DateTimeOffset? since, CancellationToken ct)
     {
+        progress?.Report(new ProviderReadProgress(c.Id, SyncPhase.ReadingCatalog));
         var probe = await ProbeAsync(c, ct).ConfigureAwait(false);
         var libraries = probe.Libraries.Where(x => c.LibraryIds.Length == 0 || c.LibraryIds.Contains(x.Id)).ToArray();
         using var userDoc = await Http.GetAsync(c, "Users", ct).ConfigureAwait(false);
@@ -65,7 +68,8 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         foreach (var library in libraries)
         {
             var seasonArt = new Dictionary<string, ArtworkReference>();
-            await foreach (var row in _items.ReadAsync(c, library.Id, null, JellyfinMediaTypes.Catalog(library.Type), ct).ConfigureAwait(false))
+            await foreach (var row in _items.ReadAsync(c, library.Id, null, JellyfinMediaTypes.Catalog(library.Type), ct,
+                count => progress?.Report(new ProviderReadProgress(c.Id, CatalogRows: count, Pages: 1))).ConfigureAwait(false))
             {
                 if (row.Text("Type") == "Season")
                 {
@@ -86,8 +90,11 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
                 item.SeasonPoster = seasonArt.GetValueOrDefault(item.SeasonExternalId!);
             }
         }
+        progress?.Report(new ProviderReadProgress(c.Id, SyncPhase.ReadingCounters));
         var counters = await ReadCountersAsync(c, libraries, users, ct).ConfigureAwait(false);
+        progress?.Report(new ProviderReadProgress(c.Id, SyncPhase.ReadingHistory));
         var history = await ReadPlaybackHistoryAsync(c, libraries, since, ct).ConfigureAwait(false);
+        progress?.Report(new ProviderReadProgress(c.Id, SyncPhase.ReadingActivity));
         JellyfinActivityHistory activity;
         try
         {
@@ -129,7 +136,8 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
             {
                 var job = work[index];
                 var counters = new List<UsageCounter>();
-                await foreach (var row in _items.ReadAsync(c, job.Library.Id, job.UserId, JellyfinMediaTypes.Playable(job.Library.Type), token).ConfigureAwait(false))
+                await foreach (var row in _items.ReadAsync(c, job.Library.Id, job.UserId, JellyfinMediaTypes.Playable(job.Library.Type), token,
+                    count => progress?.Report(new ProviderReadProgress(c.Id, CounterRows: count, Pages: 1))).ConfigureAwait(false))
                 {
                     if (row.Text("Type") is "Movie" or "Episode")
                     {

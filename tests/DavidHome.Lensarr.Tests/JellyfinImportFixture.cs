@@ -17,6 +17,10 @@ internal sealed class JellyfinImportFixture : IDisposable
     public int Series { get; init; } = 1;
     public int Episodes { get; init; } = 2;
     public int Users { get; init; } = 6;
+    public int CounterOnlyItems { get; init; }
+    public int? RootPosterLimit { get; init; }
+    public bool DistributeEpisodes { get; init; }
+    public bool ChangeFirstCounter { get; set; }
     public int ServerPageLimit { get; init; } = int.MaxValue;
     public bool OmitTotals { get; init; }
     public bool IncludeOtherLibrary { get; init; }
@@ -42,7 +46,7 @@ internal sealed class JellyfinImportFixture : IDisposable
         HistoryImportDays = 3650
     };
 
-    public JellyfinImportFixture()
+    public JellyfinImportFixture(IProgress<ProviderReadProgress>? progress = null)
     {
         Client = new HttpClient(new TestHttpHandler(async (request, ct) =>
         {
@@ -71,7 +75,7 @@ internal sealed class JellyfinImportFixture : IDisposable
                 Interlocked.Decrement(ref _active);
             }
         }));
-        Connector = new JellyfinConnector(new PlatformHttp(Client, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance);
+        Connector = new JellyfinConnector(new PlatformHttp(Client, new PlainSecrets()), NullLogger<JellyfinConnector>.Instance, FakeExceptionDiagnostics.Instance, progress);
     }
 
     private HttpResponseMessage Respond(HttpRequestMessage request)
@@ -106,7 +110,7 @@ internal sealed class JellyfinImportFixture : IDisposable
                 var userId = query.GetValueOrDefault("userId").ToString();
                 var parent = query["parentId"].ToString();
                 var include = query["includeItemTypes"].ToString().Split(',');
-                var indices = Enumerable.Range(0, Movies + Series + Episodes)
+                var indices = Enumerable.Range(0, Movies + Series + Episodes + (userId.Length > 0 ? CounterOnlyItems : 0))
                     .Where(index => parent == "library" || parent == "series0" && Kind(index) == "Episode")
                     .Where(index => include.Contains(Kind(index))).ToArray();
                 var offset = int.Parse(query["startIndex"].ToString(), CultureInfo.InvariantCulture);
@@ -174,8 +178,9 @@ internal sealed class JellyfinImportFixture : IDisposable
             item["UserData"] = new
             {
                 Key = "user-data-" + id,
-                PlayCount = ResetCounters ? 0 : number % 5,
-                LastPlayedDate = ResetCounters || number % 5 == 0 ? (DateTimeOffset?)null : DateTimeOffset.Parse("2026-10-01T10:00:00Z", CultureInfo.InvariantCulture),
+                PlayCount = ChangeFirstCounter && id == "movie0" && userId == "user0" ? 1 : ResetCounters ? 0 : number % 5,
+                LastPlayedDate = ChangeFirstCounter && id == "movie0" && userId == "user0" ? DateTimeOffset.Parse("2026-11-14T23:00:00Z", CultureInfo.InvariantCulture) :
+                    ResetCounters || number % 5 == 0 ? (DateTimeOffset?)null : DateTimeOffset.Parse("2026-10-01T10:00:00Z", CultureInfo.InvariantCulture),
                 PlaybackPositionTicks = ResetCounters ? 0L : number % 3 == 0 ? 10000000L : 0
             };
         }
@@ -191,18 +196,18 @@ internal sealed class JellyfinImportFixture : IDisposable
                 Tmdb = number.ToString(CultureInfo.InvariantCulture)
             };
             item["RunTimeTicks"] = 36000000000L;
-            item["ImageTags"] = new
+            item["ImageTags"] = RootPosterLimit is null || index < RootPosterLimit || kind == "Episode" ? new
             {
                 Primary = "poster-" + id
-            };
+            } : null;
             item["Path"] = "/media/" + id + ".mkv";
             item["MediaSources"] = new[] { new { Path = "/media/" + id + ".mkv", Size = 123456789L, Name = "HD" } };
             if (kind == "Episode")
             {
-                item["SeriesId"] = "series0";
+                item["SeriesId"] = "series" + (DistributeEpisodes ? number % Series : 0);
                 item["SeriesName"] = "Series 0";
                 item["ParentIndexNumber"] = 1;
-                item["IndexNumber"] = number + 1;
+                item["IndexNumber"] = (DistributeEpisodes ? number / Series : number) + 1;
             }
         }
         return item;

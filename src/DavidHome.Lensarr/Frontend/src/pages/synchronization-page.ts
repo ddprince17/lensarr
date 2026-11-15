@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 import '../components/listing-pagination';
+import '../components/sync-connection-card';
+import '../components/sync-run-detail';
 import { ControllerView } from '../components/controller-view';
 import type { SynchronizationController } from '../controllers/synchronization-controller';
 import { listingEmpty } from '../templates/listing-empty';
