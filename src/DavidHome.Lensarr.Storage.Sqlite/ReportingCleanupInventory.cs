@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -83,6 +84,7 @@ internal static class ReportingCleanupInventory
     internal static async Task RefreshAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle root,
         Connection[] connections, CancellationToken ct)
     {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.cleanup-inventory");
         var map = connections.ToDictionary(item => item.Id);
         var sources = root.Sources.Concat(root.Leaves).DistinctBy(item => item.Id).Select(Normalize).OrderBy(item => item.Id).ToArray();
         var fingerprint = CleanupActions.Hash(new
