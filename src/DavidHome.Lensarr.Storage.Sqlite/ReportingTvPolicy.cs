@@ -27,8 +27,13 @@ internal static class ReportingTvPolicy
     // Parent decisions deliberately ignore display days, person and selected-copy filters.
     internal static string Cte => ForRoots("root IN (SELECT value FROM json_each($policyRoots))");
 
-    internal static string ForRoots(string predicate) =>
-        "policy_catalog AS MATERIALIZED (SELECT rowid,* FROM reporting_tv_discovery WHERE " + predicate + ")," + """
+    internal static string ForRoots(string predicate, bool preparedAncestors = false)
+    {
+        var ancestors = preparedAncestors
+            ? "(SELECT id,own_flags FROM policy_decisions UNION ALL SELECT id,own_flags FROM " + PreparedCleanupReadiness.Table +
+                " WHERE id NOT IN (SELECT id FROM policy_decisions))"
+            : "policy_decisions";
+        return "policy_catalog AS MATERIALIZED (SELECT rowid,* FROM reporting_tv_discovery WHERE " + predicate + ")," + """
         policy_source_keys AS (
           SELECT id,root,connection,external,library FROM reporting_tv_sources WHERE root IN (SELECT root FROM policy_catalog)
           UNION SELECT * FROM reporting_tv_root_sources WHERE root IN (SELECT root FROM policy_catalog)
@@ -105,10 +110,9 @@ internal static class ReportingTvPolicy
         ), policy_rows AS (
           SELECT n.*,coalesce(root.own_flags,0) root_flags,
             CASE WHEN n.level=2 THEN coalesce(parent.own_flags,0) ELSE 0 END parent_flags
-          FROM policy_decisions n LEFT JOIN policy_decisions root ON root.id=n.root
-          LEFT JOIN policy_decisions parent ON parent.id=n.parent
-        )
-        """;
+          FROM policy_decisions n
+        """ + " LEFT JOIN " + ancestors + " root ON root.id=n.root LEFT JOIN " + ancestors + " parent ON parent.id=n.parent)";
+    }
 
     internal static string Visible(string alias) =>
         $"{alias}.safety_flags=0 AND ({alias}.own_flags & ~{UnknownMask})=0 AND ({alias}.root_flags & ~{UnknownMask})=0 AND ({alias}.parent_flags & ~{UnknownMask})=0";

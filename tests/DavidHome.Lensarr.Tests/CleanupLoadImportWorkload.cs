@@ -135,6 +135,9 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
             var evidence = JsonSerializer.Serialize(new
             {
                 kind = "import-workload",
+                journalMode = "wal",
+                progressCallbacks = progressCounts.ToArray(),
+                storageMetrics = log.Messages.ToArray(),
                 saves = sequence,
                 persistedObservations = persisted.Length,
                 phases = spans.OrderBy(activity => activity.StartTimeUtc).Select(activity => new

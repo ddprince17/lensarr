@@ -36,10 +36,15 @@ public sealed class CleanupSearchQueryPlanTests
         }
         Assert.AreEqual(2, queries.Length, "Capture the actual discovery SELECT and COUNT, not a simplified query.");
         var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, TvSearchParser.Parse(request.Search), default);
-        await using var readiness = new PreparedCleanupReadiness(connection, transaction);
-        await readiness.PrepareAsync("root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN " +
-            "(SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))", default,
-            ("$libraries", "[]"), ("$match", search.Full));
+        // Keep the previous complete-root preparation as a test oracle. The production
+        // request now scopes operation inventory to candidates and policy to their ancestors.
+        await ReportingDb.ExecuteAsync(connection, transaction,
+            "CREATE TEMP TABLE prepared_cleanup_rows AS WITH " + ReportingTvPolicy.ForRoots(
+                "root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN " +
+                "(SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))") + "," +
+            ReportingCleanupReadiness.Cte +
+            " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies,1 candidate FROM policy_rows p JOIN inventory_flags r ON r.id=p.id",
+            default, ("$libraries", "[]"), ("$match", search.Full));
         foreach (var captured in queries)
         {
             var original = captured.Replace("matches AS MATERIALIZED (", "matches AS (", StringComparison.Ordinal);

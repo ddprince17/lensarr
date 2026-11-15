@@ -7,25 +7,48 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
 {
     internal const string Table = "temp.prepared_cleanup_rows";
 
-    internal async Task PrepareAsync(string rootsPredicate, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    internal async Task PrepareAsync(string candidates, Action<SqliteCommand> configure, CancellationToken ct)
     {
-        await ReportingDb.ExecuteAsync(connection, transaction,
-            "CREATE TEMP TABLE prepared_cleanup_rows AS WITH " + ReportingTvPolicy.ForRoots(rootsPredicate) + "," +
-            ReportingCleanupReadiness.Cte +
-            " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies FROM policy_rows p JOIN inventory_flags r ON r.id=p.id",
-            ct, parameters).ConfigureAwait(false);
+        // Scope/search candidates precede eligibility and paging. Ancestors supply policy
+        // context only; they do not become operation candidates or acquire inventory proofs.
+        var contexts = "id IN (SELECT id FROM visible UNION SELECT root FROM visible UNION SELECT parent FROM visible WHERE parent IS NOT NULL)";
+        await using var command = ReportingDb.Command(connection, transaction,
+            "CREATE TEMP TABLE prepared_cleanup_rows AS " +
+            candidates.Replace(", visible AS (", ", visible AS MATERIALIZED (", StringComparison.Ordinal) + "," +
+            ReportingTvPolicy.ForRoots(contexts) + "," +
+            ReportingCleanupReadiness.ForNodes("n.id IN (SELECT id FROM visible)") +
+            " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies," +
+            " CASE WHEN p.id IN (SELECT id FROM visible) THEN 1 ELSE 0 END candidate" +
+            " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id");
+        configure(command);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     internal async Task PrepareDescendantsAsync(string keysJson, CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        // Page parents retain global inventory closure. Only their independent child decisions
-        // are deferred until after paging, within the same revision and read transaction.
-        var roots = "root IN (SELECT root FROM " + Table + " WHERE id IN (SELECT value FROM json_each($keys))" +
-            " AND kind='series' AND inventory_flags=0 AND inventory_copies<=200)";
+        // Independent child flags are needed only for returned, potentially selectable
+        // parents. All source ownership/editions still use the complete physical inventory.
+        var prefix = """
+            WITH selected AS MATERIALIZED (
+              SELECT root,kind,level,season FROM temp.prepared_cleanup_rows
+              WHERE id IN (SELECT value FROM json_each($keys)) AND kind IN ('series','season')
+                AND inventory_flags=0 AND inventory_copies<=200 AND safety_flags=0 AND own_flags=0
+                AND (root_flags & ~$unknown)=0 AND (parent_flags & ~$unknown)=0
+            ), child_ids AS MATERIALIZED (
+              SELECT d.id,d.parent FROM reporting_tv_discovery d
+              WHERE d.kind='episode' AND d.root IN (SELECT root FROM selected)
+                AND EXISTS(SELECT 1 FROM selected p WHERE p.root=d.root AND (p.level=0 OR p.season=d.season))
+                AND d.id NOT IN (SELECT id FROM temp.prepared_cleanup_rows)
+            ),
+            """;
+        var children = "id IN (SELECT id FROM child_ids UNION SELECT parent FROM child_ids WHERE parent IS NOT NULL)" +
+            " AND id NOT IN (SELECT id FROM " + Table + ")";
         await ReportingDb.ExecuteAsync(connection, transaction,
-            "INSERT INTO " + Table + " WITH " + ReportingTvPolicy.ForRoots(roots) + "," + ReportingCleanupReadiness.Cte +
-            " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies FROM policy_rows p JOIN inventory_flags r ON r.id=p.id WHERE p.level>0",
-            ct, [.. parameters, ("$keys", keysJson)]).ConfigureAwait(false);
+            "INSERT INTO " + Table + " " + prefix + ReportingTvPolicy.ForRoots(children, preparedAncestors: true) + "," +
+            ReportingCleanupReadiness.ForNodes("n.kind='episode'") +
+            " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies,0 candidate" +
+            " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id",
+            ct, [.. parameters, ("$keys", keysJson), ("$unknown", ReportingTvPolicy.UnknownMask)]).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()

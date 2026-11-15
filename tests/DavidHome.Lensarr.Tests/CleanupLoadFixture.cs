@@ -1,6 +1,7 @@
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Storage.Sqlite;
+using Microsoft.Data.Sqlite;
 
 namespace DavidHome.Lensarr.Tests;
 
@@ -8,6 +9,8 @@ internal static class CleanupLoadFixture
 {
     private static readonly string DirectoryPath = Path.Combine(Path.GetTempPath(), "lensarr-cleanup-load-" + Guid.NewGuid().ToString("N"));
     private static readonly Lazy<Task<string>> Database = new(CreateDatabaseAsync);
+
+    internal static DateTimeOffset? SyntheticHealthRenewedAt { get; private set; }
 
     internal static Task<string> DatabaseAsync() => Database.Value;
 
@@ -21,15 +24,27 @@ internal static class CleanupLoadFixture
 
     private static async Task<string> CreateDatabaseAsync()
     {
-        // Explicit opt-in permits reusing a synthetic benchmark snapshot, always read-only.
         var supplied = Environment.GetEnvironmentVariable("LENSARR_CLEANUP_LOAD_DATABASE");
+        Directory.CreateDirectory(DirectoryPath);
+        var path = Path.Combine(DirectoryPath, "reporting.db");
         if (!string.IsNullOrWhiteSpace(supplied))
         {
             Assert.IsTrue(File.Exists(supplied), "The supplied synthetic benchmark database must exist.");
-            return supplied;
+            await using (var source = new SqliteConnection("Data Source=" + supplied + ";Mode=ReadOnly;Pooling=False"))
+            {
+                await using var destination = new SqliteConnection("Data Source=" + path);
+                await source.OpenAsync();
+                await destination.OpenAsync();
+                source.BackupDatabase(destination);
+            }
+            using var cached = new SqliteReportingStore(path);
+            var server = await cached.ReadAsync<Connection>("jf");
+            Assert.AreEqual("http://synthetic.invalid", server!.BaseUrl);
+            Assert.AreEqual("synthetic-server", server.ServerIdentity);
+            SyntheticHealthRenewedAt = DateTimeOffset.UtcNow;
+            await cached.WriteAsync(server with { LastSuccessfulSync = SyntheticHealthRenewedAt });
+            return path;
         }
-        Directory.CreateDirectory(DirectoryPath);
-        var path = Path.Combine(DirectoryPath, "reporting.db");
         using var store = new SqliteReportingStore(path);
         await store.InitializeAsync();
         await SeedAsync(store, DateTimeOffset.UtcNow);

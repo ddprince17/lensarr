@@ -38,46 +38,16 @@ internal static class ReportingTvDiscovery
         };
         var cursor = ReportingTvCursor.Create(request, "discover:" + view + ":" + selectedSeason + ":" + JsonSerializer.Serialize(policy, ModelJson.Options), order, revision);
         var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, parsed, ct).ConfigureAwait(false);
-        var policyRootFilter = (request.TitleKey is null ? "1=1" : "root=$root") + (parsed.HasTerms ?
-            " AND root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))" : "");
-        var rootsOnly = view is "movies" or "series" || view == "grouped" && !parsed.HasTerms &&
-            parsed.SeasonNumber is null && parsed.EpisodeNumber is null;
         await using var readiness = policy is null ? null : new PreparedCleanupReadiness(connection, transaction);
         if (readiness is not null)
         {
             ReportingTvPolicy.Configure(connection, policy!, cursor.AsOf);
             using var preparationActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.readiness");
-            await readiness.PrepareAsync(policyRootFilter + (rootsOnly ? " AND level=0" : ""), ct, ("$root", request.TitleKey),
-                ("$match", search.Full), ("$libraries", JsonSerializer.Serialize(policy!.LibraryIds))).ConfigureAwait(false);
+            await readiness.PrepareAsync(ScopeCte("reporting_tv_discovery", view, request, parsed, false, keysOnly: true),
+                command => Parameters(command, request, policy, parsed, selectedSeason, search), ct).ConfigureAwait(false);
         }
         var source = policy is null ? "reporting_tv_discovery" : PreparedCleanupReadiness.Table;
-        var matching = parsed.HasTerms ? "n.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match)" : "1=1";
-        // The grouped root veto revisits direct hits. Materialize that bounded search set
-        // once per statement instead of correlating another scan of the prepared catalog.
-        var groupedMatches = view == "grouped" && parsed.HasTerms && parsed.SeasonNumber is null && parsed.EpisodeNumber is null;
-        var cte = "WITH matches AS " + (groupedMatches ? "MATERIALIZED " : "") + "(SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
-            View(view, parsed) + """
-              AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
-              AND ($root IS NULL OR n.root=$root)
-              AND ($selectedSeason IS NULL OR $season IS NULL OR $selectedSeason=$season)
-              AND ($selectedSeason IS NULL OR n.level>0 AND n.season=$selectedSeason OR n.level=0 AND n.kind='series' AND EXISTS(
-                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$selectedSeason))
-              AND ($season IS NULL OR n.season=$season OR n.level=0 AND EXISTS(
-                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$season))
-              AND ($episode IS NULL OR n.episode=$episode OR n.level=0 AND EXISTS(
-                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='episode' AND child.season=$season AND child.episode=$episode))
-              AND (($source IS NULL AND $server IS NULL AND $libraries='[]') OR EXISTS(
-                SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root
-                  AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
-                  AND ($source IS NULL OR s.id=$source) AND ($server IS NULL OR s.connection=$server)
-                  AND ($selectedSeason IS NULL OR s.season=$selectedSeason) AND ($season IS NULL OR s.season=$season)
-                  AND ($episode IS NULL OR s.episode=$episode)
-                  AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries))))
-                OR n.level=0 AND $source IS NULL AND $selectedSeason IS NULL AND $season IS NULL AND $episode IS NULL
-                  AND EXISTS(SELECT 1 FROM reporting_tv_root_sources s WHERE s.root=n.root
-                  AND ($server IS NULL OR s.connection=$server) AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))))
-            """ + (policy is not null && !request.ShowBlocked ?
-                $" AND {ReportingTvPolicy.Visible("n")} AND (n.own_flags=0 OR n.kind IN ('series','season')) AND n.inventory_flags=0" : "") + ")";
+        var cte = ScopeCte(source, view, request, parsed, policy is not null, policy is not null);
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
         Parameters(command, request, policy, parsed, selectedSeason, search);
@@ -86,7 +56,7 @@ internal static class ReportingTvDiscovery
         await using var count = ReportingDb.Command(connection, transaction, cte + " SELECT count(*) FROM visible");
         Parameters(count, request, policy, parsed, selectedSeason, search);
         var total = Convert.ToInt64(await MeasureAsync("count", () => count.ExecuteScalarAsync(ct)).ConfigureAwait(false));
-        if (readiness is not null && rootsOnly && page.Items.Any(row => row.Kind == "series"))
+        if (readiness is not null && page.Items.Any(row => row.Kind is "series" or "season"))
         {
             using var childActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.readiness.children");
             await readiness.PrepareDescendantsAsync(JsonSerializer.Serialize(page.Items.Select(row => row.Key)), ct,
@@ -132,6 +102,40 @@ internal static class ReportingTvDiscovery
         return new(hits, page.HasMore, ReportingTvCursor.Encode(page.NextCursor, revision), page.PageSize, total, revision);
     }
 
+    internal static string ScopeCte(string source, string view, ListingRequest request, TvSearchQuery parsed,
+        bool cleanup, bool candidatesOnly = false, bool keysOnly = false)
+    {
+        var matchColumns = keysOnly ? "n.id,n.root,n.parent,n.kind,n.level,n.season,n.episode" : "n.*";
+        var candidateColumns = keysOnly ? "n.id,n.root,n.parent" : "n.*";
+        var matching = (candidatesOnly ? "n.candidate=1 AND " : "") + (request.TitleKey is null ? "" : "n.root=$root AND ") + (parsed.HasTerms ? "n.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match)" : "1=1");
+        // The grouped root veto revisits direct hits. Materialize that bounded search set
+        // once per statement instead of correlating another scan of the prepared catalog.
+        var groupedMatches = view == "grouped" && parsed.HasTerms && parsed.SeasonNumber is null && parsed.EpisodeNumber is null;
+        return "WITH matches AS " + (groupedMatches ? "MATERIALIZED " : "") + "(SELECT n.rowid hit_rowid," + matchColumns + " FROM " + source + " n WHERE " + matching + "), visible AS (SELECT " + candidateColumns + " FROM matches n WHERE " +
+            View(view, parsed) + """
+              AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
+              AND ($root IS NULL OR n.root=$root)
+              AND ($selectedSeason IS NULL OR $season IS NULL OR $selectedSeason=$season)
+              AND ($selectedSeason IS NULL OR n.level>0 AND n.season=$selectedSeason OR n.level=0 AND n.kind='series' AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$selectedSeason))
+              AND ($season IS NULL OR n.season=$season OR n.level=0 AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='season' AND child.season=$season))
+              AND ($episode IS NULL OR n.episode=$episode OR n.level=0 AND EXISTS(
+                SELECT 1 FROM reporting_tv_discovery child WHERE child.root=n.root AND child.kind='episode' AND child.season=$season AND child.episode=$episode))
+              AND (($source IS NULL AND $server IS NULL AND $libraries='[]') OR EXISTS(
+                SELECT 1 FROM reporting_tv_sources s WHERE s.root=n.root
+                  AND (n.level=0 OR EXISTS(SELECT 1 FROM reporting_tv_members m WHERE m.node=n.id AND m.source=s.id))
+                  AND ($source IS NULL OR s.id=$source) AND ($server IS NULL OR s.connection=$server)
+                  AND ($selectedSeason IS NULL OR s.season=$selectedSeason) AND ($season IS NULL OR s.season=$season)
+                  AND ($episode IS NULL OR s.episode=$episode)
+                  AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries))))
+                OR n.level=0 AND $source IS NULL AND $selectedSeason IS NULL AND $season IS NULL AND $episode IS NULL
+                  AND EXISTS(SELECT 1 FROM reporting_tv_root_sources s WHERE s.root=n.root
+                  AND ($server IS NULL OR s.connection=$server) AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))))
+            """ + (cleanup && !request.ShowBlocked ?
+                $" AND {ReportingTvPolicy.Visible("n")} AND (n.own_flags=0 OR n.kind IN ('series','season')) AND n.inventory_flags=0" : "") + ")";
+    }
+
     private static async Task<T> MeasureAsync<T>(string phase, Func<Task<T>> read)
     {
         using var activity = ReportingActivity.Source.StartActivity("reporting.tv-discovery." + phase);
@@ -153,7 +157,7 @@ internal static class ReportingTvDiscovery
             """
     };
 
-    private static void Parameters(SqliteCommand command, ListingRequest request, CleanupPolicy? policy, TvSearchQuery query,
+    internal static void Parameters(SqliteCommand command, ListingRequest request, CleanupPolicy? policy, TvSearchQuery query,
         int? selectedSeason, (string Full, string Own) search)
     {
         command.Parameters.AddWithValue("$match", search.Full);

@@ -114,6 +114,7 @@ public sealed class CleanupLoadBrowserTests
             configuration = GetType().Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration,
             environment = "Production",
             synthetic = true,
+            syntheticHealthRenewedAt = CleanupLoadFixture.SyntheticHealthRenewedAt,
             concurrentImport,
             scheduledWorker = false,
             reducedMotion = true,

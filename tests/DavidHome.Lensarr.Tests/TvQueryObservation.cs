@@ -9,7 +9,11 @@ internal sealed class TvQueryObservation : IDisposable
 {
     private readonly SqliteConnection connection;
     private readonly GCHandle registration;
+    private readonly delegate_authorizer authorizer;
+    private bool disposed;
     internal List<string>? Queries { get; }
+    internal int Authorizations { get; private set; }
+    internal long SqlBytes { get; private set; }
     internal int Statements { get; private set; }
     internal int VmSteps { get; private set; }
 
@@ -32,23 +36,66 @@ internal sealed class TvQueryObservation : IDisposable
             VmSteps += 100;
             return 0;
         }, null);
-        raw.sqlite3_set_authorizer(connection.Handle, (strdelegate_authorizer)((_, action, table, column, _, _) =>
-            action == raw.SQLITE_READ && (table == "documents" || table == "reporting_events" && column == "json") ? raw.SQLITE_DENY : raw.SQLITE_OK), null);
+        // The string delegate marshals every table, column, database and CTE name on
+        // every authorization, which would count the guard's allocations as query work.
+        authorizer = (_, action, table, column, _, _) =>
+        {
+            Authorizations++;
+            return action == raw.SQLITE_READ && (IsName(table, "documents"u8) || IsName(table, "reporting_events"u8) && IsName(column, "json"u8))
+                ? raw.SQLITE_DENY : raw.SQLITE_OK;
+        };
+        if (raw.sqlite3_set_authorizer(connection.Handle, authorizer, null) != raw.SQLITE_OK)
+        {
+            Dispose();
+            throw new InvalidOperationException("Could not guard SQLite reads.");
+        }
     }
 
     public void Dispose()
     {
-        raw.sqlite3_set_authorizer(connection.Handle!, (strdelegate_authorizer)null!, null);
+        if (disposed)
+        {
+            return;
+        }
+        disposed = true;
+        raw.sqlite3_set_authorizer(connection.Handle!, (delegate_authorizer)null!, null);
         raw.sqlite3_progress_handler(connection.Handle!, 0, null!, null);
         Trace(connection.Handle!.DangerousGetHandle(), 0, IntPtr.Zero, IntPtr.Zero);
         registration.Free();
     }
 
+    private static unsafe bool IsName(utf8z name, ReadOnlySpan<byte> expected)
+    {
+        fixed (byte* bytes = name)
+        {
+            if (bytes is null)
+            {
+                return false;
+            }
+            for (var index = 0; index < expected.Length; index++)
+            {
+                // A shorter SQLite name differs at its terminator, so comparison
+                // stops before reading beyond that name's zero-terminated bytes.
+                if (bytes[index] != expected[index])
+                {
+                    return false;
+                }
+            }
+            return bytes[expected.Length] == 0;
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int OnTrace(uint kind, IntPtr context, IntPtr statement, IntPtr sql)
+    private static unsafe int OnTrace(uint kind, IntPtr context, IntPtr statement, IntPtr sql)
     {
         var observation = (TvQueryObservation)GCHandle.FromIntPtr(context).Target!;
         observation.Statements++;
+        var bytes = (byte*)sql;
+        while (*bytes != 0)
+        {
+            observation.SqlBytes++;
+            bytes++;
+        }
         if (observation.Queries is { } queries)
         {
             var text = Marshal.PtrToStringUTF8(sql) ?? "";
