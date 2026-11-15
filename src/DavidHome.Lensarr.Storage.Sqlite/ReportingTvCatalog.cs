@@ -9,6 +9,23 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 internal static class ReportingTvCatalog
 {
+    internal const string FactsSql = """
+            UPDATE reporting_tv_sources AS s SET
+              recorded=coalesce((SELECT sum(t.title_plays)+sum(t.native) FROM reporting_totals t WHERE t.server=s.connection AND t.item=s.external),0),
+              provider=(SELECT sum(json_extract(u.json,'$.playCount')) FROM documents u WHERE u.type='UsageCounter'
+                AND json_extract(u.json,'$.connectionId')=+s.connection AND json_extract(u.json,'$.externalItemId')=+s.external),
+              resume=coalesce((SELECT max(json_extract(u.json,'$.hasResumePosition')) FROM documents u WHERE u.type='UsageCounter'
+                AND json_extract(u.json,'$.connectionId')=+s.connection AND json_extract(u.json,'$.externalItemId')=+s.external),0),
+              last=max(coalesce((SELECT max(h.last) FROM reporting_history h WHERE h.server=s.connection AND h.item=s.external),-1e100),
+                coalesce((SELECT max(julianday(json_extract(u.json,'$.lastPlayedAt'))) FROM documents u
+                  WHERE u.type='UsageCounter' AND json_extract(u.json,'$.connectionId')=+s.connection AND json_extract(u.json,'$.externalItemId')=+s.external),-1e100))
+            WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
+            UPDATE reporting_tv_nodes AS n SET
+              recorded=coalesce((SELECT sum(s.recorded) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),0),
+              last=coalesce((SELECT max(s.last) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),-1e100)
+            WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
+            """;
+
     internal static async Task RemoveAsync(SqliteConnection connection, SqliteTransaction transaction, string root, CancellationToken ct)
     {
         await ReportingTvDiscoveryProjection.RemoveAsync(connection, transaction, root, ct).ConfigureAwait(false);
@@ -174,22 +191,10 @@ internal static class ReportingTvCatalog
     internal static async Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct)
     {
         using var activity = ReportingActivity.Source.StartActivity("reporting.tv-facts");
-        await ReportingDb.ExecuteAsync(connection, transaction, """
-            UPDATE reporting_tv_sources AS s SET
-              recorded=coalesce((SELECT sum(t.title_plays)+sum(t.native) FROM reporting_totals t WHERE t.server=s.connection AND t.item=s.external),0),
-              provider=(SELECT sum(json_extract(u.json,'$.playCount')) FROM documents u WHERE u.type='UsageCounter'
-                AND json_extract(u.json,'$.connectionId')=s.connection AND json_extract(u.json,'$.externalItemId')=s.external),
-              resume=coalesce((SELECT max(json_extract(u.json,'$.hasResumePosition')) FROM documents u WHERE u.type='UsageCounter'
-                AND json_extract(u.json,'$.connectionId')=s.connection AND json_extract(u.json,'$.externalItemId')=s.external),0),
-              last=max(coalesce((SELECT max(h.last) FROM reporting_history h WHERE h.server=s.connection AND h.item=s.external),-1e100),
-                coalesce((SELECT max(julianday(json_extract(u.json,'$.lastPlayedAt'))) FROM documents u
-                  WHERE u.type='UsageCounter' AND json_extract(u.json,'$.connectionId')=s.connection AND json_extract(u.json,'$.externalItemId')=s.external),-1e100))
-            WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
-            UPDATE reporting_tv_nodes AS n SET
-              recorded=coalesce((SELECT sum(s.recorded) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),0),
-              last=coalesce((SELECT max(s.last) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=n.id),-1e100)
-            WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
-            """, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots))).ConfigureAwait(false);
+        // Canonical counter identifiers are JSON strings. Remove the outer TEXT
+        // column affinity so SQLite can seek the JSON expression index without
+        // coercing the indexed expression (including numeric-looking identifiers).
+        await ReportingDb.ExecuteAsync(connection, transaction, FactsSql, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots))).ConfigureAwait(false);
         await ReportingTvDiscoveryProjection.RefreshFactsAsync(connection, transaction, roots, ct).ConfigureAwait(false);
     }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -147,8 +148,10 @@ internal static class ReportingTvDiscoveryProjection
         await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE reporting_tv_discovery_state SET ready=1 WHERE id=1", ct).ConfigureAwait(false);
     }
 
-    internal static Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct) =>
-        ReportingDb.ExecuteAsync(connection, transaction, """
+    internal static async Task RefreshFactsAsync(SqliteConnection connection, SqliteTransaction transaction, string[]? roots, CancellationToken ct)
+    {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.discovery-facts");
+        await ReportingDb.ExecuteAsync(connection, transaction, """
             DELETE FROM reporting_tv_counter_sources WHERE $roots IS NULL OR title IN (SELECT value FROM json_each($roots));
             INSERT OR REPLACE INTO reporting_tv_counter_sources(id,connection,item,title)
             SELECT c.id,c.connection,json_extract(d.json,'$.externalItemId'),c.title FROM reporting_counters c
@@ -165,5 +168,6 @@ internal static class ReportingTvDiscoveryProjection
               resume=CASE WHEN level=0 THEN coalesce((SELECT max(c.resume) FROM reporting_counters c WHERE c.title=d.id),0)
                 ELSE coalesce((SELECT max(s.resume) FROM reporting_tv_members m JOIN reporting_tv_sources s ON s.id=m.source WHERE m.node=d.id),0) END
             WHERE $roots IS NULL OR root IN (SELECT value FROM json_each($roots));
-            """, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots)));
+            """, ct, ("$roots", roots is null ? null : JsonSerializer.Serialize(roots))).ConfigureAwait(false);
+    }
 }
