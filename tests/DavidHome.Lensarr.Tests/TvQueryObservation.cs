@@ -9,12 +9,17 @@ internal sealed class TvQueryObservation : IDisposable
 {
     private readonly SqliteConnection connection;
     private readonly GCHandle registration;
+    internal List<string>? Queries { get; }
     internal int Statements { get; private set; }
     internal int VmSteps { get; private set; }
 
-    internal unsafe TvQueryObservation(SqliteConnection connection)
+    internal unsafe TvQueryObservation(SqliteConnection connection, bool captureSql = false)
     {
         this.connection = connection;
+        if (captureSql)
+        {
+            Queries = [];
+        }
         registration = GCHandle.Alloc(this);
         var callback = (IntPtr)(delegate* unmanaged[Cdecl]<uint, IntPtr, IntPtr, IntPtr, int>)&OnTrace;
         if (Trace(connection.Handle!.DangerousGetHandle(), 1, callback, GCHandle.ToIntPtr(registration)) != raw.SQLITE_OK)
@@ -44,6 +49,14 @@ internal sealed class TvQueryObservation : IDisposable
     {
         var observation = (TvQueryObservation)GCHandle.FromIntPtr(context).Target!;
         observation.Statements++;
+        if (observation.Queries is { } queries)
+        {
+            var text = Marshal.PtrToStringUTF8(sql) ?? "";
+            if (text.StartsWith("WITH matches AS", StringComparison.Ordinal))
+            {
+                queries.Add(text);
+            }
+        }
         return 0;
     }
 

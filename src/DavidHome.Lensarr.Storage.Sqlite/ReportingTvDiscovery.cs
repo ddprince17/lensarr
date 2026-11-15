@@ -52,7 +52,10 @@ internal static class ReportingTvDiscovery
         }
         var source = policy is null ? "reporting_tv_discovery" : PreparedCleanupReadiness.Table;
         var matching = parsed.HasTerms ? "n.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match)" : "1=1";
-        var cte = "WITH matches AS (SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
+        // The grouped root veto revisits direct hits. Materialize that bounded search set
+        // once per statement instead of correlating another scan of the prepared catalog.
+        var groupedMatches = view == "grouped" && parsed.HasTerms && parsed.SeasonNumber is null && parsed.EpisodeNumber is null;
+        var cte = "WITH matches AS " + (groupedMatches ? "MATERIALIZED " : "") + "(SELECT n.rowid hit_rowid,n.* FROM " + source + " n WHERE " + matching + "), visible AS (SELECT n.* FROM matches n WHERE " +
             View(view, parsed) + """
               AND ($kind IS NULL OR $kind='' OR $kind='movie' AND n.kind='movie' OR $kind='series' AND n.kind<>'movie')
               AND ($root IS NULL OR n.root=$root)

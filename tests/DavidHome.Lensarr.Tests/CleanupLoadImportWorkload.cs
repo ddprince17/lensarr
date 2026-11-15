@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using DavidHome.Lensarr.Contracts;
+using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
@@ -14,19 +15,25 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
     private readonly SqliteReportingStore store;
     private readonly UsageCounter[] counters;
     private readonly TestContext context;
+    private readonly SyncStatus status;
+    private readonly RecordingLogger<SqliteReportingStore> log;
+    private readonly List<int> progressCounts = [];
     private readonly ActivityListener listener;
     private readonly ConcurrentBag<Activity> spans = [];
     private Task completion = Task.CompletedTask;
     private TaskCompletionSource transactionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource projectionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DateTimeOffset observedAt;
     private string phase = "idle";
     private int sequence;
 
-    private CleanupLoadImportWorkload(SqliteReportingStore store, UsageCounter[] counters, TestContext context)
+    private CleanupLoadImportWorkload(SqliteReportingStore store, UsageCounter[] counters, SyncStatus status, TestContext context, RecordingLogger<SqliteReportingStore> log)
     {
         this.store = store;
         this.counters = counters;
         this.context = context;
+        this.status = status;
+        this.log = log;
         var source = ReportingActivity.Source;
         listener = new ActivityListener
         {
@@ -45,6 +52,7 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
                 {
                     activity.SetTag("cleanup-load.import", sequence);
                     Volatile.Write(ref phase, "projection");
+                    projectionStarted.TrySetResult();
                 }
             },
             ActivityStopped = activity =>
@@ -59,9 +67,11 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
         ActivitySource.AddActivityListener(listener);
     }
 
+    internal string? OutputPath { get; set; }
+
     internal string Phase => Volatile.Read(ref phase);
 
-    internal static async Task<CleanupLoadImportWorkload> CreateAsync(string databasePath, TestContext context)
+    internal static async Task<CleanupLoadImportWorkload> CreateAsync(string databasePath, SyncStatus status, TestContext context)
     {
         await using (var connection = new SqliteConnection("Data Source=" + databasePath))
         {
@@ -70,14 +80,15 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
             command.CommandText = "PRAGMA journal_mode";
             Assert.AreEqual("wal", await command.ExecuteScalarAsync(), "Concurrent acceptance must use actual WAL snapshot reads.");
         }
-        var store = new SqliteReportingStore(databasePath);
+        var log = new RecordingLogger<SqliteReportingStore>();
+        var store = new SqliteReportingStore(databasePath, log);
         var counters = await store.ReadAllAsync<UsageCounter>();
         Assert.AreEqual(40482, counters.Length);
         Assert.IsTrue(counters.All(counter => counter.ConnectionId == "jf"));
-        return new(store, counters, context);
+        return new(store, counters, status, context, log);
     }
 
-    internal async Task<int> StartAsync()
+    internal async Task<int> StartAsync(bool projection = false)
     {
         // A new cohort starts after the prior real save, before a filter/reset action.
         // Nothing holds the writer artificially or pauses it to manufacture overlap.
@@ -85,9 +96,26 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
         sequence++;
         observedAt = DateTimeOffset.UtcNow;
         transactionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        completion = Task.Run(() => store.WriteManyAsync(counters.Select(counter => counter with { ObservedAt = observedAt })));
-        await Task.WhenAny(transactionStarted.Task, completion);
-        if (!transactionStarted.Task.IsCompleted)
+        projectionStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        completion = Task.Run(async () =>
+        {
+            status.Started();
+            status.ConnectionStarted("jf");
+            var progress = new SyncWriteProgress(status, "jf");
+            var observer = new RecordingWriteProgress(progress.Report);
+            try
+            {
+                await store.CommitWithProgressAsync(counters.Select(counter => ModelJson.Change(counter with { ObservedAt = observedAt })), observer);
+                progressCounts.Add(observer.Updates.Count);
+            }
+            finally
+            {
+                status.Completed();
+            }
+        });
+        var entered = projection ? projectionStarted.Task : transactionStarted.Task;
+        await Task.WhenAny(entered, completion);
+        if (!entered.IsCompleted)
         {
             await completion;
             Assert.Fail("The synthetic import did not enter the real storage transaction.");
@@ -104,7 +132,7 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
             Assert.IsTrue(sequence > 0);
             Assert.AreEqual(counters.Length, persisted.Count(counter => counter.ObservedAt == observedAt), "Every newer provider observation must persist.");
             Assert.IsTrue(spans.Any(activity => activity.OperationName == "storage.write.projection"));
-            context.WriteLine(JsonSerializer.Serialize(new
+            var evidence = JsonSerializer.Serialize(new
             {
                 kind = "import-workload",
                 saves = sequence,
@@ -117,7 +145,12 @@ internal sealed class CleanupLoadImportWorkload : IAsyncDisposable
                     endUtc = activity.StartTimeUtc + activity.Duration,
                     ms = activity.Duration.TotalMilliseconds
                 })
-            }));
+            });
+            context.WriteLine(evidence);
+            if (OutputPath is not null)
+            {
+                await File.AppendAllTextAsync(OutputPath, evidence + Environment.NewLine);
+            }
         }
         finally
         {

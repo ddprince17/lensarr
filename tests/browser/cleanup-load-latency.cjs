@@ -7,15 +7,45 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   const output = process.env.LENSARR_LOAD_OUTPUT || '/tmp/lensarr21-cleanup-load-browser.jsonl';
   const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   const samples = [];
+  const focus = process.env.LENSARR_LOAD_FOCUS || 'full';
   const concurrentImport = process.env.LENSARR_CLEANUP_CONCURRENT_IMPORT === '1';
-  async function beginImport(page) {
+  async function beginImport(page, phase = 'canonical') {
     if (!concurrentImport) return;
-    const response = await page.request.post(process.env.LENSARR_TEST_URL + '/_cleanup-load-test/import');
+    const response = await page.request.post(process.env.LENSARR_TEST_URL + '/_cleanup-load-test/import?phase=' + phase);
     expect(response.ok()).toBe(true);
   }
   try {
     for (const width of [1440, 390]) {
-      const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+      const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce', colorScheme: width < 900 ? 'dark' : 'light' });
+      await page.addInitScript(() => {
+        window.__loadJson = [];
+        window.__loadObservations = [];
+        const json = Response.prototype.json;
+        Response.prototype.json = async function (...args) {
+          const start = performance.now();
+          try { return await json.apply(this, args); }
+          finally { window.__loadJson.push({ path: new URL(this.url).pathname, start, end: performance.now() }); }
+        };
+        const text = Response.prototype.text;
+        Response.prototype.text = async function (...args) {
+          const start = performance.now();
+          try { return await text.apply(this, args); }
+          finally { window.__loadJson.push({ kind: 'body-text', path: new URL(this.url).pathname, start, end: performance.now() }); }
+        };
+        const parse = JSON.parse;
+        JSON.parse = function (...args) {
+          const start = performance.now();
+          try { return parse.apply(this, args); }
+          finally {
+            if (typeof args[0] === 'string' && args[0].length > 10000) window.__loadJson.push({ kind: 'JSON.parse', characters: args[0].length, start, end: performance.now() });
+          }
+        };
+        for (const type of ['longtask', 'layout-shift']) {
+          if (PerformanceObserver.supportedEntryTypes.includes(type)) new PerformanceObserver(list => {
+            window.__loadObservations.push(...list.getEntries().map(entry => ({ type, start: entry.startTime, duration: entry.duration, value: entry.value })));
+          }).observe({ type, buffered: true });
+        }
+      });
       const requests = [], failed = [], errors = [];
       page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) requests.push({ path: new URL(request.url()).pathname, url: request.url(), method: request.method() }); });
       page.on('requestfailed', request => failed.push({ path: new URL(request.url()).pathname, failure: request.failure()?.errorText }));
@@ -57,16 +87,19 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
           const controller = [...document.querySelectorAll('cleanup-candidates tv-browse-list')].map(element => element.controller)
             .find(controller => controller.state.revision === expected.revision && JSON.stringify(controller.listing.state.items.map(row => row.key)) === JSON.stringify(expected.keys));
           return { ms: performance.now() - window.__loadActionStart, now: performance.now(),
+            json: window.__loadJson.filter(entry => entry.start >= window.__loadActionStart).map(entry => ({ ...entry, start: entry.start - window.__loadActionStart, end: entry.end - window.__loadActionStart })),
+            observations: window.__loadObservations.filter(entry => entry.start >= window.__loadActionStart).map(entry => ({ ...entry, start: entry.start - window.__loadActionStart })),
             ready: controller.listing.state.items.filter(row => row.canReview).every(row => !!app.cleanup.preparedSelection(row, controller.state.revision)),
             resources: performance.getEntriesByType('resource').filter(entry => entry.startTime >= window.__loadActionStart).map(entry => ({
               path: new URL(entry.name).pathname, start: entry.startTime - window.__loadActionStart,
+              request: entry.requestStart - window.__loadActionStart, bodyEnd: entry.responseEnd - window.__loadActionStart, duration: entry.duration, initiator: entry.initiatorType,
               wait: entry.responseStart - entry.requestStart, transfer: entry.responseEnd - entry.responseStart,
               bytes: entry.encodedBodySize, decodedBytes: entry.decodedBodySize,
               serverTiming: entry.serverTiming.map(item => ({ name: item.name, ms: item.duration }))
             })) };
         }, { revision: body.revision, keys: body.items.map(item => item.key) });
         expect(painted.ready).toBe(true);
-        const sample = { width, name, view: new URL(response.url()).searchParams.get('view'), pageSize: body.pageSize, rows: body.items.length, total: body.totalCount,
+        const sample = { width, name, httpStatus: response.status(), json: painted.json, observations: painted.observations, view: new URL(response.url()).searchParams.get('view'), pageSize: body.pageSize, rows: body.items.length, total: body.totalCount,
           actionToUsablePaintMs: painted.ms, importPhaseAtRequestStart: await response.headerValue('x-test-import-phase'), requestStartUtc: await response.headerValue('x-test-request-start'), serverTiming: await response.headerValue('server-timing'), payloadBytes: (await response.body()).length,
           requests: requests.slice(requestStart), failed: failed.slice(failureStart), resources: painted.resources };
         samples.push(sample); fs.appendFileSync(output, JSON.stringify(sample) + '\n');
@@ -79,6 +112,24 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       if (width < 900) await page.getByRole('button', { name: 'Toggle navigation', exact: true }).click();
       await beginImport(page);
       await measure('cold-navigation', navigation);
+      if (focus === 'search') {
+        await page.getByRole('checkbox', { name: 'Include never-played titles', exact: true }).check();
+        await measure('include-never-policy', page.getByRole('button', { name: 'Refresh preview', exact: true }));
+        const search = region.getByRole('searchbox', { name: 'Search cleanup titles', exact: true });
+        const toggle = region.getByLabel('Show ineligible titles', { exact: true });
+        for (const size of [24, 96]) {
+          if (size === 96) await measure('search-page-96', region.getByLabel('Titles per page', { exact: true }), 'select', '96');
+          for (let index = 0; index < repetitions; index++) {
+            await measure('global-search-' + index, search, 'fill', 'Catalog 0000');
+            await measure('search-on-' + index, toggle);
+            await measure('search-off-' + index, toggle);
+            await measure('clear-search-' + index, search, 'fill', '');
+          }
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+        continue;
+      }
       const toggle = region.getByLabel('Show ineligible titles', { exact: true });
       for (const size of [24, 96]) {
         if (size === 96) await beginImport(page);
@@ -94,10 +145,10 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       const bulk = region.getByRole('checkbox', { name: 'Select whole titles on this page', exact: true });
       await bulk.scrollIntoViewIfNeeded();
       const bulkRequests = requests.length;
-      await bulk.check();
+      await bulk.click();
       const chosen = await page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected]);
       expect(chosen.length).toBeLessThanOrEqual(200);
-      if (chosen.length) await bulk.uncheck();
+      if (chosen.length) await bulk.click();
       else await expect(page.locator('.toast')).toContainText('No selection was changed');
       expect(await page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected])).toEqual([]);
       expect(requests.slice(bulkRequests).filter(item => /discover|preview|scopes/.test(item.path))).toEqual([]);
@@ -113,6 +164,13 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
             await measure(mode + '-off-' + index, toggle);
           }
           await measure(mode + '-later-page', region.getByRole('button', { name: 'Next', exact: true }));
+        }
+        if (concurrentImport) {
+          for (const state of ['on', 'off']) {
+            await beginImport(page, 'projection');
+            await measure(mode + '-projection-' + state, toggle);
+            expect(samples.at(-1).importPhaseAtRequestStart).toBe('projection');
+          }
         }
       }
       // Change routes through the actual mobile drawer and application navigation.
@@ -148,7 +206,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       const group = samples.filter(sample => `${sample.width}/${sample.view}/${sample.pageSize}/${sample.name.replace(/-\d+$/, '')}` === key).map(sample => sample.actionToUsablePaintMs).sort((a,b) => a-b);
       console.log(JSON.stringify({ group: key, ...summary(group, strict, true) }));
     }
-    const result = { kind: 'summary', browser: browser.version(), conditions: JSON.parse(process.env.LENSARR_LOAD_CONDITIONS || '{}'), ...summary(values, strict, true) };
+    const result = { kind: 'summary', focus, browser: browser.version(), conditions: JSON.parse(process.env.LENSARR_LOAD_CONDITIONS || '{}'), ...summary(values, strict, true) };
     fs.appendFileSync(output, JSON.stringify(result) + '\n');
     console.log(JSON.stringify(result));
     for (const value of values) checkLatency(value, strict);
