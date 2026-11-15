@@ -923,6 +923,49 @@ public sealed class WebApplicationTests
     }
 
     [TestMethod]
+    public async Task ActiveTwoMovieNoticePreviewAndExportsAgreeForSelectedRecipient()
+    {
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        using var preview = await SendAsync(admin, "/api/v1/cleanup/preview?pageSize=96", HttpMethod.Post, policy, adminCsrf);
+        preview.EnsureSuccessStatusCode();
+        var candidates = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        var movies = candidates.GetProperty("items").EnumerateArray().Where(item => item.GetProperty("eligible").GetBoolean() &&
+            item.GetProperty("item").GetProperty("kind").GetString() == "movie").Take(2).ToArray();
+        Assert.AreEqual(2, movies.Length);
+        var keys = movies.Select(item => item.GetProperty("item").GetProperty("key").GetString()).ToArray();
+        using var created = await SendAsync(admin, "/api/v1/cleanup/batches", HttpMethod.Post,
+            new { name = "Two movie report", policy, itemKeys = keys }, adminCsrf);
+        created.EnsureSuccessStatusCode();
+        var batchId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var settings = await admin.GetFromJsonAsync<JsonElement>("/api/v1/settings");
+        using var prepared = await SendAsync(admin, $"/api/v1/cleanup/batches/{batchId}/prepare-notices", HttpMethod.Post,
+            new { noticeDays = 7, readyEmail = "", requireNotices = settings.GetProperty("requireNotices").GetBoolean(), notifyByEmail = false }, adminCsrf);
+        prepared.EnsureSuccessStatusCode();
+        if (Environment.GetEnvironmentVariable("LENSARR_NOTICE_LARGE_INVENTORY") == "1")
+        {
+            await NoticeBrowserInventory.SeedAsync(Path.Combine(dataPath, "demo.db"));
+        }
+        var reportPage = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/reports/{batchId}/preview");
+        var report = reportPage.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("personId").GetString() == "demo-jordan");
+        var planned = report.GetProperty("requested").EnumerateArray().Concat(report.GetProperty("other").EnumerateArray()).ToArray();
+        Assert.AreEqual(2, planned.Length);
+        var html = await admin.GetStringAsync($"/api/v1/reports/{batchId}/demo-jordan/export");
+        var csv = await admin.GetStringAsync($"/api/v1/reports/{batchId}/demo-jordan/export?format=csv");
+        foreach (var item in planned)
+        {
+            var title = item.GetProperty("title").GetString()!;
+            StringAssert.Contains(html, System.Net.WebUtility.HtmlEncode(title));
+            StringAssert.Contains(csv, title);
+        }
+        if (Environment.GetEnvironmentVariable("LENSARR_NOTICE_BROWSER") == "1")
+        {
+            await RunBrowserAsync("tests/browser/removal-notice.cjs", TestContext);
+        }
+        using var cancelled = await SendAsync(admin, $"/api/v1/cleanup/batches/{batchId}/cancel", HttpMethod.Post, new { }, adminCsrf);
+        cancelled.EnsureSuccessStatusCode();
+    }
+
+    [TestMethod]
     public async Task ReportExportUsesTheRegisteredMvcRendererAndPreservesCsvDownloads()
     {
         var policy = new CleanupPolicy { IncludeNeverPlayed = true };

@@ -197,6 +197,10 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
         ReportingFiles.ReadAsync(connectionString, titleKey, connectionId, request, cancellationToken);
 
     /// <inheritdoc />
+    public Task<bool> ReportIdentitiesVerifiedAsync(string batchId, CancellationToken cancellationToken = default) =>
+        ReportingReports.IdentitiesVerifiedAsync(connectionString, batchId, cancellationToken);
+
+    /// <inheritdoc />
     public Task<CursorPage<RecipientReport>> ReportsAsync(string batchId, ListingRequest request, string? personId = null, CancellationToken cancellationToken = default) =>
         ReportingReports.ReadAsync(connectionString, batchId, request, personId, cancellationToken);
 

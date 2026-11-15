@@ -64,6 +64,11 @@ public interface IReportingQueries
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
     /// <returns>One page of entitled, personalized recipient reports.</returns>
     Task<CursorPage<RecipientReport>> ReportsAsync(string batchId, ListingRequest request, string? personId = null, CancellationToken cancellationToken = default);
+    /// <summary>Verifies every pending notice target against bounded current inventory, independently of recipient availability.</summary>
+    /// <param name="batchId">The captured cleanup plan identifier.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>True when all planned identities can be verified.</returns>
+    Task<bool> ReportIdentitiesVerifiedAsync(string batchId, CancellationToken cancellationToken = default);
     /// <summary>Searches basic profile labels without calculating playback metrics.</summary>
     /// <param name="request">The bounded search, ordering, reporting window and cursor controls.</param>
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
