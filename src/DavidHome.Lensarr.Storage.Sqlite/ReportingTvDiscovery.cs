@@ -89,7 +89,8 @@ internal static class ReportingTvDiscovery
                 DisplayTitle = row.DisplayTitle,
                 Item = metrics[row.Key],
                 Root = rootMetrics[row.Root],
-                Path = ReportingTvScopeMetadata.Parents(row, contexts),
+                Path = ReportingTvScopeMetadata.Parents(row, contexts)
+                    .Select(context => context with { Artwork = artwork.GetValueOrDefault(context.Key) ?? new() }).ToArray(),
                 Artwork = artwork.GetValueOrDefault(row.Key) ?? new(),
                 Eligibility = eligibility[row.Key],
                 CanReview = policy is null ? reason is null : prepared[row.Key].Complete,

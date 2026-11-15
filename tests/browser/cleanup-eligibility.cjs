@@ -8,7 +8,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
       if (new URL(request.url()).pathname.startsWith('/api/')) apiRequests.push(request.url());
-      if (/\/scopes\/[^/]+\/preview|\/cleanup\/selections\/preview/.test(request.url())) certifications.push(request.url());
+      if (/\/scopes\/[^/]+\/preview|\/cleanup\/(selections|drafts)(?:[/?]|$)/.test(request.url())) certifications.push(request.url());
     });
     page.on('requestfinished', async request => {
       if (request.url().includes('/tv/discover/preview')) {
@@ -16,13 +16,34 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
         preparation.push({ ms: Math.round(timing.responseEnd), url: new URL(request.url()).pathname });
       }
     });
+    const imageRequests = [];
+    const missingImages = new Set();
+    await page.route('**/api/v1/artwork/**', async route => {
+      imageRequests.push(route.request().url());
+      if (missingImages.has(new URL(route.request().url()).pathname)) return route.fulfill({ status: 404 });
+      await route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=', 'base64') });
+    });
     const selected = () => page.evaluate(() => [...document.querySelector('lensarr-app').cleanup.state.selected]);
     const summary = () => page.evaluate(() => ({
       episodes: document.querySelector('lensarr-app').cleanup.partialEpisodeCount,
       keys: [...document.querySelector('lensarr-app').cleanup.state.selected],
     }));
     const paintClick = async (locator) => {
+      await locator.scrollIntoViewIfNeeded();
       await locator.focus();
+      // Focusing the page checkbox can scroll a new set of posters into the lazy margin.
+      // Network idle does not cover work still waiting on IntersectionObserver/the two-slot loader.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('tv-browse-list lens-poster')].flatMap(poster => {
+        const box = poster.querySelector('.poster').getBoundingClientRect();
+        if (box.bottom < -200 || box.top > innerHeight + 200 || !poster.sources.length) return [];
+        const image = poster.querySelector('img');
+        if ((image?.complete && image.naturalWidth > 0) || poster.artwork.failed) return [];
+        return [{ scope: poster.closest('[data-scope],[data-context]')?.dataset, sources: poster.sources, top: box.top }];
+      })), { timeout: 5000, message: 'Nearby artwork must settle before measuring selection' }).toEqual([]);
+      await page.evaluate(() => {
+        window.__selectionPosters = [...document.querySelectorAll('tv-browse-list lens-poster img')].map(image => ({ image, src: image.src, width: image.naturalWidth, height: image.naturalHeight }));
+      });
       const requestsBefore = apiRequests.length;
       const measured = await locator.evaluate(async (element) => {
         const started = performance.now();
@@ -32,6 +53,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
         return { ms: performance.now() - started, immediate };
       });
       expect(apiRequests.slice(requestsBefore)).toEqual([]);
+      expect(await page.evaluate(() => window.__selectionPosters.every(({ image, src, width, height }) => image.isConnected && image.src === src && image.naturalWidth === width && image.naturalHeight === height))).toBe(true);
       clicks.push(measured);
       return measured;
     };
@@ -48,6 +70,60 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     const search = candidates.getByLabel('Search cleanup titles', { exact: true });
     const selection = candidates.locator('.cleanup-selection-summary');
     await expect(candidates.locator('[data-scope="series-0000"]')).toHaveCount(0);
+    // Compare a direct hit with the same series as an episode-only search context.
+    await candidates.getByLabel('Show ineligible titles', { exact: true }).check();
+    await search.fill('Harbor');
+    const directArt = candidates.locator('[data-scope="series-0001"] > .tv-browser-row img');
+    await expect.poll(() => directArt.evaluate(image => image.naturalWidth)).toBe(1);
+    const seriesSources = await directArt.evaluate(image => image.closest('lens-poster').sources);
+    for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await search.fill('Episode 0030');
+      const root = candidates.locator('[data-context="series-0001"]');
+      const season = candidates.locator('[data-context="series-0001~tv~1"]');
+      await root.scrollIntoViewIfNeeded();
+      await expect(root.locator('.tv-title-button')).toHaveText('Harbor');
+      await expect(season.locator('.tv-title-button')).toHaveText('Season 1');
+      await expect.poll(() => root.locator('img').evaluate(image => image.naturalWidth)).toBe(1);
+      await expect.poll(() => season.locator('img').evaluate(image => image.naturalWidth)).toBe(1);
+      expect(await root.locator('lens-poster').evaluate(poster => poster.sources)).toEqual(seriesSources);
+      const seasonSources = await season.locator('lens-poster').evaluate(poster => poster.sources);
+      expect(seasonSources).toHaveLength(1);
+      expect(seasonSources[0]).not.toBe(seriesSources[0]);
+      await search.fill('Episode 0001');
+      await expect(candidates.locator('[data-context="series-0001~tv~0"] .poster-empty')).toBeVisible();
+      await search.clear();
+      await search.fill('Episode 0030');
+      await expect.poll(() => root.locator('img').evaluate(image => image.naturalWidth)).toBe(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    // Exercise missing art using the exact retained fixture candidates, without changing discovery responses.
+    const episodePoster = candidates.locator('[data-scope^="series-0001~tv~"] lens-poster');
+    const episodeSources = await episodePoster.evaluate(poster => poster.sources);
+    expect(episodeSources).toHaveLength(3);
+    missingImages.add(new URL(episodeSources[0], origin).pathname);
+    await search.fill('Harbor');
+    await expect(directArt).toBeVisible();
+    await search.fill('Episode 0030');
+    await episodePoster.locator('.poster').scrollIntoViewIfNeeded();
+    await expect.poll(() => episodePoster.evaluate(poster => poster.artwork.source)).toBe(episodeSources[1]);
+    await expect.poll(() => episodePoster.locator('img').evaluate(image => image.naturalWidth)).toBe(1);
+    for (const source of episodeSources) missingImages.add(new URL(source, origin).pathname);
+    await search.fill('Harbor');
+    await expect(candidates.locator('[data-scope="series-0001"]')).toBeVisible();
+    await search.fill('Episode 0030');
+    const missingRoot = candidates.locator('[data-context="series-0001"]');
+    await missingRoot.scrollIntoViewIfNeeded();
+    await expect(missingRoot.locator('.poster-mark')).toBeVisible();
+    await expect(candidates.locator('[data-context="series-0001~tv~1"] .poster-empty')).toBeVisible();
+    await expect(episodePoster.locator('.poster-mark')).toBeVisible();
+    missingImages.clear();
+    await search.fill('Harbor');
+    await expect.poll(() => directArt.evaluate(image => image.naturalWidth)).toBe(1);
+    expect(imageRequests.length).toBeLessThan(80);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await search.clear();
+    await candidates.getByLabel('Show ineligible titles', { exact: true }).uncheck();
     const valid = candidates.locator('[data-scope="series-0001"]');
     await expect(valid).toBeVisible();
     await expect(candidates.locator('.tv-browse-caption')).toContainText('2 matches');

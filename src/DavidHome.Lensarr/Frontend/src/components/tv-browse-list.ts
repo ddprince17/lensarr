@@ -143,7 +143,7 @@ export class TvBrowseList extends LightDomElement {
         context.kind === 'season'
           ? `${node.exemplar.root.title} — ${context.title}`
           : context.title,
-      artwork: { candidates: [], hasDistinctOwn: false },
+      artwork: context.artwork ?? { candidates: [], hasDistinctOwn: false },
     };
     return html`<div
       class=${`tv-browser-row tv-context-row ${this.cleanup ? 'tv-selectable' : ''}`}
@@ -162,7 +162,14 @@ export class TvBrowseList extends LightDomElement {
       >
         <span aria-hidden="true">${closed ? '+' : '−'}</span>
       </button>
-      <span class="tv-art-slot" aria-hidden="true"></span>
+      <span class="tv-art-slot"
+        ><lens-poster
+          title=${row.displayTitle}
+          .sources=${mediaArtworkSources(row.artwork, context.kind === 'season' ? context.key : undefined)}
+          placeholder=${context.kind === 'season' ? 'none' : 'initials'}
+          compact
+        ></lens-poster
+      ></span>
       <div class="tv-row-name" style=${`--tv-depth:${depth}`}>
         <button class="tv-title-button" @click=${() => this.onDetails?.(row)}>
           ${context.title}
