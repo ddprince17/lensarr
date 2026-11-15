@@ -108,7 +108,7 @@ export class PeopleController extends FeatureController<PeopleState> {
     });
   }
   async load() {
-    await Promise.all([this.loadResults(), this.duplicates.load()]);
+    await this.loadResults();
   }
   override hostDisconnected(): void {
     this.cancelBrowse();

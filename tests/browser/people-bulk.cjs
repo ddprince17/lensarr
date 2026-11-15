@@ -5,12 +5,13 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     const peopleCount = Number(process.env.LENSARR_PEOPLE_COUNT || 5000), target = Number('9'.repeat(String(peopleCount).length - 1));
-    const origin = process.env.LENSARR_TEST_URL, errors = [], measurements = [], payloads = [], apiResponses = [];
+    const origin = process.env.LENSARR_TEST_URL, errors = [], measurements = [], payloads = [], apiResponses = [], duplicateRequests = [];
     page.on('response', async response => {
       if (response.url().includes('/api/')) apiResponses.push({ path: new URL(response.url()).pathname, status: response.status() });
     });
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/people/duplicates')) duplicateRequests.push(request.url());
       if (request.method() === 'PATCH' && request.url().endsWith('/people/bulk')) payloads.push(request.postDataJSON());
     });
     const sessionResponse = await context.request.get(origin + '/api/v1/auth/session');
@@ -20,21 +21,20 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       data: { username: 'bulk-browser', password: 'synthetic-history-password' },
     });
     expect(login.status(), await login.text()).toBe(200);
-    await page.goto(origin + '/#settings');
     const cards = page.locator('people-page person-card');
     const measure = async (name, action, ready) => {
       await page.evaluate(() => { window.__peopleMeasureStart = performance.now(); performance.clearResourceTimings(); });
       const started = Date.now();
       await action();
       try { await ready(); } catch (error) {
-        console.error(JSON.stringify({ name, url: page.url(), body: await page.locator('body').innerText(), apiResponses, errors }));
+        console.error(JSON.stringify({ name, url: page.url(), body: await page.locator('body').innerText(), loaded: await page.evaluate(() => ({ scripts: [...document.scripts].map(script => script.src), load: document.querySelector('lensarr-app')?.people?.load.toString(), duplicates: document.querySelector('lensarr-app')?.people?.duplicates?.state })), apiResponses, errors }));
         throw error;
       }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const metric = await page.evaluate(() => ({ ms: performance.now() - window.__peopleMeasureStart, requests: performance.getEntriesByType('resource').filter(r => r.name.includes('/api/')).map(r => ({ path: new URL(r.name).pathname, totalMs: r.duration, responseMs: r.responseEnd - r.responseStart, waitingMs: r.responseStart - r.requestStart, bytes: r.encodedBodySize, responseEnd: r.responseEnd })) }));
       // A full navigation resets performance.now(); use wall time through rendered results for that case.
       if (name.includes('navigation')) metric.ms = Date.now() - started;
-      if (!name.includes('navigation')) metric.renderTailMs = await page.evaluate(last => performance.now() - last, Math.max(0, ...metric.requests.map(r => r.responseEnd)));
+      metric.renderTailMs = await page.evaluate(last => performance.now() - last, Math.max(0, ...metric.requests.map(r => r.responseEnd)));
       measurements.push({ name, ...metric });
       expect(metric.ms, JSON.stringify(measurements)).toBeLessThan(1000);
     };
@@ -52,14 +52,52 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await pageSelect.check();
     await expect(page.getByText('24 selected', { exact: false })).toBeVisible();
-    await page.getByRole('navigation', { name: 'People pages', exact: true }).getByRole('button', { name: 'Next', exact: true }).click();
-    await expect(cards).toHaveCount(24);
-    await expect(page.getByText('24 not on this page', { exact: false })).toBeVisible();
+    const nextResponse = page.waitForResponse(r => r.url().includes('/people/browse?') && new URL(r.url()).searchParams.has('cursor'));
+    await measure('next page', () => page.getByRole('navigation', { name: 'People pages', exact: true }).getByRole('button', { name: 'Next', exact: true }).click(), async () => {
+      await nextResponse;
+      await expect(page.getByText('24 not on this page', { exact: false })).toBeVisible();
+      await expect(cards).toHaveCount(24);
+    });
     await cards.first().getByRole('checkbox').check();
-    await page.getByLabel('Search people', { exact: true }).fill('Viewer ' + target);
-    await expect(cards).toHaveCount(1);
+    const searchResponse = page.waitForResponse(r => r.url().includes('/people/browse?') && new URL(r.url()).searchParams.get('search') === 'Viewer ' + target);
+    await measure('search', () => page.getByLabel('Search people', { exact: true }).fill('Viewer ' + target), async () => {
+      await searchResponse; await expect(cards).toHaveCount(1);
+    });
     await expect(page.getByText('25 not on this page', { exact: false })).toBeVisible();
     const edit = page.getByRole('button', { name: 'Edit selected', exact: true });
+    expect(duplicateRequests, JSON.stringify(await page.evaluate(() => ({
+      scripts: [...document.scripts].map(script => script.src),
+      peopleLoad: document.querySelector('lensarr-app').people.load.toString(),
+      duplicateState: document.querySelector('lensarr-app').people.duplicates.state,
+    })))).toEqual([]);
+    const duplicateSummary = page.locator('people-duplicates summary');
+    await expect(duplicateSummary).toContainText('Open Review matches');
+    let enter, release;
+    let entered = new Promise(resolve => { enter = resolve; });
+    let held = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/people/duplicates?*', async route => {
+      enter(); await held;
+      await route.fulfill({ status: 503, json: { error: 'Synthetic duplicate check unavailable' } }).catch(() => {});
+    });
+    await duplicateSummary.click(); await entered;
+    await expect(duplicateSummary).toContainText('Checking for duplicate profiles');
+    const cancelled = page.waitForEvent('requestfailed', { predicate: request => request.url().includes('/people/duplicates?') });
+    await duplicateSummary.click(); await cancelled; release();
+    await expect(page.locator('people-duplicates details')).not.toHaveAttribute('open', '');
+    await expect(page.locator('people-duplicates')).not.toContainText('No matching duplicate profiles.');
+    entered = new Promise(resolve => { enter = resolve; });
+    held = new Promise(resolve => { release = resolve; });
+    await duplicateSummary.click(); await entered;
+    await edit.click();
+    const pendingDialog = page.getByRole('dialog');
+    await pendingDialog.getByLabel('Library access has been confirmed', { exact: true }).selectOption('false');
+    release();
+    await expect(duplicateSummary).toContainText('Duplicate check unavailable');
+    await expect(pendingDialog.getByLabel('Library access has been confirmed', { exact: true })).toHaveValue('false');
+    await expect(pendingDialog).toContainText('25 selected:');
+    await page.keyboard.press('Escape');
+    await duplicateSummary.click();
+    await page.unroute('**/api/v1/people/duplicates?*');
     await edit.click();
     const dialog = page.getByRole('dialog'), access = dialog.getByLabel('Library access has been confirmed', { exact: true }), notices = dialog.getByLabel('Include this person in removal notices', { exact: true }), apply = dialog.getByRole('button', { name: 'Apply changes', exact: true });
     await expect(access).toHaveValue(''); await expect(notices).toHaveValue(''); await expect(apply).toBeDisabled();

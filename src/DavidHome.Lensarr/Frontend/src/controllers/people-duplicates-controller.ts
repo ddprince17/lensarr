@@ -13,11 +13,23 @@ export class PeopleDuplicatesController extends FeatureController<PeopleDuplicat
     workspace: WorkspaceHost,
     private readonly profilesChanged: () => Promise<void>,
   ) {
-    super(workspace, { review: null, keepId: '' });
-    this.listing = new PagedListing(workspace, (query, signal) =>
-      api<CursorPage<PersonDuplicate>>(`/people/duplicates?${query}`, 'GET', undefined, signal),
+    super(workspace, { open: false, checked: false, review: null, keepId: '' });
+    this.listing = new PagedListing(
+      workspace,
+      (query, signal) =>
+        api<CursorPage<PersonDuplicate>>(`/people/duplicates?${query}`, 'GET', undefined, signal),
+      () => {
+        this.state.checked = true;
+      },
     );
     this.listing.state.pageSize = 12;
+  }
+
+  async setOpen(open: boolean): Promise<void> {
+    if (open === this.state.open || (open && !this.workspace.admin)) return;
+    this.state.open = open;
+    if (open) await this.load();
+    else this.listing.cancel();
   }
 
   async load(): Promise<void> {

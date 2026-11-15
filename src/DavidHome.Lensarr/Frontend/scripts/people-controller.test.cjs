@@ -294,3 +294,17 @@ test('bulk choices reset on open, send independent fields and report server coun
   people.clearSelection();
   assert.equal(people.selected.size, 0);
 });
+
+test('loading People never requests optional duplicate matching', async (context) => {
+  const people = controller();
+  people.workspace.admin = true;
+  const paths = [];
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    paths.push(new URL(url, 'http://local.test').pathname);
+    return response(result('one', false));
+  });
+  await people.load();
+  assert.deepEqual(paths, ['/api/v1/people/browse']);
+  assert.equal(people.duplicates.state.checked, false);
+  assert.equal(people.duplicates.state.open, false);
+});

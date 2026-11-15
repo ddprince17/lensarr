@@ -204,6 +204,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
         this.page === 'people' &&
         this.admin &&
         previousSync !== this.status.lastSuccessfulSync &&
+        this.people.duplicates.state.open &&
         !this.people.duplicates.listing.state.loading
       ) {
         void this.people.duplicates.load();

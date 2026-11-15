@@ -29,6 +29,13 @@ public sealed class PeopleBulkBrowserTests
         var timings = new PeopleTimingFilter();
         app.ConfigureApplication = application => application.Services.GetRequiredService<IOptions<MvcOptions>>().Value.Filters.Add(timings);
         var seed = AnalyticsScalabilityFixture.Create(peopleCount, 3);
+        var recent = DateTimeOffset.UtcNow.AddDays(-2);
+        seed = seed with
+        {
+            Connections = seed.Connections.Select(connection => connection with { LastSuccessfulSync = recent }).ToArray(),
+            Events = seed.Events.Select(play => play with { StartedAt = recent, EndedAt = recent.AddMinutes(5) }).ToArray(),
+            Counters = seed.Counters.Select(counter => counter with { LastPlayedAt = counter.PlayCount > 0 ? recent : null }).ToArray()
+        };
         var sample = seed.Events[0];
         var history = Enumerable.Range(0, 30000).Select(index => sample with
         {

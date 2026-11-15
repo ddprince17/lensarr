@@ -8,25 +8,26 @@ import './listing-pagination';
 import './listing-search';
 
 export class PeopleDuplicates extends ControllerView<PeopleDuplicatesController> {
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    void this.controller.setOpen(false);
+  }
+
   render() {
     const listing = this.controller.listing;
     const state = listing.state;
-    if (
-      !state.items.length &&
-      !state.error &&
-      !listing.searchTerm &&
-      !state.loading &&
-      state.page === 1
-    )
-      return nothing;
-    return html`<details class="card people-duplicates" ?open=${!!state.error}>
+    return html`<details
+      class="card people-duplicates"
+      ?open=${this.controller.state.open}
+      @toggle=${(event: Event) => void this.controller.setOpen((event.currentTarget as HTMLDetailsElement).open)}
+    >
       <summary>
         <span>
           <strong
-            >${state.error ? 'Duplicate check unavailable' : state.loading && !state.items.length ? 'Checking for duplicate profiles' : 'Possible duplicate profiles'}</strong
+            >${state.error ? 'Duplicate check unavailable' : state.loading ? 'Checking for duplicate profiles' : 'Possible duplicate profiles'}</strong
           >
           <span class="muted"
-            >${state.error ? 'Open this section to retry the check.' : state.loading && !state.items.length ? 'Comparing profile and linked-account emails and usernames.' : 'Matching emails or usernames may belong to the same person. You decide which profiles to combine.'}</span
+            >${state.error ? 'Open this section to retry the check.' : state.loading ? 'Comparing profile and linked-account emails and usernames. Close this section to cancel.' : !this.controller.state.checked ? 'Open Review matches to compare profile and linked-account emails and usernames.' : 'Matching emails or usernames may belong to the same person. You decide which profiles to combine.'}</span
           >
         </span>
         <span class="duplicate-summary-action">Review matches${icon('chevron')}</span>
@@ -48,7 +49,7 @@ export class PeopleDuplicates extends ControllerView<PeopleDuplicatesController>
           .listing=${listing}
           .revision=${this.revision}
         ></listing-search>
-        ${!state.items.length && !state.loading && !state.error ? html`<p class="field-help">${state.page > 1 ? 'No matches on this page. Choose Previous to review earlier matches.' : 'No matching duplicate profiles. Try another name or email.'}</p>` : nothing}
+        ${!state.items.length && !state.loading && !state.error && this.controller.state.checked ? html`<p class="field-help">${state.page > 1 ? 'No matches on this page. Choose Previous to review earlier matches.' : 'No matching duplicate profiles. Try another name or email.'}</p>` : nothing}
         ${state.items.map(
           (match) =>
             html`<article class="duplicate-row">
