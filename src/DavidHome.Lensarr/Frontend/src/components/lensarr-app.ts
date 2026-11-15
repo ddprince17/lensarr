@@ -264,6 +264,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           await this.settings.load();
           break;
         case 'sync':
+          await import('../pages/synchronization-page');
           await this.synchronization.load();
           break;
       }

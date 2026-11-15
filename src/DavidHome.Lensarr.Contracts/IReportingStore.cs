@@ -50,4 +50,14 @@ public interface IReportingStore
     /// <param name="cancellationToken">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
     Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default);
+
+    /// <summary>Commits atomically with bounded stage notifications when supported by the store.</summary>
+    /// <param name="changes">Serialized replacements and deletions.</param>
+    /// <param name="progress">A synchronous, memory-only observer which must not reenter the store or queue writes. Notifications precede commit and do not imply durability; observer failures abort the transaction.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>A task completing after the same atomic commit as CommitAsync.</returns>
+    Task CommitWithProgressAsync(IEnumerable<StoredChange> changes, IProgress<StorageWriteProgress> progress, CancellationToken cancellationToken = default)
+    {
+        return CommitAsync(changes, cancellationToken);
+    }
 }

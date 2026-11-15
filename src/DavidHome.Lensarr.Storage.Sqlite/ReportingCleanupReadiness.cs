@@ -3,16 +3,21 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 /// <summary>Indexed structural vetoes evaluated before cleanup seek, limit and counts.</summary>
 internal static class ReportingCleanupReadiness
 {
-    internal const string Cte = """
+    internal static string Cte => ForNodes("1=1");
+
+    internal static string ForNodes(string nodes) => $"""
         inventory_members AS MATERIALIZED (
           SELECT m.node,m.root,m.kind,m.id,m.connection,m.external,m.library,i.parent,i.season,i.episode,i.verified,i.files
           FROM policy_members m LEFT JOIN reporting_cleanup_inventory_sources i ON i.root=m.root AND i.id=m.id
+          WHERE m.node IN (SELECT n.id FROM policy_catalog n WHERE {nodes}
+          )
         ), inventory_assets AS MATERIALIZED (
           SELECT m.node,f.* FROM inventory_members m CROSS JOIN reporting_cleanup_inventory_files f
           WHERE f.root=m.root AND f.source=m.id
         ), inventory_parents AS MATERIALIZED (
           SELECT n.id node,p.* FROM policy_catalog n CROSS JOIN reporting_cleanup_inventory_sources p
-          WHERE p.root=n.root AND p.kind IN ('series','movie') AND ($libraries='[]' OR p.library IN (SELECT value FROM json_each($libraries)))
+          WHERE ({nodes}
+          ) AND p.root=n.root AND p.kind IN ('series','movie') AND ($libraries='[]' OR p.library IN (SELECT value FROM json_each($libraries)))
         ), inventory_editions AS MATERIALIZED (
           SELECT DISTINCT f.node,CASE WHEN n.level=0 AND n.kind='series' THEN p.id ELSE m.id END owner,f.asset
           FROM inventory_assets f JOIN inventory_members m ON m.node=f.node AND m.id=f.source
@@ -55,7 +60,7 @@ internal static class ReportingCleanupReadiness
                 WHERE p.node=n.id AND trim(coalesce(c.identity,''))='') THEN 256 ELSE 0 END
             flags,
             (SELECT count(*) FROM inventory_members m WHERE m.node=n.id) copies
-          FROM policy_catalog n
+          FROM policy_catalog n WHERE {nodes}
         )
         """;
 

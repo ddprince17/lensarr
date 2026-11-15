@@ -1,4 +1,5 @@
 using DavidHome.Lensarr.Contracts;
+using DavidHome.Lensarr.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -16,6 +17,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<OperationGate>();
         services.AddSingleton<CleanupCoordinator>();
         services.AddSingleton<SyncStatus>();
+        services.AddSingleton<IProgress<ProviderReadProgress>>(provider => provider.GetRequiredService<SyncStatus>());
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IExceptionDiagnostics, ExceptionDiagnostics>();
         services.AddSingleton<SyncHistoryService>();

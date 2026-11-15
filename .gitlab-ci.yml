@@ -39,6 +39,7 @@ application-checks:
     - npm run format:check
     - npm run test:build
     - npm run test:startup
+    - npm run test:sync
     - npm run test:artwork
     - npm run test:cleanup
     - npm run test:dashboard

@@ -258,6 +258,16 @@ It uses `/usr/bin/google-chrome` by default; override `LENSARR_CHROME_PATH` for 
 
 CI publishes the host before running web/browser tests so they verify production Gzip/Brotli responses and cache headers. To run against a local publish, pass `--environment LENSARR_WEB_TEST_PUBLISH_PATH=/absolute/path/to/publish` to `dotnet test`. Without this option, web tests use the development build and its Gzip assets.
 
+Cleanup load benchmarks use an isolated synthetic Jellyfin catalog (720 movies, 152 series, 3,590 episodes, nine people, 40,482 counters and no play events), including protected, recently played, never-played, shared-file and unknown-numbering scopes. They create their own database once per test process. `LENSARR_CLEANUP_LOAD_DATABASE` may point to an existing **synthetic benchmark** database to reuse it read-only; the browser app always uses its own SQLite backup. Never supply a live application database. Chrome, production assets, the build/runtime, viewport, request counts, payloads, server phases and every action-to-usable-paint timing are recorded in `artifacts/browser/cleanup-load-latency.jsonl` and test output.
+
+On controlled Release hardware without a debugger or overlapping test/build jobs, enforce **every** navigation, paging and Show ineligible sample below 1,000 ms:
+
+```bash
+LENSARR_CLEANUP_STRICT_LATENCY=1 dotnet test tests/DavidHome.Lensarr.Tests --no-restore -c Release -m:1 --filter 'FullyQualifiedName~CleanupLoadBrowserTests|FullyQualifiedName~CleanupLoadLatencyTests'
+```
+
+Without that explicit flag, shared CI records the same raw timings and functional assertions, but its summary sets `strictLatencyPassed` to false: CI success alone does not establish subsecond latency on unknown hardware. Deterministic VM/allocation/raw-document guards, prepared-proof checks, single discovery requests and local selection assertions remain active independently of timing mode. `npm run test:listings` also verifies the mode/reporting contract. Capture an idle run and a representative concurrent synthetic import run separately; preserve all misses rather than discarding outliers. During development, one global 96-episode controller sample measured 1,071 ms while a separate SQLite regression suite overlapped (1,032 ms in readiness); that correlation did not establish the sole cause and was not accepted as a strict pass.
+
 The solution follows the adjacent DavidHome reference: `src/` projects for Models, Contracts, Core, storage, integrations, AI, notifications and the web host; `tests/`; central package versions; DI extension methods; and a host-local Webpack frontend. Each C# type has its own file. Details are in [architecture](docs/architecture.md), [the implementation plan](docs/implementation-plan.md), [the application API](docs/application-api.md), [coding standards review](docs/code-review.md), and [validation results](docs/validation.md).
 
 The application API uses `/api/v1`, with URL-based versioning from `Asp.Versioning.Mvc`. Update external API clients that previously used `/api/...`; the frontend already uses the versioned routes. `/health` stays outside API versioning. API contract versions are independent of GitVersion's beta and final application releases.

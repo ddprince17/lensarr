@@ -17,9 +17,10 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
     /// <param name="userId">The user whose counters are needed, or null for full catalog metadata.</param>
     /// <param name="kinds">Item kinds derived from the library collection type or the exact deletion subtree.</param>
     /// <param name="ct">Cancellation requested by the caller or a failed parallel import operation.</param>
+    /// <param name="pageProcessed">Optional notification after a complete page has been processed.</param>
     /// <returns>Page-owned rows that callers must consume before advancing the iterator.</returns>
     internal async IAsyncEnumerable<JsonElement> ReadAsync(Connection connection, string parentId, string? userId, MediaKind[] kinds,
-        [EnumeratorCancellation] CancellationToken ct)
+        [EnumeratorCancellation] CancellationToken ct, Action<int>? pageProcessed = null)
     {
         var itemTypes = JellyfinMediaTypes.Filter(kinds);
         if (userId is null && kinds.Contains(MediaKind.Series))
@@ -54,6 +55,7 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
                 {
                     throw new ReportingException("Jellyfin returned an incomplete item page; the previous catalog is preserved.", 502);
                 }
+                pageProcessed?.Invoke(count);
                 yield break;
             }
             if (!seen.Add(rows[0].RequiredId("Id")))
@@ -71,6 +73,7 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
                 row.RequiredId("Id");
                 yield return row;
             }
+            pageProcessed?.Invoke(count);
             if (total >= 0 && received >= total)
             {
                 yield break;

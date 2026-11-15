@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -7,6 +8,25 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 internal static class PreparedCleanupPage
 {
+    internal const string PageCte = "WITH selected AS MATERIALIZED (SELECT * FROM " + PreparedCleanupReadiness.Table + """
+             WHERE id IN (SELECT value FROM json_each($keys)) AND inventory_flags=0 AND inventory_copies<=200),
+             members AS (
+               SELECT n.root,s.id FROM selected n CROSS JOIN reporting_tv_members m CROSS JOIN reporting_tv_sources s
+               WHERE m.node=n.id AND s.id=m.source AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
+               UNION
+               SELECT n.root,s.id FROM selected n CROSS JOIN reporting_tv_sources s
+               WHERE n.level=0 AND s.root=n.root AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
+             )
+            """;
+
+    internal const string FlagsSql = """
+             SELECT n.id,n.inventory_flags,n.inventory_copies,n.safety_flags=0 AND n.own_flags=0 AND (n.root_flags & ~$unknown)=0 AND (n.parent_flags & ~$unknown)=0
+             FROM temp.prepared_cleanup_rows n
+             WHERE n.id IN (SELECT value FROM json_each($keys)) OR n.kind='episode' AND EXISTS(
+               SELECT 1 FROM selected parent
+               WHERE parent.root=n.root AND (parent.level=0 OR parent.kind='season' AND parent.season=n.season))
+            """;
+
     internal static async Task<Dictionary<string, TvHierarchyNode>> ReadAsync(SqliteConnection connection, SqliteTransaction transaction,
         TvScopeRow[] rows, Dictionary<string, TitleMetrics> metrics, Dictionary<string, TitleMetrics> rootMetrics,
         Dictionary<string, CleanupEligibility> eligibility, CleanupPolicy policy, CancellationToken ct)
@@ -19,28 +39,12 @@ internal static class PreparedCleanupPage
         var rootsJson = JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct());
         var keysJson = JsonSerializer.Serialize(rows.Select(row => row.Key));
         var librariesJson = JsonSerializer.Serialize(policy.LibraryIds);
-        var prefix = "WITH selected AS (SELECT * FROM " + PreparedCleanupReadiness.Table + """
-             WHERE id IN (SELECT value FROM json_each($keys)) AND inventory_flags=0 AND inventory_copies<=200),
-             members AS (
-               SELECT n.root,s.id FROM selected n CROSS JOIN reporting_tv_members m CROSS JOIN reporting_tv_sources s
-               WHERE m.node=n.id AND s.id=m.source AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
-               UNION
-               SELECT n.root,s.id FROM selected n CROSS JOIN reporting_tv_sources s
-               WHERE n.level=0 AND s.root=n.root AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
-             )
-            """;
-        SqliteCommand Command(string sql) => ReportingDb.Command(connection, transaction, prefix + sql,
+        SqliteCommand Command(string sql) => ReportingDb.Command(connection, transaction, PageCte + sql,
             ("$keys", keysJson), ("$libraries", librariesJson), ("$unknown", ReportingTvPolicy.UnknownMask));
         var flags = new Dictionary<string, (long Flags, long Copies, bool Eligible)>();
-        await using (var command = Command("""
-             SELECT n.id,n.inventory_flags,n.inventory_copies,n.safety_flags=0 AND n.own_flags=0 AND (n.root_flags & ~$unknown)=0 AND (n.parent_flags & ~$unknown)=0
-             FROM temp.prepared_cleanup_rows n
-             WHERE n.id IN (SELECT value FROM json_each($keys)) OR n.kind='episode' AND EXISTS(
-               SELECT 1 FROM temp.prepared_cleanup_rows selected
-               WHERE selected.id IN (SELECT value FROM json_each($keys)) AND selected.inventory_copies<=200
-                 AND selected.root=n.root AND (selected.level=0 OR selected.kind='season' AND selected.season=n.season))
-            """))
+        await using (var command = Command(FlagsSql))
         {
+            using var activity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.proof.flags");
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -55,6 +59,7 @@ internal static class PreparedCleanupPage
              WHERE p.root=n.root AND p.kind IN ('series','movie') AND ($libraries='[]' OR p.library IN (SELECT value FROM json_each($libraries)))
             """))
         {
+            using var activity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.proof.sources");
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
@@ -83,6 +88,7 @@ internal static class PreparedCleanupPage
             }
         }
         var identity = new TitleAssetIdentity(resolved.DistinctBy(file => (file.Source, file.Path)));
+        using var buildActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.proof.build");
         foreach (var row in rows)
         {
             var ready = flags[row.Key];

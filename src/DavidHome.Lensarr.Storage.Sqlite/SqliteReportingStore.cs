@@ -148,8 +148,17 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         CommitAsync([new StoredChange(typeof(T).Name, id, null)], cancellationToken);
 
     /// <inheritdoc />
-    public async Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default)
+    public Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default) =>
+        CommitCoreAsync(changes, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task CommitWithProgressAsync(IEnumerable<StoredChange> changes, IProgress<StorageWriteProgress> progress, CancellationToken cancellationToken = default) =>
+        CommitCoreAsync(changes, progress, cancellationToken);
+
+    private async Task CommitCoreAsync(IEnumerable<StoredChange> changes, IProgress<StorageWriteProgress>? progress, CancellationToken cancellationToken)
     {
+        int? total = changes.TryGetNonEnumeratedCount(out var count) ? count : null;
+        progress?.Report(new StorageWriteProgress(StorageWriteStage.Waiting, 0, total));
         var elapsed = Stopwatch.StartNew();
         using var wait = ReportingActivity.Source.StartActivity("storage.write.wait");
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -164,21 +173,27 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             var projection = new ReportingChanges();
             var canonicalStart = elapsed.Elapsed.TotalMilliseconds;
             var changedDocuments = 0;
+            var processed = 0;
+            progress?.Report(new StorageWriteProgress(StorageWriteStage.Canonical, processed, total));
             foreach (var change in changes)
             {
                 await using var prior = ReportingDb.Command(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id",
                     ("$type", change.Type), ("$id", change.Id));
                 var before = await prior.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-                if (before == change.Json)
+                if (before != change.Json)
                 {
-                    continue;
+                    projection.Add(change, before);
+                    await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
+                    changedDocuments++;
                 }
-
-                projection.Add(change, before);
-                await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
-                changedDocuments++;
+                processed++;
+                if (processed % 256 == 0 || processed == total)
+                {
+                    progress?.Report(new StorageWriteProgress(StorageWriteStage.Canonical, processed, total));
+                }
             }
             var canonicalMilliseconds = elapsed.Elapsed.TotalMilliseconds - canonicalStart;
+            progress?.Report(new StorageWriteProgress(StorageWriteStage.Projection, processed, total));
             var projectionStart = elapsed.Elapsed.TotalMilliseconds;
             var reporting = new ReportingProjection(connection, transaction);
             using (ReportingActivity.Source.StartActivity("storage.write.projection"))
@@ -187,6 +202,8 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             }
             var projectionMilliseconds = elapsed.Elapsed.TotalMilliseconds - projectionStart;
             var commitStart = elapsed.Elapsed.TotalMilliseconds;
+            progress?.Report(new StorageWriteProgress(StorageWriteStage.Commit, processed, total));
+            cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
             var metrics = reporting.Metrics;
             _logger?.LogInformation("Storage commit completed: total {TotalMilliseconds} ms, wait {WriterWaitMilliseconds} ms, begin {BeginMilliseconds} ms, canonical {CanonicalMilliseconds} ms, projection {ProjectionMilliseconds} ms, commit {CommitMilliseconds} ms; documents {ChangedDocuments}, partitions {Partitions}, full event rewrites {RewrittenEvents}, titles {Titles}, global event refreshes {GlobalEventRefreshes}, global usage refreshes {GlobalUsageRefreshes}.",

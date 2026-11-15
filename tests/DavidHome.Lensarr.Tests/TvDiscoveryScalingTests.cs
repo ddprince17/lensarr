@@ -18,7 +18,7 @@ public sealed class TvDiscoveryScalingTests
         var before = await ObserveAsync(fixture, request, policy);
         await TvBrowseFixture.SeedAsync(fixture, 40, 120, unknown: false);
         var after = await ObserveAsync(fixture, request, policy);
-        TestContext.WriteLine($"Full prepared12row page: {before.Statements}->{after.Statements} SQL; {before.Steps}->{after.Steps} VM; {before.Bytes:N0}->{after.Bytes:N0} managed bytes.");
+        TestContext.WriteLine($"Full prepared12row page: {before.Statements}->{after.Statements} SQL; {before.Steps}->{after.Steps} VM; {before.Bytes:N0}->{after.Bytes:N0} managed bytes; {after.Authorizations:N0} authorizer callbacks; {after.SqlBytes:N0} SQL bytes.");
         Assert.AreEqual(before.Statements, after.Statements);
         Assert.IsTrue(after.Steps <= before.Steps + 5000, $"Unrelated catalog grew scoped policy work from {before.Steps} to {after.Steps} steps.");
         Assert.IsTrue(after.Bytes < 4 * 1024 * 1024);
@@ -35,7 +35,7 @@ public sealed class TvDiscoveryScalingTests
         Assert.AreEqual(single.Statements, page.Statements, "Preparing the page must not add per-row queries.");
         Assert.IsTrue(page.Statements <= 16, $"Prepared discovery used {page.Statements} statements.");
         Assert.IsTrue(page.Bytes < 4 * 1024 * 1024, $"Prepared discovery allocated {page.Bytes} bytes for 24 hits.");
-        TestContext.WriteLine($"Prepared 1->24 rows: {single.Statements}->{page.Statements} SQL; {page.Bytes:N0} managed bytes.");
+        TestContext.WriteLine($"Prepared 1->24 rows: {single.Statements}->{page.Statements} SQL; {page.Bytes:N0} managed bytes; {page.Authorizations:N0} authorizer callbacks; {page.SqlBytes:N0} SQL bytes.");
     }
 
     [TestMethod]
@@ -54,7 +54,7 @@ public sealed class TvDiscoveryScalingTests
         Assert.IsTrue(history.Bytes < 4 * 1024 * 1024, $"Discovery allocated {history.Bytes} bytes for 24 hits.");
     }
 
-    private static async Task<(int Statements, int Steps, long Bytes)> ObserveAsync(TestFixture fixture, ListingRequest request, CleanupPolicy? policy = null)
+    private static async Task<(int Statements, int Steps, long Bytes, int Authorizations, long SqlBytes)> ObserveAsync(TestFixture fixture, ListingRequest request, CleanupPolicy? policy = null)
     {
         await using var connection = new SqliteConnection("Data Source=" + fixture.DatabasePath);
         await connection.OpenAsync();
@@ -64,6 +64,6 @@ public sealed class TvDiscoveryScalingTests
         var before = GC.GetAllocatedBytesForCurrentThread();
         var page = await ReportingTvDiscovery.ReadAsync(connection, transaction, "episodes", request, policy, default);
         Assert.AreEqual(request.PageSize, page.Items.Length);
-        return (observation.Statements, observation.VmSteps, GC.GetAllocatedBytesForCurrentThread() - before);
+        return (observation.Statements, observation.VmSteps, GC.GetAllocatedBytesForCurrentThread() - before, observation.Authorizations, observation.SqlBytes);
     }
 }

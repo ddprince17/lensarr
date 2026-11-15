@@ -47,6 +47,7 @@ public sealed class StatusController(
             running = jobs.Running || _syncStatus.Running,
             syncRunning = _syncStatus.Running,
             syncQueued = _syncStatus.Queued,
+            syncProgress = IsAdministrator ? _syncStatus.Progress : null,
             activeConnection = IsAdministrator ? connections.FirstOrDefault(connection => connection.Id == _syncStatus.ActiveConnectionId)?.Name : null,
             syncFailureCount = IsAdministrator ? connections.Count(connection => connection.Enabled &&
                 (connection.Error is not null || failedConnections.Contains(connection.Id))) : 0,

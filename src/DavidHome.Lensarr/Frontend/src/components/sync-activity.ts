@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 import { WorkspaceView } from './workspace-view';
 import { icon } from '../templates/icon';
 import { dateTime } from '../utils/formatting';
+import { syncProgress } from '../templates/sync-progress';
 
 export class SyncActivity extends WorkspaceView {
   render() {
@@ -12,7 +13,9 @@ export class SyncActivity extends WorkspaceView {
       <span
         >${
           status.syncRunning
-            ? `Importing${status.activeConnection ? ` ${status.activeConnection}` : ' library data'}…`
+            ? status.syncProgress
+              ? html`${status.activeConnection ? html`${status.activeConnection}: ` : nothing}${syncProgress(status.syncProgress)}`
+              : `Importing${status.activeConnection ? ` ${status.activeConnection}` : ' library data'}…`
             : status.syncQueued
               ? 'Import queued…'
               : status.syncFailureCount
