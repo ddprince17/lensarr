@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DavidHome.Lensarr.Core;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Data.Sqlite;
 
@@ -10,6 +11,7 @@ internal static class ReportingTvDiscovery
     internal static async Task<TvDiscoveryPage> ReadAsync(SqliteConnection connection, SqliteTransaction transaction, string view,
         ListingRequest request, CleanupPolicy? policy, CancellationToken ct, string? exactSeason = null)
     {
+        using var discoveryActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery");
         if (view is not ("grouped" or "movies" or "series" or "seasons" or "episodes") || request.Kind is not (null or "" or "movie" or "series"))
         {
             throw new ReportingException("Choose grouped, movies, series, seasons or episodes and an optional movie/series type.");
@@ -38,11 +40,14 @@ internal static class ReportingTvDiscovery
         var search = await ReportingTvSearch.ExpressionsAsync(connection, transaction, parsed, ct).ConfigureAwait(false);
         var policyRootFilter = (request.TitleKey is null ? "1=1" : "root=$root") + (parsed.HasTerms ?
             " AND root IN (SELECT d.root FROM reporting_tv_discovery d WHERE d.rowid IN (SELECT rowid FROM reporting_tv_discovery_search WHERE reporting_tv_discovery_search MATCH $match))" : "");
+        var rootsOnly = view is "movies" or "series" || view == "grouped" && !parsed.HasTerms &&
+            parsed.SeasonNumber is null && parsed.EpisodeNumber is null;
         await using var readiness = policy is null ? null : new PreparedCleanupReadiness(connection, transaction);
         if (readiness is not null)
         {
             ReportingTvPolicy.Configure(connection, policy!, cursor.AsOf);
-            await readiness.PrepareAsync(policyRootFilter, ct, ("$root", request.TitleKey),
+            using var preparationActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.readiness");
+            await readiness.PrepareAsync(policyRootFilter + (rootsOnly ? " AND level=0" : ""), ct, ("$root", request.TitleKey),
                 ("$match", search.Full), ("$libraries", JsonSerializer.Serialize(policy!.LibraryIds))).ConfigureAwait(false);
         }
         var source = policy is null ? "reporting_tv_discovery" : PreparedCleanupReadiness.Table;
@@ -74,21 +79,27 @@ internal static class ReportingTvDiscovery
         command.CommandText = cte + $" SELECT *,{cursor.Columns} FROM visible WHERE {cursor.Predicate(command)} ORDER BY {cursor.OrderBy} LIMIT $limit";
         Parameters(command, request, policy, parsed, selectedSeason, search);
         command.Parameters.AddWithValue("$limit", request.PageSize + 1);
-        var page = await SqliteReportingQueries.PageAsync(command, request, cursor, ReportingTvScopeMetadata.Read, ct).ConfigureAwait(false);
+        var page = await MeasureAsync("page", () => SqliteReportingQueries.PageAsync(command, request, cursor, ReportingTvScopeMetadata.Read, ct)).ConfigureAwait(false);
         await using var count = ReportingDb.Command(connection, transaction, cte + " SELECT count(*) FROM visible");
         Parameters(count, request, policy, parsed, selectedSeason, search);
-        var total = Convert.ToInt64(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
-        var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
-        var metrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, page.Items, request, policy, cursor, ct).ConfigureAwait(false);
+        var total = Convert.ToInt64(await MeasureAsync("count", () => count.ExecuteScalarAsync(ct)).ConfigureAwait(false));
+        if (readiness is not null && rootsOnly && page.Items.Any(row => row.Kind == "series"))
+        {
+            using var childActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.readiness.children");
+            await readiness.PrepareDescendantsAsync(JsonSerializer.Serialize(page.Items.Select(row => row.Key)), ct,
+                ("$libraries", JsonSerializer.Serialize(policy!.LibraryIds))).ConfigureAwait(false);
+        }
+        var contexts = await MeasureAsync("context", () => ReportingTvScopeMetadata.ContextAsync(connection, transaction, page.Items, ct)).ConfigureAwait(false);
+        var metrics = await MeasureAsync("metrics", () => ReportingTvScopeMetadata.MetricsAsync(connection, transaction, page.Items, request, policy, cursor, ct)).ConfigureAwait(false);
         var rootRows = contexts.Values.Where(row => row.Key == row.Root).ToArray();
-        var rootMetrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, rootRows, request with { SourceItemId = null }, policy, cursor, ct).ConfigureAwait(false);
+        var rootMetrics = await MeasureAsync("root-metrics", () => ReportingTvScopeMetadata.MetricsAsync(connection, transaction, rootRows, request with { SourceItemId = null }, policy, cursor, ct)).ConfigureAwait(false);
         var eligibility = policy is null
             ? page.Items.ToDictionary(row => row.Key, _ => new CleanupEligibility())
-            : await ReportingTvPolicy.ReadPreparedAsync(connection, transaction, page.Items, contexts, ct).ConfigureAwait(false);
-        var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct).ConfigureAwait(false);
-        var counts = await ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct).ConfigureAwait(false);
-        var prepared = policy is null ? [] : await PreparedCleanupPage.ReadAsync(connection, transaction, page.Items,
-            metrics, rootMetrics, eligibility, policy, ct).ConfigureAwait(false);
+            : await MeasureAsync("eligibility", () => ReportingTvPolicy.ReadPreparedAsync(connection, transaction, page.Items, contexts, ct)).ConfigureAwait(false);
+        var artwork = await MeasureAsync("artwork", () => ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct)).ConfigureAwait(false);
+        var counts = await MeasureAsync("counts", () => ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct)).ConfigureAwait(false);
+        var prepared = policy is null ? [] : await MeasureAsync("proof", () => PreparedCleanupPage.ReadAsync(connection, transaction, page.Items,
+            metrics, rootMetrics, eligibility, policy, ct)).ConfigureAwait(false);
         var hits = page.Items.Select(row =>
         {
             var count = counts[row.Key];
@@ -116,6 +127,12 @@ internal static class ReportingTvDiscovery
             };
         }).ToArray();
         return new(hits, page.HasMore, ReportingTvCursor.Encode(page.NextCursor, revision), page.PageSize, total, revision);
+    }
+
+    private static async Task<T> MeasureAsync<T>(string phase, Func<Task<T>> read)
+    {
+        using var activity = ReportingActivity.Source.StartActivity("reporting.tv-discovery." + phase);
+        return await read().ConfigureAwait(false);
     }
 
     private static string View(string view, TvSearchQuery query) => view switch

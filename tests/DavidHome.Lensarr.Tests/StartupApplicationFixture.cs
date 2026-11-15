@@ -33,6 +33,9 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
     public FakeSender Sender { get; } = new();
     public FakeConnector Plex { get; } = new(ProviderKind.Plex);
     public bool DemoMode { get; set; }
+    public Action<WebApplication>? ConfigureApplication { get; set; }
+    public string EnvironmentName { get; set; } = "Development";
+    public bool RunBackgroundOperations { get; set; } = true;
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => app.Services;
     public StartupState State => Services.GetRequiredService<StartupState>();
@@ -58,8 +61,9 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         {
             ApplicationName = typeof(StartupController).Assembly.GetName().Name,
             ContentRootPath = Path.Combine(root, "src", "DavidHome.Lensarr"),
-            EnvironmentName = "Development"
+            EnvironmentName = EnvironmentName
         });
+        builder.WebHost.UseStaticWebAssets();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -81,7 +85,10 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         builder.Services.AddSingleton<ApplicationStartupService>();
         builder.Services.AddHostedService(services => services.GetRequiredService<ApplicationStartupService>());
         builder.Services.AddSingleton<BackgroundOperations>();
-        builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
+        if (RunBackgroundOperations)
+        {
+            builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
+        }
         builder.Services.AddControllersWithViews().AddJsonOptions(options =>
         {
             options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase));
@@ -95,6 +102,7 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         app = builder.Build();
         app.UseExceptionHandler();
         app.UseRouting();
+        ConfigureApplication?.Invoke(app);
         app.UseMiddleware<StartupAvailabilityMiddleware>();
         app.UseAuthentication();
         app.UseAuthorization();
