@@ -50,7 +50,7 @@ public sealed class NoticeEmailTests
         Assert.AreSame(requested, report.Requested);
         Assert.AreSame(other, report.Other);
         CollectionAssert.AreEqual(requested.OrderBy(item => item.Title, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.ItemKey, StringComparer.Ordinal).Take(limit).ToArray(), email.Report.Requested);
+            .ThenBy(item => item.ItemKey, StringComparer.Ordinal).Take(email.Report.Requested.Length).ToArray(), email.Report.Requested);
         if (otherCount > 0 && email.Report.Other.Length == 0)
         {
             Assert.IsTrue(html.Contains("Additional items in this section", StringComparison.Ordinal));

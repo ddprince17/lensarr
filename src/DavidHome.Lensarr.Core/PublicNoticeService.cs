@@ -112,21 +112,26 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <param name="cursor">The optional protected continuation.</param>
     /// <param name="pageSize">The bounded page size, default ten and maximum fifty.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <param name="filter">The validated frozen-section filter; it never changes the capability’s authority.</param>
     /// <returns>The public-safe page.</returns>
-    public async Task<PublicNoticePage> PageAsync(string token, string? search, string? cursor, int pageSize, CancellationToken ct)
+    public async Task<PublicNoticePage> PageAsync(string token, string? search, string? cursor, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All)
     {
         var hash = NoticeTokens.Hash(token) ?? throw InvalidLink();
         if (pageSize is < 1 or > 50)
         {
             throw new ReportingException("Choose a page size between 1 and 50.");
         }
+        if (!Enum.IsDefined(filter))
+        {
+            throw new ReportingException("Choose All, Related to my requests, or Other planned items.");
+        }
         var normalized = NoticeTokens.Search(search);
-        var state = cursor is null ? new PublicNoticeCursor(hash, normalized, -1, 0) : _protection.ReadCursor(cursor);
-        if (state is null || !NoticeTokens.Equal(state.GrantId, hash) || state.Search != normalized || state.After < -1 || state.Seen < 0)
+        var state = cursor is null ? new PublicNoticeCursor(hash, normalized, -1, 0) { Filter = filter } : _protection.ReadCursor(cursor);
+        if (state is null || !NoticeTokens.Equal(state.GrantId, hash) || state.Search != normalized || state.Filter != filter || state.After < -1 || state.Seen < 0)
         {
             throw new ReportingException("The paging request is invalid. Start again from the first page.");
         }
-        var read = await _queries.PageAsync(hash, normalized, state.After, pageSize, ct).ConfigureAwait(false);
+        var read = await _queries.PageAsync(hash, normalized, state.After, pageSize, ct, filter).ConfigureAwait(false);
         if (read is null || !NoticeTokens.Equal(hash, read.Access.Grant.Id) || !NoticeLinkLifetime.Active(read.Access, _clock.GetUtcNow()) || !read.InventoryVerified)
         {
             throw InvalidLink();
@@ -136,10 +141,17 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
             throw new ReportingException("The paging request is invalid. Start again from the first page.");
         }
         var next = read.HasMore && read.Items.Length > 0 ? _protection.ProtectCursor(new PublicNoticeCursor(hash, normalized,
-            read.Items[^1].Position, state.Seen + read.Items.Length)) : null;
+            read.Items[^1].Position, state.Seen + read.Items.Length)
+        { Filter = filter }) : null;
         return new PublicNoticePage(read.Access.Grant.PlanName, read.Access.Grant.TotalItems, read.Matches,
             read.Items.Length > 0 ? state.Seen + 1 : 0,
-            [.. read.Items.Select(row => new PublicNoticeEntry(row.Item.Title, row.Item.Reason, row.Requested, row.Item.RequestContext, row.Item.EpisodeLabels))], next, read.Access.CapturedDeadline, _clock.GetUtcNow());
+            [.. read.Items.Select(row => new PublicNoticeEntry(row.Item.Title, row.Item.Reason, row.Requested, row.Item.RequestContext, row.Item.EpisodeLabels)
+            {
+                Relationship = row.Item.Relationship
+            })], next, read.Access.CapturedDeadline, _clock.GetUtcNow())
+        {
+            FilterTotal = read.FilterTotal
+        };
     }
 
     private static ReportingException InvalidLink() => new("This private notice link is invalid or has expired.", 404);

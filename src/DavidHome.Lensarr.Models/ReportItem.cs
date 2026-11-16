@@ -15,6 +15,8 @@ public record ReportItem(
 {
     /// <summary>The exact frozen members, without inferring newly discovered episodes.</summary>
     public string[] EpisodeLabels { get; init; } = [];
+    /// <summary>The frozen request evidence; section membership remains the report’s explicit Requested/Other split.</summary>
+    public RequestRelationship Relationship { get; init; }
     /// <summary>The explicitly selected cleanup scope.</summary>
     public CleanupScopeKind ScopeKind { get; init; }
 }

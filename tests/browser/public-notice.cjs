@@ -11,7 +11,7 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
       [{ width: Number(process.env.LENSARR_PUBLIC_WIDTH), height: Number(process.env.LENSARR_PUBLIC_HEIGHT) }];
     for (const viewport of viewports) {
       const context = await browser.newContext({ viewport });
-      await context.addInitScript(secret => { history.replaceState(null, '', location.pathname + '#' + secret); }, token);
+      await context.addInitScript(secret => { history.replaceState(null, '', location.pathname + location.search + '#' + secret); }, token);
       const page = await context.newPage();
       let requests = [];
       page.on('request', request => {
@@ -68,6 +68,19 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         await expect(page.getByRole('status')).toContainText('Showing 1–10');
         await page.getByLabel('Search planned items').fill('');
         await page.getByRole('button', { name: 'Search', exact: true }).click();
+        await expect(page.locator('[data-notice-item]')).toHaveCount(10);
+        requestStart = requests.length;
+        started = performance.now();
+        await page.getByLabel('Show planned items').selectOption('other');
+        await expect(page.getByRole('status')).toContainText('Showing 1–10 of ' + total);
+        await metrics('other-filter', run, started, requestStart);
+        requestStart = requests.length;
+        started = performance.now();
+        await page.getByLabel('Show planned items').selectOption('related');
+        await expect(page.locator('[data-notice-item]')).toHaveCount(0);
+        await expect(page.locator('#notice-count')).toContainText('0 in this filter before search');
+        await metrics('empty-related-filter', run, started, requestStart);
+        await page.getByLabel('Show planned items').selectOption('all');
         await expect(page.locator('[data-notice-item]')).toHaveCount(10);
       }
       if (process.env.LENSARR_PUBLIC_SCREENSHOTS) {

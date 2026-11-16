@@ -39,15 +39,16 @@ public sealed class PublicNoticesController(PublicNoticeService notices, NoticeC
 
     /// <summary>Reads one canonical-authorized frozen page. No recipient or plan query parameter is accepted as authority.</summary>
     /// <param name="search">One global word-prefix search across this frozen notice.</param>
+    /// <param name="filter">One of all, related or other; a view hint, never authorization.</param>
     /// <param name="cursor">The protected continuation, bound to this token and search.</param>
     /// <param name="pageSize">The bounded page size, default ten.</param>
     /// <param name="ct">Cancellation requested by the client.</param>
     /// <returns>The authorized page or a generic invalid/expired response.</returns>
     [HttpGet("items")]
-    public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default)
+    public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default, [FromQuery] string? filter = null)
     {
         var started = Stopwatch.GetTimestamp();
-        var page = await notices.PageAsync(Bearer(), search, cursor, pageSize, ct);
+        var page = await notices.PageAsync(Bearer(), search, cursor, pageSize, ct, NoticeFilters.Parse(filter));
         var read = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         var json = JsonSerializer.SerializeToUtf8Bytes(page, ModelJson.Options);

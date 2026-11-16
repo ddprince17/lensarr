@@ -59,7 +59,8 @@ label {
   display: flex;
   gap: 8px;
 }
-input {
+input,
+select {
   min-height: 44px;
   min-width: 0;
   flex: 1;
@@ -87,25 +88,40 @@ button:disabled {
   cursor: default;
 }
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
 }
-#notice-items {
-  list-style: none;
-  margin: 0;
-  padding: 0 22px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+#notice-filter {
+  width: 100%;
+  margin-bottom: 18px;
 }
-#notice-items > li {
-  padding: 22px 0;
+#notice-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+}
+#notice-table th,
+#notice-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 18px;
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
-#notice-items > li:last-child {
-  border-bottom: 0;
+#notice-table th {
+  font-size: 13px;
+  color: var(--muted);
+}
+#notice-table th:first-child {
+  width: 68%;
+}
+.notice-relationship {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--green);
 }
 h2 {
   margin: 6px 0 8px;
@@ -142,8 +158,9 @@ h2 {
     padding: 0 16px 28px;
     margin-top: 24px;
   }
-  #notice-items {
-    padding: 0 16px;
+  #notice-table th,
+  #notice-table td {
+    padding: 14px 10px;
   }
   .notice-search-row {
     flex-wrap: wrap;

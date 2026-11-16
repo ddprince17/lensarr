@@ -16,6 +16,7 @@ public interface IPublicNoticeQueries
     /// <param name="after">The last displayed frozen position, or minus one.</param>
     /// <param name="pageSize">The validated page size, at most fifty.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
+    /// <param name="filter">The captured section to display, without changing recipient authority.</param>
     /// <returns>A bounded read and authorization evidence, or null when unavailable.</returns>
-    Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct);
+    Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All);
 }

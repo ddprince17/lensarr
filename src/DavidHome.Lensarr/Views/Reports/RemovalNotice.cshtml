@@ -28,9 +28,9 @@
     }
     @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Related to your requests", Model.Report.Requested,
         "These planned items relate to your recorded Seerr requests. Each item shows the retained request scope.",
-        Model.Email is { RequestedTotal: > 0 } && Model.Report.Requested.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section."))
+        Model.Email is { RequestedTotal: > 0 } && Model.Report.Requested.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section.", Model.Email?.RequestedTotal, Model.Email?.RelatedListUrl))
     @await Html.PartialAsync("/Views/Reports/_RemovalSection.cshtml", new RemovalSectionViewModel("Other planned items", Model.Report.Other, null,
-        Model.Email is { OtherTotal: > 0 } && Model.Report.Other.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section."))
+        Model.Email is { OtherTotal: > 0 } && Model.Report.Other.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section.", Model.Email?.OtherTotal, Model.Email?.OtherListUrl))
     @if (Model.Email is { FullListUrl: not null } email && email.Total > email.Shown)
     {
         <p><a href="@email.FullListUrl">View all @email.Total planned items</a></p>

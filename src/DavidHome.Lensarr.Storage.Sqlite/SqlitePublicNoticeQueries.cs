@@ -29,7 +29,7 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
     }
 
     /// <inheritdoc />
-    public async Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct)
+    public async Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, 50);
@@ -47,18 +47,32 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         var matching = search == "\0" ? "SELECT rowid FROM public_notice_items WHERE 0" : search.Length == 0
             ? "SELECT rowid FROM public_notice_items WHERE grant_key=$grant"
             : "SELECT rowid FROM public_notice_search WHERE public_notice_search MATCH $match";
-        var matches = access.Grant.TotalItems;
+        var section = filter switch
+        {
+            NoticeItemFilter.All => "",
+            NoticeItemFilter.Related => " AND json_extract(d.json,'$.requested')=1",
+            NoticeItemFilter.Other => " AND json_extract(d.json,'$.requested')=0",
+            _ => throw new ArgumentOutOfRangeException(nameof(filter))
+        };
+        // The grant/position index bounds this JSON predicate to one immutable notice (at most the legal plan size).
+        var from = " FROM public_notice_items i JOIN documents d ON d.type='PublicNoticeItem' AND d.id=i.id WHERE i.grant_key=$grant" + section;
+        var searchPredicate = search.Length == 0 ? "" : " AND i.rowid IN (" + matching + ")";
+        var filterTotal = access.Grant.TotalItems;
+        if (filter != NoticeItemFilter.All)
+        {
+            await using var count = ReportingDb.Command(connection, transaction, "SELECT count(*)" + from, ("$grant", grantId));
+            filterTotal = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        }
+        var matches = filterTotal;
         if (search.Length > 0)
         {
-            await using var count = ReportingDb.Command(connection, transaction, "SELECT count(*) FROM (" + matching + ")",
+            await using var count = ReportingDb.Command(connection, transaction, "SELECT count(*)" + from + searchPredicate,
                 ("$grant", grantId), ("$match", match));
             matches = Convert.ToInt32(await count.ExecuteScalarAsync(ct).ConfigureAwait(false));
         }
-        var rows = await ReportingDb.ReadAsync<PublicNoticeItem>(connection, transaction, """
-            SELECT d.json FROM public_notice_items i JOIN documents d ON d.type='PublicNoticeItem' AND d.id=i.id
-            WHERE i.grant_key=$grant AND i.position>$after
-            """ + (search.Length == 0 ? "" : " AND i.rowid IN (" + matching + ")") +
-            " ORDER BY i.position,i.id LIMIT $limit", ct, ("$grant", grantId), ("$after", after), ("$limit", pageSize + 1), ("$match", match)).ConfigureAwait(false);
+        var rows = await ReportingDb.ReadAsync<PublicNoticeItem>(connection, transaction, "SELECT d.json" + from +
+            " AND i.position>$after" + searchPredicate + " ORDER BY i.position,i.id LIMIT $limit", ct,
+            ("$grant", grantId), ("$after", after), ("$limit", pageSize + 1), ("$match", match)).ConfigureAwait(false);
         var hasMore = rows.Length > pageSize;
         rows = [.. rows.Take(pageSize)];
         var batch = new CleanupBatch { Targets = [.. rows.Select(row => row.Target)] };
@@ -66,7 +80,10 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         var unverified = ReportService.UnverifiedIdentities(batch, inventory);
         var entitled = ReportService.Build(batch, access.Person, inventory, unverified);
         var keys = entitled.Requested.Concat(entitled.Other).Select(item => item.ItemKey).ToHashSet(StringComparer.Ordinal);
-        return new PublicNoticeRead(access, rows, matches, hasMore, unverified.Count == 0 && rows.All(row => keys.Contains(row.Item.ItemKey)));
+        return new PublicNoticeRead(access, rows, matches, hasMore, unverified.Count == 0 && rows.All(row => keys.Contains(row.Item.ItemKey)))
+        {
+            FilterTotal = filterTotal
+        };
     }
 
     private static async Task<PublicNoticeAccess?> AccessAsync(SqliteConnection connection, SqliteTransaction transaction, string grantId, CancellationToken ct)
