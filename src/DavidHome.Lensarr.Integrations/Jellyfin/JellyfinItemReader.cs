@@ -37,7 +37,7 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (received < MaximumItems)
         {
-            var path = $"Items?parentId={Uri.EscapeDataString(parentId)}&recursive=true&startIndex={received}&limit={pageSize}&enableTotalRecordCount=true&includeItemTypes={itemTypes}" +
+            var path = $"Items?parentId={Uri.EscapeDataString(parentId)}&recursive=true&startIndex={received}&limit={pageSize}&enableTotalRecordCount=true&includeItemTypes={itemTypes}&excludeItemTypes={JellyfinMediaTypes.BoxSet}&collapseBoxSetItems=false" +
                 (userId is null
                     ? "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false"
                     : "&enableImages=false&enableUserData=true&userId=" + Uri.EscapeDataString(userId));
