@@ -314,7 +314,7 @@ public sealed class JellyfinWatchTimeEstimationTests
             ActivityHistoryVersion = 1,
             PlaybackHistoryVersion = 1
         });
-        var controller = new ConnectionsController(fixture.Gate, fixture.Store, new(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
+        var controller = new ConnectionsController(fixture.Gate, fixture.Store, new(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup, new LibraryAccessService(fixture.Store, new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath), fixture.Clock, new(false), fixture.Gate))
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };

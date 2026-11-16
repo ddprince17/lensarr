@@ -6,8 +6,9 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Reviews provider-account links without deleting activity or copying report entitlements.</summary>
 /// <param name="store">Transactional persistence for accounts, canonical people and audit events.</param>
 /// <param name="gate">Shared serialization with imports, person changes and cleanup decisions.</param>
+/// <param name="runtime">Configured permission freshness.</param>
 /// <param name="clock">The authoritative clock for captured identity invalidation.</param>
-public sealed class PersonAccountService(IReportingStore store, OperationGate gate, TimeProvider? clock = null)
+public sealed class PersonAccountService(IReportingStore store, OperationGate gate, TimeProvider? clock = null, ReportingRuntime? runtime = null)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -61,6 +62,8 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         SystemIdentityProfiles.Normalize(providers, current, people, changes);
         current[user.Id] = user with { PersonId = person.Id, PersonLinkOverridden = true };
         SystemIdentityProfiles.Reclassify(providers, current.Values, people, changes, clock?.GetUtcNow());
+        await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? DateTimeOffset.UtcNow,
+            TimeSpan.FromHours(runtime?.PermissionFreshnessHours ?? 24), ct).ConfigureAwait(false);
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
@@ -114,6 +117,8 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         people[separate.Id] = separate;
         SystemIdentityProfiles.Reclassify(providers, current.Values, people, changes, clock?.GetUtcNow());
         preparation?.Stop();
+        await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? DateTimeOffset.UtcNow,
+            TimeSpan.FromHours(runtime?.PermissionFreshnessHours ?? 24), ct).ConfigureAwait(false);
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return separate;
     }

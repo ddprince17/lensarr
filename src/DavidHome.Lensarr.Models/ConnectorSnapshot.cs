@@ -5,6 +5,10 @@ public record ConnectorSnapshot
 {
     /// <summary>Verified provider identity and capability information from this complete import.</summary>
     public ProbeResult? Probe { get; init; }
+    /// <summary>Permission observations from existing provider directory responses; never inferred from account presence.</summary>
+    public List<AccountLibraryAccess> LibraryAccess { get; init; } = [];
+    /// <summary>Whether absent accounts in this permission directory are authoritatively removed.</summary>
+    public bool LibraryAccessComplete { get; init; }
     /// <summary>The normalized catalog documents or result elements.</summary>
     public List<SourceItem> Items { get; init; } = [];
     /// <summary>Provider account documents imported without name-based automatic person matching.</summary>

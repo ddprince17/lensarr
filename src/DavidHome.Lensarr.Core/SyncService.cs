@@ -322,7 +322,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             }
             else
             {
-                var created = new Person { Id = personId, Name = user.Name, Email = user.Email };
+                var created = new Person { Id = personId, Name = user.Name, Email = user.Email, LibraryAccess = new() };
                 people[personId] = created;
                 changes.Add(ModelJson.Change(created));
                 newPeople.Add(personId);
@@ -333,6 +333,72 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         foreach (var user in users.Values)
         {
             currentAccounts[user.Id] = user;
+        }
+        var permissionTime = clock?.GetUtcNow() ?? attempt;
+        if (c.Kind is ProviderKind.Plex or ProviderKind.Jellyfin && snapshot.Probe is not null)
+        {
+            changes.Add(ModelJson.Change(new LibraryCatalog
+            {
+                Id = c.Id,
+                ServerIdentity = snapshot.Probe.ServerIdentity,
+                Libraries = snapshot.Probe.Libraries
+            }));
+            var oldPermissions = (await _store.ReadAllAsync<AccountLibraryAccess>(ct).ConfigureAwait(false))
+                .Where(access => access.ConnectionId == c.Id).ToDictionary(access => access.Id);
+            foreach (var observation in snapshot.LibraryAccess)
+            {
+                if (ProviderSystemIdentity.IsKnown(c.Kind, observation.ExternalId))
+                {
+                    continue;
+                }
+                oldPermissions.Remove(observation.Id, out var previous);
+                observation.ObservedAt = permissionTime;
+                if (observation.Status is LibraryAccessStatus.Verified or LibraryAccessStatus.Denied || observation.Reason == LibraryAccessReason.ContentRestricted)
+                {
+                    observation.VerifiedAt = permissionTime;
+                    observation.LastVerifiedStatus = observation.Status;
+                    observation.LastVerifiedReason = observation.Reason;
+                }
+                else if (previous is not null)
+                {
+                    // Transient uncertainty cannot create grants or reset the last known privacy decision.
+                    observation.LibraryIds = previous.LibraryIds;
+                    observation.VerifiedAt = previous.VerifiedAt;
+                    observation.LastVerifiedStatus = previous.LastVerifiedStatus ?? previous.Status;
+                    observation.LastVerifiedReason = previous.LastVerifiedReason ?? previous.Reason;
+                }
+                changes.Add(ModelJson.Change(observation));
+            }
+            if (snapshot.LibraryAccessComplete)
+            {
+                foreach (var removed in oldPermissions.Values)
+                {
+                    changes.Add(ModelJson.Change(removed with
+                    {
+                        Status = LibraryAccessStatus.Denied,
+                        Reason = LibraryAccessReason.AccountDisabled,
+                        LibraryIds = [],
+                        ObservedAt = permissionTime,
+                        VerifiedAt = permissionTime,
+                        LastVerifiedStatus = LibraryAccessStatus.Denied,
+                        LastVerifiedReason = LibraryAccessReason.AccountDisabled
+                    }));
+                }
+            }
+            else
+            {
+                foreach (var unavailable in oldPermissions.Values)
+                {
+                    changes.Add(ModelJson.Change(unavailable with
+                    {
+                        Status = LibraryAccessStatus.Unknown,
+                        Reason = LibraryAccessReason.Unavailable,
+                        ObservedAt = permissionTime,
+                        LastVerifiedStatus = unavailable.LastVerifiedStatus ?? unavailable.Status,
+                        LastVerifiedReason = unavailable.LastVerifiedReason ?? unavailable.Reason
+                    }));
+                }
+            }
         }
         var beforeClassification = changes.Count;
         SystemIdentityProfiles.Reclassify(connections, currentAccounts.Values, people, changes, clock?.GetUtcNow());
@@ -424,6 +490,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         _status.SetPhase(SyncPhase.Saving);
         await _history.StageAsync(run, SyncRunStage.Saving, ct).ConfigureAwait(false);
         changes.Add(ModelJson.Change(completed));
+        await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? attempt, TimeSpan.FromHours(_runtime.PermissionFreshnessHours), ct).ConfigureAwait(false);
         await _store.CommitWithProgressAsync(changes, new SyncWriteProgress(_status, c.Id), ct).ConfigureAwait(false);
         saving.Dispose();
         // This marker and the counts describe the already durable transaction, even if

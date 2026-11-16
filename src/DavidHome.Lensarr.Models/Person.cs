@@ -11,6 +11,15 @@ public record Person : Entity
     /// <summary>The latest loss of verified personal identity; older captured notice revisions remain invalid after restoration.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DateTimeOffset? SystemIdentityInvalidatedAt { get; set; }
+    /// <summary>Explicit notice-library mode and override; null uses the documented legacy interpretation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PersonLibraryAccess? LibraryAccess { get; set; }
+    /// <summary>Derived grants whose freshness can lapse without permanently revoking a captured capability.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EffectiveLibraryGrant[]? LibraryGrants { get; set; }
+    /// <summary>The latest real permission withdrawal, distinct from temporary permission unavailability.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LibraryAccessInvalidatedAt { get; set; }
     /// <summary>The display name shown to the administrator or recipient.</summary>
     public string Name { get; set; } = "";
     /// <summary>The reviewed or provider-reported email address; reports require an explicit recipient mapping.</summary>

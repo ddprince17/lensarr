@@ -89,7 +89,7 @@ public sealed class SharedMediaConnectionTests
     }
 
     private static ConnectionsController Controller(TestFixture fixture) => new(fixture.Gate, fixture.Store, new(false), fixture.Cleanup,
-        fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
+        fixture.Sync, new PlainSecrets(), fixture.PlexSetup, fixture.LibraryAccess)
     {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
     };

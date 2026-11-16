@@ -3,6 +3,8 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>A persistent recipient notice with an SMTP acceptance or uncertain outcome.</summary>
 public record ReportDelivery : Entity
 {
+    /// <summary>Frozen item permission alternatives for freshness checks before SMTP submission.</summary>
+    public string[][] LibraryAccessRequirements { get; set; } = [];
     /// <summary>The stable cleanup plan identifier.</summary>
     public string BatchId { get; set; } = "";
     /// <summary>The canonical person identifier, resolved through reviewed merge links.</summary>

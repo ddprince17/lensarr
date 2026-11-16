@@ -44,7 +44,7 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
             if (batch.NoticeRecipientIds.Length > 0)
             {
                 recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
-                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                if ((NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch))))
                 {
                     continue;
                 }
@@ -83,7 +83,7 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
                     continue;
                 }
                 recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
-                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                if ((NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch))))
                 {
                     notification.Status = DeliveryStatus.Failed;
                     notification.Error = "A captured recipient requires a new notice revision before readiness can be confirmed.";

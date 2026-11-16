@@ -74,7 +74,7 @@ public sealed class ConnectionNamingTests
         Assert.IsNull(await fixture.Store.ReadAsync<Connection>("too-long"));
     }
 
-    private static ConnectionsController Controller(TestFixture fixture) => new(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
+    private static ConnectionsController Controller(TestFixture fixture) => new(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup, fixture.LibraryAccess)
     {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
     };

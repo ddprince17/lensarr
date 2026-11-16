@@ -30,6 +30,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public CleanupLifecycleService Lifecycle { get; }
     private IdentityFixture? identity;
     public IdentityFixture Authentication => identity ??= new(Path.Combine(path, "identity.db"), Store);
+    public LibraryAccessService LibraryAccess => new(Store, new SqliteLibraryAccessQueries(DatabasePath), Clock, new(false), Gate);
     public CurrentPersonService CurrentPerson => new(Store, Authentication.Users);
     public CatalogService Catalog { get; }
     public AnalyticsService Analytics { get; } = new();

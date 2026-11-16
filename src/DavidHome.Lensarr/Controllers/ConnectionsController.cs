@@ -17,6 +17,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="sync">Scoped provider synchronization and probes.</param>
 /// <param name="secrets">Persistent application secret protection.</param>
+/// <param name="libraryAccess">Transactional derived account permissions.</param>
 /// <param name="plexSetup">The scoped Plex sign-in coordinator supplying server credentials.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/connections")]
@@ -27,7 +28,7 @@ public sealed class ConnectionsController(
     CleanupService cleanup,
     SyncService sync,
     ISecretProtector secrets,
-    PlexSetupService plexSetup) : ReportingControllerBase
+    PlexSetupService plexSetup, LibraryAccessService libraryAccess) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -194,13 +195,15 @@ public sealed class ConnectionsController(
         // A change to scope or credentials requires a fresh import before cleanup.
         c.LastSuccessfulSync = null;
         var sharing = SharedMediaGroups.Update(c, input.SharedMediaConnectionIds, all);
-        await store.CommitAsync(sharing.Select(ModelJson.Change).Append(ModelJson.Change(new AuditEntry
+        var accessChanges = sharing.Select(ModelJson.Change).Append(ModelJson.Change(new AuditEntry
         {
             At = DateTimeOffset.UtcNow,
             Actor = Actor,
             Action = "connection.updated",
             Detail = c.Name
-        })), ct);
+        })).ToList();
+        await libraryAccess.ReconcileAsync(accessChanges, ct);
+        await store.CommitAsync(accessChanges, ct);
         if (input.PlexSetupId is not null)
         {
             _plexSetup.Cancel(User.FindFirstValue(ClaimTypes.NameIdentifier)!, input.PlexSetupId);
@@ -238,8 +241,12 @@ public sealed class ConnectionsController(
         // Retain historical provenance; disabling removes it from active reporting.
         c.Enabled = false;
         c.DeletionEnabled = false;
-        await store.WriteAsync(c, ct);
-        await _cleanup.AuditAsync(Actor, "connection.disabled", c.Name, ct);
+        var changes = new List<StoredChange> { ModelJson.Change(c), ModelJson.Change(new AuditEntry
+        {
+            At = DateTimeOffset.UtcNow, Actor = Actor, Action = "connection.disabled", Detail = c.Name
+        }) };
+        await libraryAccess.ReconcileAsync(changes, ct);
+        await store.CommitAsync(changes, ct);
         return Ok();
     }
 
