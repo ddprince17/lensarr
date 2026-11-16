@@ -50,7 +50,9 @@ public static class PublicNoticeHttp
         services.AddAuthentication(options => options.DefaultAuthenticateScheme = "Lensarr.NoticeAwareSession")
             .AddPolicyScheme("Lensarr.NoticeAwareSession", null, options => options.ForwardDefaultSelector = context =>
                 IsPublic(context) ? "Lensarr.PublicNotice" : IdentityConstants.ApplicationScheme)
-            .AddScheme<AuthenticationSchemeOptions, PublicNoticeAuthenticationHandler>("Lensarr.PublicNotice", _ => { });
+            .AddScheme<AuthenticationSchemeOptions, PublicNoticeAuthenticationHandler>("Lensarr.PublicNotice", _ =>
+            {
+            });
         return services;
     }
 
