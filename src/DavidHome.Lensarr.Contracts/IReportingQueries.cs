@@ -5,6 +5,12 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
 public interface IReportingQueries
 {
+    /// <summary>Reads only the indexed outbox evidence for one captured notice revision.</summary>
+    /// <param name="batchId">The exact captured plan.</param>
+    /// <param name="revision">The exact captured notice revision.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>Current-revision deliveries including durable attempt evidence.</returns>
+    Task<ReportDelivery[]> NoticeDeliveriesAsync(string batchId, int revision, CancellationToken cancellationToken = default);
     /// <summary>Returns overview aggregates and bounded details without materializing playback history.</summary>
     /// <param name="days">The rolling reporting window, or null for all retained history.</param>
     /// <param name="personId">The caller's linked person identifier, or null when unlinked.</param>

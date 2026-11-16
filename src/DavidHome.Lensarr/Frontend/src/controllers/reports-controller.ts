@@ -4,6 +4,7 @@ import type { Delivery } from '../models/delivery';
 import type { KeepRequest } from '../models/keep-request';
 import type { Report } from '../models/report';
 import type { ReportsState } from '../models/reports-state';
+import type { NoticeQueueResult } from '../models/notice-queue-result';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
 import type { CursorPage } from '../models/cursor-page';
@@ -23,6 +24,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     readonly people: PeopleController,
   ) {
     super(workspace, {
+      queueSummary: null,
       reports: [],
       smtpConfigured: false,
       batches: [],
@@ -195,6 +197,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     await this.reportListing.load(parameters, 1);
   }
   selectBatch(id: string, name?: string, status?: string) {
+    this.state.queueSummary = null;
     this.batchSelectionInitialized = true;
     if (!id) {
       this.clearBatchSelection('');
@@ -253,10 +256,18 @@ export class ReportsController extends FeatureController<ReportsState> {
   }
 
   async sendNotices(): Promise<void> {
-    await api(`/reports/${this.state.selectedBatch}/send`, 'POST');
+    const result = await api<NoticeQueueResult>(
+      `/reports/${this.state.selectedBatch}/send`,
+      'POST',
+    );
     this.workspace.modal = null;
     await this.workspace.loadPage();
-    this.workspace.notify('Notices queued for SMTP.');
+    this.state.queueSummary = result;
+    this.workspace.notify(
+      result.reviewRequired
+        ? 'No emails queued. Review the excluded recipients.'
+        : 'Notice preparation recorded.',
+    );
   }
 
   retryDelivery(id: string) {

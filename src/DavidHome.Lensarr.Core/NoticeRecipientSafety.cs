@@ -3,22 +3,83 @@ using DavidHome.Lensarr.Models;
 
 namespace DavidHome.Lensarr.Core;
 
-/// <summary>Keeps captured notice obligations blocking when a provider placeholder loses personal attribution.</summary>
+/// <summary>Preserves captured obligations except explicit audited no-send decisions for never-attempted recipients.</summary>
 internal static class NoticeRecipientSafety
 {
-    internal static async Task<Dictionary<string, Person>> PeopleAsync(IReportingStore store, CancellationToken ct)
+    internal static async Task<NoticeRecipientEvidence> PeopleAsync(IReportingStore store, CancellationToken ct)
     {
         var people = await store.ReadAllAsync<Person>(ct).ConfigureAwait(false);
         var accounts = await store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
         var connections = await store.ReadAllAsync<Connection>(ct).ConfigureAwait(false);
-        return SystemIdentityProfiles.Classify(connections, accounts, people);
+        return Classify(connections, accounts, people);
     }
 
-    internal static bool RequiresReview(CleanupBatch batch, IReadOnlyDictionary<string, Person> people) =>
-        batch.NoticeRecipientIds.Any(id => RequiresReview(batch, id, people));
-
-    internal static bool RequiresReview(CleanupBatch batch, string id, IReadOnlyDictionary<string, Person> people)
+    internal static NoticeRecipientEvidence Classify(Connection[] connections, ExternalUser[] accounts, Person[] profiles)
     {
+        var people = SystemIdentityProfiles.Classify(connections, accounts, profiles);
+        var providers = connections.ToDictionary(connection => connection.Id);
+        var proven = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var account in accounts.Where(account => SystemIdentityProfiles.IsKnown(account, providers)))
+        {
+            var origin = account.SystemProfileId;
+            if (string.IsNullOrWhiteSpace(origin))
+            {
+                origin = account.PersonId;
+            }
+            if (string.IsNullOrWhiteSpace(origin))
+            {
+                origin = Identity.For("person", account.Id);
+            }
+            var canonical = Identity.PersonId(origin, people);
+            if (people.TryGetValue(canonical, out var person) && person.IsSystemIdentity)
+            {
+                proven.Add(canonical);
+            }
+        }
+        return new(people, proven);
+    }
+
+    internal static bool RequiresReview(CleanupBatch batch, NoticeRecipientEvidence evidence) =>
+        batch.NoticeExclusions.Any(exclusion => !batch.NoticeRecipientIds.Contains(exclusion.PersonId)) ||
+        batch.NoticeRecipientIds.Any(id => RequiresReview(batch, id, evidence));
+
+    internal static NoticeExclusionReason ExclusionReason(string id, NoticeRecipientEvidence evidence)
+    {
+        var people = evidence.People;
+        if (!people.TryGetValue(id, out var person) || person.MergedIntoId is not null || Identity.PersonId(id, people) != id)
+        {
+            return NoticeExclusionReason.None;
+        }
+        if (person.IsSystemIdentity)
+        {
+            return evidence.ProvenSystemPeople.Contains(id) ? NoticeExclusionReason.SystemIdentity : NoticeExclusionReason.None;
+        }
+        return person.ReportEnabled && person.LibraryAccessConfirmed && PersonEmail.Normalize(person.Email) is null ? NoticeExclusionReason.MissingEmail : NoticeExclusionReason.None;
+    }
+
+    private static bool ReviewedExclusion(CleanupBatch batch, string id, NoticeRecipientEvidence evidence)
+    {
+        var exclusions = batch.NoticeExclusions.Where(exclusion => exclusion.PersonId == id).ToArray();
+        return exclusions.Length == 1 && exclusions[0].Revision == batch.Revision &&
+            exclusions[0].DeliveryId == Identity.For(batch.Id, batch.Revision.ToString(), id) &&
+            exclusions[0].At >= batch.NoticesStartedAt && exclusions[0].Reason != NoticeExclusionReason.None &&
+            exclusions[0].Reason == ExclusionReason(id, evidence);
+    }
+
+    internal static bool RequiresReview(CleanupBatch batch, string id, NoticeRecipientEvidence evidence)
+    {
+        var people = evidence.People;
+        if (batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == id))
+        {
+            if (!ReviewedExclusion(batch, id, evidence))
+            {
+                return true;
+            }
+            if (batch.NoticeExclusions.Single(exclusion => exclusion.PersonId == id).Reason == NoticeExclusionReason.SystemIdentity)
+            {
+                return false;
+            }
+        }
         bool Invalid(Person person) => person.LibraryAccessInvalidatedAt is { } accessChanged &&
             (batch.NoticesStartedAt is null || accessChanged >= batch.NoticesStartedAt) || person.IsSystemIdentity ||
             person.SystemIdentityInvalidatedAt is { } invalidated &&
@@ -30,8 +91,13 @@ internal static class NoticeRecipientSafety
         return people.TryGetValue(Identity.PersonId(id, people), out var canonical) && Invalid(canonical);
     }
 
-    internal static bool TemporarilyUnavailable(string id, IReadOnlyDictionary<string, Person> people, DateTimeOffset now, CleanupBatch? batch = null)
+    internal static bool TemporarilyUnavailable(string id, NoticeRecipientEvidence evidence, DateTimeOffset now, CleanupBatch? batch = null)
     {
+        var people = evidence.People;
+        if (batch is not null && ReviewedExclusion(batch, id, evidence))
+        {
+            return false;
+        }
         if (!people.TryGetValue(Identity.PersonId(id, people), out var person) || person.LibraryGrants is null)
         {
             return false;
@@ -44,20 +110,34 @@ internal static class NoticeRecipientSafety
             !target.LibraryIds.Any(library => LibraryAccessRules.Allows(person, library, now)));
     }
 
-    internal static async Task EnsureAsync(IReportingStore store, CleanupBatch batch, CancellationToken ct, DateTimeOffset? now = null)
+    internal static async Task<Dictionary<string, Person>> EnsureAsync(IReportingStore store, CleanupBatch batch, CancellationToken ct, DateTimeOffset? now = null,
+        IReadOnlyDictionary<string, ReportDelivery>? pendingExclusions = null)
     {
         if (batch.NoticeRecipientIds.Length == 0)
         {
-            return;
+            return new(StringComparer.Ordinal);
         }
-        var people = await PeopleAsync(store, ct).ConfigureAwait(false);
-        if (batch.NoticeRecipientIds.Any(id => TemporarilyUnavailable(id, people, now ?? DateTimeOffset.UtcNow, batch)))
+        var evidence = await PeopleAsync(store, ct).ConfigureAwait(false);
+        foreach (var exclusion in batch.NoticeExclusions)
+        {
+            var delivery = pendingExclusions?.GetValueOrDefault(exclusion.DeliveryId) ??
+                await store.ReadAsync<ReportDelivery>(exclusion.DeliveryId, ct).ConfigureAwait(false);
+            if (!ReviewedExclusion(batch, exclusion.PersonId, evidence) || delivery is null || delivery.BatchId != batch.Id ||
+                delivery.BatchRevision != batch.Revision || delivery.PersonId != exclusion.PersonId ||
+                delivery.Status != DeliveryStatus.Excluded || delivery.ExclusionReason != exclusion.Reason ||
+                delivery.SmtpAttemptCount != 0 || delivery.SmtpAttemptedAt is not null || delivery.SentAt is not null || delivery.ExcludedAt != exclusion.At)
+            {
+                throw new ReportingException("A captured exclusion changed or contains prior send evidence. Review recipients and prepare a new notice revision.", 409);
+            }
+        }
+        if (batch.NoticeRecipientIds.Any(id => TemporarilyUnavailable(id, evidence, now ?? DateTimeOffset.UtcNow, batch)))
         {
             throw new ReportingException("Captured recipient permissions need a fresh provider verification. No notice deadline or approval was changed.", 409);
         }
-        if (RequiresReview(batch, people))
+        if (RequiresReview(batch, evidence))
         {
-            throw new ReportingException("A captured recipient was a provider system identity. Review recipients and prepare a new notice revision or plan.", 409);
+            throw new ReportingException("A captured recipient's identity or library access changed. Review recipients and prepare a new notice revision or plan.", 409);
         }
+        return evidence.People;
     }
 }

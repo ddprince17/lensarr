@@ -114,8 +114,7 @@ public sealed class ReportsController(
         {
             throw new ReportingException("Email sending is disabled in the isolated demo. Preview or export reports.");
         }
-        await _reports.QueueAsync(id, Actor, ct);
-        return Accepted();
+        return Accepted(await _reports.QueueAsync(id, Actor, ct));
     }
 
     /// <summary>Lists notice acceptance and uncertain SMTP outcomes.</summary>
@@ -129,7 +128,7 @@ public sealed class ReportsController(
         var page = await listings.ReadAsync<ReportDelivery>(request, cancellationToken: ct);
         return Ok(new
         {
-            items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error }),
+            items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error, item.ExclusionReason, item.ExcludedAt }),
             page.HasMore,
             page.NextCursor,
             page.PageSize

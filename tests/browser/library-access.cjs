@@ -303,6 +303,13 @@ const {
     await expect(dialog.getByText(/Home Plex.*unknown/i)).toBeVisible();
     await expect(dialog.getByText(/The connection sync succeeded; account permission verification is a separate result/)).toBeVisible();
     await expect(dialog.getByText(/Plex returned conflicting policy views.*Policy fields: allLibraries/)).toBeVisible();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(dialog.getByText(/Plex returned conflicting policy views.*Policy fields: allLibraries/)).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+
     await expect(dialog.getByText("Verified access is retained. Some media-server permissions still need verification.", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("Family Jellyfin (Jellyfin)", { exact: true }),
@@ -351,18 +358,53 @@ const {
     expect(retained.mode).toBe('automatic');
     await page.unroute('**/api/v1/people/person/library-access');
     const reportStarted = Date.now();
+    const reportPerformanceStart = await page.evaluate(() => performance.now());
     await page.goto(`${origin}/#reports`);
     const recipient = page.locator('.report-select').filter({ hasText: 'Unknown Viewer' });
     await expect(recipient).toContainText(/0 related items\s*·\s*1 other/);
     await recipient.click();
     await expect(page.getByText('Shared feature', { exact: true })).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const reportPaintMs = Date.now() - reportStarted;
+    const reportRequests = await page.evaluate(start => performance.getEntriesByType('resource').filter(entry => entry.startTime >= start && entry.name.includes('/api/v1/')).map(entry => ({ path: new URL(entry.name).pathname, duration: entry.duration, responseMs: entry.responseEnd - entry.responseStart, bytes: entry.encodedBodySize })), reportPerformanceStart);
     expect(reportPaintMs).toBeLessThan(1000);
     const unchangedPlans = await (await context.request.get(`${origin}/api/v1/cleanup/batches?pageSize=100`)).json();
     const unchangedPlan = unchangedPlans.items.find(plan => plan.id === 'shared-impact-plan');
     expect(unchangedPlan.status).toBe('notices');
     expect(unchangedPlan.targets[0].sourceItemIds).toEqual(['notice-plex']);
     expect(unchangedPlan.targets[0].libraryIds).toEqual(['plex:movies']);
+    await page.getByRole('button', { name: 'Send notices', exact: true }).click();
+    const confirmation = page.getByRole('dialog');
+    await confirmation.getByLabel('Type SEND NOTICES to confirm', { exact: true }).fill('SEND NOTICES');
+    await confirmation.getByRole('button', { name: 'Confirm', exact: true }).click();
+    const summary = page.getByRole('status', { name: 'Notice preparation summary', exact: true });
+    await expect(summary).toContainText('1 notices queued for SMTP');
+    await expect(summary).toContainText('1 recipients without a usable email excluded');
+    const queued = await (await context.request.get(`${origin}/api/v1/reports/deliveries?pageSize=24`)).json();
+    expect(queued.items.filter(delivery => delivery.status === 'queued')).toHaveLength(1);
+    expect(queued.items.filter(delivery => delivery.status === 'excluded' && delivery.exclusionReason === 'missingEmail')).toHaveLength(1);
+    const afterQueue = await (await context.request.get(`${origin}/api/v1/cleanup/batches?pageSize=100`)).json();
+    const stillNotices = afterQueue.items.find(plan => plan.id === 'shared-impact-plan');
+    expect(stillNotices.status).toBe('notices');
+    expect(stillNotices.noticesCompletedAt).toBeNull();
+    expect(stillNotices.noticeRecipientIds).toEqual(['mixed', 'notice-human']);
+    const audit = await (await context.request.get(`${origin}/api/v1/audit?pageSize=100`)).json();
+    expect(audit.items.some(entry => entry.action === 'notice.recipient.excluded' && entry.detail.includes('missingEmail'))).toBe(true);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(summary).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    const dismissMutations = [];
+    const recordMutation = request => {
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) dismissMutations.push(new URL(request.url()).pathname);
+    };
+    page.on('request', recordMutation);
+    await summary.getByRole('button', { name: 'Dismiss notice summary', exact: true }).click();
+    await expect(summary).toHaveCount(0);
+    expect(dismissMutations).toEqual([]);
+    page.off('request', recordMutation);
+
     expect(errors).toEqual([]);
     console.log(
       JSON.stringify({
@@ -371,6 +413,7 @@ const {
         timings,
         mobileTimings,
         reportPaintMs,
+        reportRequests,
         serverSerialization: "not separately exposed in this fixture",
         conditions:
           "Release Kestrel, small synthetic catalog, normal Identity, no debugger",

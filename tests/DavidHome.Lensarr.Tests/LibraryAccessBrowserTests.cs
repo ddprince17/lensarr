@@ -53,6 +53,19 @@ public sealed class LibraryAccessBrowserTests
                 sharedConnections.Add(connection with { SharedMediaGroupId = "reviewed-notice-assets" });
             }
             await store.WriteManyAsync(sharedConnections);
+            await store.WriteAsync(new AppSettings { RequireNotices = true, Smtp = new() { Host = "synthetic-no-network" } });
+            await store.WriteAsync(new Person
+            {
+                Id = "notice-human",
+                Name = "Notice recipient",
+                Email = "notice@example.test",
+                ReportEnabled = true,
+                LibraryAccessConfirmed = true,
+                AllowedLibraryIds = ["jf:movies"],
+                LibraryAccess = new() { Mode = LibraryAccessMode.Automatic },
+                LibraryGrants = [new("jf:movies", now.AddHours(24))]
+            });
+            await store.WriteAsync(new ExternalUser { Id = "notice-human-account", ConnectionId = "jf", ExternalId = "9", PersonId = "notice-human", Name = "Notice recipient" });
             var selected = new SourceItem { Id = "notice-plex", ConnectionId = "plex", ExternalId = "notice-plex", LibraryId = "movies", Kind = MediaKind.Movie, Title = "Shared feature", Files = [new("/plex/shared-feature.mkv", 100)] };
             var copy = selected with { Id = "notice-jf", ConnectionId = "jf", ExternalId = "notice-jf", Files = [new("/jf/shared-feature.mkv", 100)] };
             await store.WriteManyAsync(new[] { selected, copy });
@@ -67,7 +80,7 @@ public sealed class LibraryAccessBrowserTests
                 Status = BatchStatus.Notices,
                 NoticesStartedAt = now,
                 NoticeDays = 7,
-                NoticeRecipientIds = ["mixed"],
+                NoticeRecipientIds = ["mixed", "notice-human"],
                 Targets = [new() { ItemKey = title.Key, Title = title.Title, SourceItemIds = [selected.Id], LibraryIds = ["plex:movies"], Fingerprint = frozen.Fingerprint, AssetKeys = frozen.AssetKeys }]
             });
         });

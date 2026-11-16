@@ -27,6 +27,8 @@ public record CleanupBatch : Entity
     public int NoticeDays { get; set; }
     /// <summary>The reviewed recipient identifiers captured when notices were prepared.</summary>
     public string[] NoticeRecipientIds { get; set; } = [];
+    /// <summary>Explicit unattempted no-send decisions for this revision; captured recipient history is never removed.</summary>
+    public NoticeRecipientExclusion[] NoticeExclusions { get; set; } = [];
     /// <summary>The captured notice-plan revision used to scope idempotent recipient deliveries.</summary>
     public int Revision { get; set; }
     /// <summary>Whether this plan requires recipient notices before its wait can begin.</summary>
@@ -53,6 +55,8 @@ public record CleanupBatch : Entity
     public string? CancelledBy { get; set; }
     /// <summary>Query-populated accepted removal-notice count for this revision.</summary>
     public int NoticeAccepted { get; set; }
+    /// <summary>Query-populated explicit no-send count, separate from SMTP acceptance.</summary>
+    public int NoticeExcluded { get; set; }
     /// <summary>Query-populated queued or currently sending removal-notice count.</summary>
     public int NoticePending { get; set; }
     /// <summary>Query-populated notice failures requiring correction before retry.</summary>

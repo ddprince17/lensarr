@@ -14,5 +14,7 @@ public enum DeliveryStatus
     /// <summary>Submission may have occurred and must not be retried automatically.</summary>
     Uncertain,
     /// <summary>Cancellation durably suppressed this delivery before its send claim.</summary>
-    Cancelled
+    Cancelled,
+    /// <summary>An explicit audited no-send decision before any SMTP attempt; never accepted or delivered.</summary>
+    Excluded
 }

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.Extensions.Logging;
@@ -175,6 +176,9 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     }
 
     /// <summary>Calculates bounded frozen physical-impact proofs once for all recipients in a report page or batch.</summary>
+    /// <param name="batch">The exact frozen pending selections.</param>
+    /// <param name="snapshot">Current source and canonical inventory for those selections.</param>
+    /// <returns>Only independently proven alternative library scopes, without changing deletion selections.</returns>
     public static IReadOnlyDictionary<string, string[]> SharedImpacts(CleanupBatch batch, LibrarySnapshot snapshot)
     {
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -195,7 +199,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public async Task QueueAsync(string id, string actor, CancellationToken ct)
+    public async Task<NoticeQueueResult> QueueAsync(string id, string actor, CancellationToken ct)
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
@@ -203,54 +207,113 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             throw new ReportingException("Prepare this plan’s notices before sending them. This does not authorize deletion.", 409);
         }
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
-        {
-            throw new ReportingException("Configure SMTP before sending notices. HTML and CSV exports are also available.");
-        }
-        var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        var reports = BuildPreviews(batch, snapshot);
-        var people = snapshot.People.ToDictionary(person => person.Id, StringComparer.Ordinal);
-        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
         if (batch.NoticeRecipientIds.Length == 0)
         {
-            throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
+            throw new ReportingException("No recipients were captured. Review the notice plan before sending.", 409);
         }
-        foreach (var recipient in batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal))
-        {
-            var report = reports.FirstOrDefault(x => x.PersonId == recipient) ??
-                throw new ReportingException("A captured recipient was changed. Review recipients and confirm notices manually or create a new batch.", 409);
-            ValidateReport(report);
-        }
-        var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
-        if (reports.Any(report => batch.NoticeRecipientIds.Contains(report.PersonId) && report.Requested.Length + report.Other.Length > _runtime.EmailItemLimit))
-        {
-            _ = PublicNoticeService.ApplicationRoot(applicationUrl);
-        }
-        var deliveries = new List<ReportDelivery>();
+        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+        var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
+        var reports = BuildPreviews(batch, snapshot);
+        var recipientEvidence = NoticeRecipientSafety.Classify(snapshot.Connections, snapshot.Users, snapshot.People);
+        var people = recipientEvidence.People;
+        var outbox = (await _queries.NoticeDeliveriesAsync(batch.Id, batch.Revision, ct).ConfigureAwait(false)).ToLookup(delivery => delivery.PersonId);
+        var ledger = batch.NoticeExclusions.ToList();
         var changes = new List<StoredChange>();
+        var pendingExclusions = new Dictionary<string, ReportDelivery>(StringComparer.Ordinal);
+        var queued = new List<ReportDelivery>();
+        var excludedSystem = 0;
+        var excludedMissingEmail = 0;
+        var alreadyPrepared = 0;
         foreach (var recipient in batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal))
         {
-            var report = reports.FirstOrDefault(x => x.PersonId == recipient) ??
-                throw new ReportingException("A captured recipient was changed. Review recipients and confirm notices manually or create a new batch.", 409);
-            if (string.IsNullOrWhiteSpace(report.Email) || report.Warnings.Any(x => x.Contains("library access")))
-            {
-                throw new ReportingException("Every captured recipient needs an email and confirmed library access.");
-            }
             var deliveryId = Identity.For(batch.Id, batch.Revision.ToString(), recipient);
-            if (await _store.ReadAsync<ReportDelivery>(deliveryId, ct).ConfigureAwait(false) is not null)
+            var previous = outbox[recipient].ToArray();
+            var reason = NoticeRecipientSafety.ExclusionReason(recipient, recipientEvidence);
+            if (reason != NoticeExclusionReason.None)
             {
+                if (reason == NoticeExclusionReason.MissingEmail && NoticeRecipientSafety.RequiresReview(batch with { NoticeExclusions = [] }, recipient, recipientEvidence))
+                {
+                    throw new ReportingException("A captured recipient’s identity or access changed. Review that obligation before excluding a missing email.", 409);
+                }
+                if (reason == NoticeExclusionReason.SystemIdentity)
+                {
+                    excludedSystem++;
+                }
+                else
+                {
+                    excludedMissingEmail++;
+                }
+                if (previous.Length == 1 && previous[0].Status == DeliveryStatus.Excluded && ledger.Any(entry => entry.PersonId == recipient))
+                {
+                    continue;
+                }
+                if (previous.Length > 1 || previous.Any(delivery => delivery.Id != deliveryId ||
+                    delivery.Status is not (DeliveryStatus.Queued or DeliveryStatus.Failed) || delivery.SmtpAttemptCount != 0 ||
+                    delivery.SmtpAttemptedAt is not null || delivery.SentAt is not null))
+                {
+                    throw new ReportingException("A recipient cannot be excluded because prior sending was attempted or cannot be ruled out. Review the existing delivery; it was not changed.", 409);
+                }
+                var at = clock.GetUtcNow();
+                var excluded = (previous.SingleOrDefault() ?? new ReportDelivery
+                {
+                    Id = deliveryId,
+                    BatchId = batch.Id,
+                    BatchRevision = batch.Revision,
+                    PersonId = recipient,
+                    CreatedAt = at,
+                    SmtpAttemptCount = 0
+                }) with
+                {
+                    Status = DeliveryStatus.Excluded,
+                    ExclusionReason = reason,
+                    ExcludedAt = at,
+                    Error = reason == NoticeExclusionReason.SystemIdentity
+                        ? "Excluded before SMTP: this captured profile is a provider system identity."
+                        : "Excluded before SMTP: this captured recipient has no usable email address."
+                };
+                ledger.Add(new(recipient, reason, batch.Revision, deliveryId, at));
+                pendingExclusions.Add(deliveryId, excluded);
+                changes.Add(ModelJson.Change(excluded));
+                changes.Add(ModelJson.Change(new AuditEntry
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    At = at,
+                    Actor = actor,
+                    Action = "notice.recipient.excluded",
+                    Detail = JsonSerializer.Serialize(new { BatchId = batch.Id, batch.Revision, PersonId = recipient, ProfileName = people[recipient].Name, Reason = reason, DeliveryId = deliveryId, SmtpAttempts = 0 }, ModelJson.Options)
+                }));
                 continue;
             }
+            if (ledger.Any(entry => entry.PersonId == recipient))
+            {
+                throw new ReportingException("A previously excluded recipient is now eligible or changed. Review the captured obligation and prepare a new notice revision.", 409);
+            }
+            var report = reports.SingleOrDefault(report => report.PersonId == recipient) ??
+                throw new ReportingException("A captured recipient was changed. Review recipients before sending.", 409);
+            ValidateReport(report);
+            if (PersonEmail.Normalize(report.Email) is null || report.Warnings.Any(warning => warning.Contains("library access", StringComparison.Ordinal)))
+            {
+                throw new ReportingException("Every human recipient needs a usable email and verified selected library access.", 409);
+            }
+            if (previous.Length > 0)
+            {
+                alreadyPrepared++;
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
+            {
+                throw new ReportingException("Configure SMTP before sending notices. HTML and CSV exports are also available.");
+            }
+            var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
             PublicNoticeIssue? issue = null;
             if (report.Requested.Length + report.Other.Length > _runtime.EmailItemLimit)
             {
+                _ = PublicNoticeService.ApplicationRoot(applicationUrl);
                 issue = _notices.Issue(batch, people[recipient], report);
                 changes.Add(ModelJson.Change(issue.Grant));
                 changes.AddRange(issue.Items.Select(ModelJson.Change));
             }
-            var link = issue is null ? null : PublicNoticeService.Link(applicationUrl, issue.Token);
-            var email = NoticeEmail.Create(report, _runtime.EmailItemLimit, link);
+            var email = NoticeEmail.Create(report, _runtime.EmailItemLimit, issue is null ? null : PublicNoticeService.Link(applicationUrl, issue.Token));
             var html = await _renderer.RenderEmailAsync(email, applicationUrl, ct).ConfigureAwait(false);
             var delivery = new ReportDelivery
             {
@@ -258,24 +321,56 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 BatchId = batch.Id,
                 BatchRevision = batch.Revision,
                 PersonId = recipient,
-                Recipient = report.Email,
+                Recipient = report.Email!,
                 Subject = "Planned library cleanup · " + batch.Name,
                 NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token)),
                 PublicNoticeGrantId = issue?.Grant.Id,
                 LibraryAccessRequirements = report.Requested.Concat(report.Other).Select(item => item.AuthorizedLibraryIds).Where(ids => ids.Length > 0).ToArray(),
                 NoticePreferenceFingerprint = NoticeTokens.Preferences(people[recipient]),
                 CreatedAt = clock.GetUtcNow(),
-                Status = DeliveryStatus.Queued
+                Status = DeliveryStatus.Queued,
+                SmtpAttemptCount = 0
             };
-            deliveries.Add(delivery);
+            queued.Add(delivery);
             changes.Add(ModelJson.Change(delivery));
         }
+        var reviewedBatch = batch with { NoticeExclusions = ledger.ToArray() };
+        var verifiedPeople = await NoticeRecipientSafety.EnsureAsync(_store, reviewedBatch, ct, clock.GetUtcNow(), pendingExclusions).ConfigureAwait(false);
+        if (queued.Any(delivery => !verifiedPeople.TryGetValue(delivery.PersonId, out var person) ||
+            !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person))))
+        {
+            throw new ReportingException("A recipient’s privacy preferences changed during preparation. Reopen the notice plan before sending.", 409);
+        }
+        var result = new NoticeQueueResult(queued.Count, excludedSystem, excludedMissingEmail, alreadyPrepared,
+            excludedSystem + excludedMissingEmail == batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal).Count());
+        if (changes.Count == 0)
+        {
+            return result;
+        }
+        if (pendingExclusions.Count > 0)
+        {
+            changes.Add(ModelJson.Change(reviewedBatch));
+        }
+        changes.Add(ModelJson.Change(new AuditEntry
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            At = clock.GetUtcNow(),
+            Actor = actor,
+            Action = "reports.queued",
+            Detail = JsonSerializer.Serialize(new { BatchId = batch.Id, batch.Revision, result.Queued, result.ExcludedSystem, result.ExcludedMissingEmail, result.AlreadyPrepared, result.ReviewRequired }, ModelJson.Options)
+        }));
         using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
         {
             await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
+            var current = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
+            if (current.Status != BatchStatus.Notices || current.Revision != batch.Revision || current.NoticesStartedAt != batch.NoticesStartedAt ||
+                !current.NoticeRecipientIds.SequenceEqual(batch.NoticeRecipientIds))
+            {
+                throw new ReportingException("The captured notice revision changed. Reopen the plan before sending.", 409);
+            }
             await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         }
-        await _cleanup.AuditAsync(actor, "reports.queued", id + ": " + deliveries.Count, ct).ConfigureAwait(false);
+        return result;
     }
 
     /// <summary>Submits explicitly queued notices once and retains uncertain outcomes without automatic retries.</summary>
@@ -286,7 +381,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         var verifiedBatches = new HashSet<string>();
-        Dictionary<string, Person>? recipientPeople = null;
+        NoticeRecipientEvidence? recipientPeople = null;
         foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Queued))
         {
             using (await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false))
@@ -307,7 +402,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
                     continue;
                 }
-                if (recipientPeople.TryGetValue(delivery.PersonId, out var currentRecipient) &&
+                if (recipientPeople.People.TryGetValue(delivery.PersonId, out var currentRecipient) &&
                     (!LibraryAccessRules.RequirementsAvailable(currentRecipient, delivery.LibraryAccessRequirements, clock.GetUtcNow()) ||
                     !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(currentRecipient))))
                 {
@@ -328,6 +423,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     }
                     verifiedBatches.Add(batch.Id);
                 }
+                delivery.SmtpAttemptCount = (delivery.SmtpAttemptCount ?? 0) + 1;
+                delivery.SmtpAttemptedAt ??= clock.GetUtcNow();
                 delivery.Status = DeliveryStatus.Sending;
                 await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
             }
@@ -358,11 +455,14 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             delivery.SentAt = clock.GetUtcNow();
             await _store.WriteAsync(delivery, CancellationToken.None).ConfigureAwait(false);
         }
-        var accepted = (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Accepted).ToArray();
+        var outcomes = await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false);
+        var accepted = outcomes.Where(delivery => delivery.Status == DeliveryStatus.Accepted).ToArray();
         foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status == BatchStatus.Notices && x.NoticesCompletedAt is null && x.NoticeRecipientIds.Length > 0))
         {
             if (!await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) &&
-                batch.NoticeRecipientIds.All(p => accepted.Any(d => d.BatchId == batch.Id && d.BatchRevision == batch.Revision && d.PersonId == p)))
+                accepted.Any(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision && batch.NoticeRecipientIds.Contains(delivery.PersonId)) &&
+                batch.NoticeRecipientIds.All(person => outcomes.Any(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision && delivery.PersonId == person &&
+                    (delivery.Status == DeliveryStatus.Accepted || delivery.Status == DeliveryStatus.Excluded && batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == person)))))
             {
                 recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
                 if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch)))
@@ -403,35 +503,17 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             throw new ReportingException("The recipient changed. Review People and deliver the correct notice externally or create a new plan.", 409);
         }
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         ValidateReport(report);
         var changes = new List<StoredChange>();
-        if (delivery.PublicNoticeGrantId is not null)
+        if (delivery.NoticeContentCiphertext.Length == 0)
         {
-            var original = _notices.ReadMail(delivery.NoticeContentCiphertext);
-            if (original.Token is null || await _notices.AccessAsync(original.Token, ct).ConfigureAwait(false) is null)
-            {
-                throw new ReportingException("The private notice changed. Review the recipient and prepare a new notice revision before resending.", 409);
-            }
+            throw new ReportingException("The original prepared message is unavailable. Review the recipient and prepare a new notice revision before resending.", 409);
         }
-        else
+        var original = _notices.ReadMail(delivery.NoticeContentCiphertext);
+        if (delivery.PublicNoticeGrantId is not null &&
+            (original.Token is null || await _notices.AccessAsync(original.Token, ct).ConfigureAwait(false) is null))
         {
-            PublicNoticeIssue? issue = null;
-            var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
-            if (report.Requested.Length + report.Other.Length > _runtime.EmailItemLimit)
-            {
-                _ = PublicNoticeService.ApplicationRoot(applicationUrl);
-                var person = await _store.ReadAsync<Person>(delivery.PersonId, ct).ConfigureAwait(false)
-                    ?? throw new ReportingException("The recipient changed. Review People before resending.", 409);
-                issue = _notices.Issue(batch, person, report);
-                changes.Add(ModelJson.Change(issue.Grant));
-                changes.AddRange(issue.Items.Select(ModelJson.Change));
-            }
-            var email = NoticeEmail.Create(report, _runtime.EmailItemLimit, issue is null ? null : PublicNoticeService.Link(applicationUrl, issue.Token));
-            var html = await _renderer.RenderEmailAsync(email, applicationUrl, ct).ConfigureAwait(false);
-            delivery.Html = "";
-            delivery.NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token));
-            delivery.PublicNoticeGrantId = issue?.Grant.Id;
+            throw new ReportingException("The private notice changed. Review the recipient and prepare a new notice revision before resending.", 409);
         }
         using var claim = await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false);
         await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);

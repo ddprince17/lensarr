@@ -14,7 +14,7 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
     public async Task ProcessAsync(CancellationToken ct)
     {
         using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
-        Dictionary<string, Person>? recipientPeople = null;
+        NoticeRecipientEvidence? recipientPeople = null;
         foreach (var batch in await store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false))
         {
             using var claim = await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false);
