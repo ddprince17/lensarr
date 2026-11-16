@@ -10,7 +10,52 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class ProviderLibraryAccessTests
 {
+    [TestMethod]
+    public void PlexPolicyDiagnosticIdentifiesMissingAndConflictingFieldsWithoutRetainingValues()
+    {
+        var share = XElement.Parse("""<SharedServer allLibraries="0" filterAll="" filterMovies="" filterTelevision="" filterMusic=""><Section key="movies" shared="1"/></SharedServer>""");
+        var user = XElement.Parse("""<User id="7"/>""");
+        var missing = PlexLibraryAccess.Read(share, user, "server");
+        Assert.AreEqual(LibraryAccessStatus.Unknown, missing.Status);
+        Assert.AreEqual(LibraryAccessDiagnosticCode.MissingFields, missing.Diagnostic!.Code);
+        CollectionAssert.AreEqual(new[] { "filterPhotos" }, missing.Diagnostic.Fields);
+        share.SetAttributeValue("filterPhotos", "");
+        user.SetAttributeValue("allLibraries", "1");
+        var conflict = PlexLibraryAccess.Read(share, user, "server");
+        Assert.AreEqual(LibraryAccessDiagnosticCode.ConflictingValue, conflict.Diagnostic!.Code);
+        CollectionAssert.AreEqual(new[] { "allLibraries" }, conflict.Diagnostic.Fields);
+        user.SetAttributeValue("allLibraries", null);
+        user.SetAttributeValue("filterMovies", "private-provider-value");
+        var restriction = PlexLibraryAccess.Read(share, user, "server");
+        Assert.AreEqual(LibraryAccessReason.ContentRestricted, restriction.Reason);
+        Assert.AreEqual(LibraryAccessDiagnosticCode.ContentRestriction, restriction.Diagnostic!.Code);
+        Assert.IsFalse(JsonSerializer.Serialize(restriction).Contains("private-provider-value", StringComparison.Ordinal));
+    }
+
     private const string Policy = """{"IsDisabled":false,"EnableMediaPlayback":true,"EnableAllFolders":true,"EnabledFolders":[],"BlockedTags":[],"AllowedTags":[],"BlockUnratedItems":[],"AccessSchedules":[],"BlockedMediaFolders":[],"EnableAllDevices":true,"EnableRemoteAccess":true}""";
+
+    [TestMethod]
+    public async Task SuccessfulPlexSyncCanReportAnAccountSpecificCatalogMismatchWithoutInventingAccess()
+    {
+        using var handler = new ResponseHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/users" => """<MediaContainer><User id="42" title="Friend"/></MediaContainer>""",
+            "/api/home/users" => "<MediaContainer/>",
+            "/api/servers/pms/shared_servers" => """<MediaContainer><SharedServer userID="42" allLibraries="0" filterAll="" filterMovies="" filterTelevision="" filterMusic="" filterPhotos=""><Section key="movies" shared="1"/><Section key="unsupported" shared="1"/></SharedServer></MediaContainer>""",
+            _ => PlexImportPayloads.Read(request)
+        });
+        using var client = new HttpClient(handler);
+        var connector = new PlexConnector(new PlatformHttp(client, new PlainSecrets()), new PlexUserDirectoryClient(client, new PlainSecrets()),
+            NullLogger<PlexConnector>.Instance, FakeExceptionDiagnostics.Instance);
+        var snapshot = await connector.ReadAsync(new Connection { Id = "plex", BaseUrl = "http://local.test", SecretCiphertext = "synthetic", PlexAccountSecretCiphertext = "synthetic-owner" }, null, default);
+        Assert.IsTrue(snapshot.LibraryAccessComplete);
+        var evidence = snapshot.LibraryAccess.Single(access => access.ExternalId == "42");
+        Assert.AreEqual(LibraryAccessStatus.Unknown, evidence.Status);
+        Assert.AreEqual("plexCatalog", evidence.Diagnostic!.Stage);
+        Assert.AreEqual(LibraryAccessDiagnosticCode.SectionsOutsideCatalog, evidence.Diagnostic.Code);
+        CollectionAssert.AreEqual(new[] { "Section.key" }, evidence.Diagnostic.Fields);
+        Assert.IsFalse(evidence.LibraryIds.Contains("unsupported"));
+    }
 
     [TestMethod]
     public void JellyfinAllFoldersIncludesEmptyCatalogLibrariesWithoutNameMatching()

@@ -395,6 +395,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                     {
                         Status = LibraryAccessStatus.Unknown,
                         Reason = LibraryAccessReason.Unavailable,
+                        Diagnostic = new("permissionRefresh", LibraryAccessDiagnosticCode.ProviderUnavailable, []),
                         ObservedAt = permissionTime,
                         LastVerifiedStatus = unavailable.LastVerifiedStatus ?? unavailable.Status,
                         LastVerifiedReason = unavailable.LastVerifiedReason ?? unavailable.Reason

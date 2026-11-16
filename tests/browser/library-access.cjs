@@ -301,6 +301,8 @@ const {
       .click();
     dialog = page.getByRole("dialog");
     await expect(dialog.getByText(/Home Plex.*unknown/i)).toBeVisible();
+    await expect(dialog.getByText(/The connection sync succeeded; account permission verification is a separate result/)).toBeVisible();
+    await expect(dialog.getByText(/Plex returned conflicting policy views.*Policy fields: allLibraries/)).toBeVisible();
     await expect(dialog.getByText("Verified access is retained. Some media-server permissions still need verification.", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("Family Jellyfin (Jellyfin)", { exact: true }),
@@ -348,6 +350,19 @@ const {
     expect(retained.libraryIds).toHaveLength(2);
     expect(retained.mode).toBe('automatic');
     await page.unroute('**/api/v1/people/person/library-access');
+    const reportStarted = Date.now();
+    await page.goto(`${origin}/#reports`);
+    const recipient = page.locator('.report-select').filter({ hasText: 'Unknown Viewer' });
+    await expect(recipient).toContainText(/0 related items\s*·\s*1 other/);
+    await recipient.click();
+    await expect(page.getByText('Shared feature', { exact: true })).toBeVisible();
+    const reportPaintMs = Date.now() - reportStarted;
+    expect(reportPaintMs).toBeLessThan(1000);
+    const unchangedPlans = await (await context.request.get(`${origin}/api/v1/cleanup/batches?pageSize=100`)).json();
+    const unchangedPlan = unchangedPlans.items.find(plan => plan.id === 'shared-impact-plan');
+    expect(unchangedPlan.status).toBe('notices');
+    expect(unchangedPlan.targets[0].sourceItemIds).toEqual(['notice-plex']);
+    expect(unchangedPlan.targets[0].libraryIds).toEqual(['plex:movies']);
     expect(errors).toEqual([]);
     console.log(
       JSON.stringify({
@@ -355,6 +370,7 @@ const {
         repeatNavigationMs,
         timings,
         mobileTimings,
+        reportPaintMs,
         serverSerialization: "not separately exposed in this fixture",
         conditions:
           "Release Kestrel, small synthetic catalog, normal Identity, no debugger",

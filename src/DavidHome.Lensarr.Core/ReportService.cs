@@ -40,10 +40,13 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
     /// <param name="now">Optional authoritative read-time freshness clock.</param>
     /// <param name="unverifiedIdentities">Shared failed identity checks for this snapshot, or null to verify locally.</param>
+    /// <param name="sharedImpacts">Shared notice-only physical-impact proofs, or null to calculate for this bounded snapshot.</param>
     /// <returns>Exactly two title sections with request context and missing-evidence warnings.</returns>
-    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot, IReadOnlySet<string>? unverifiedIdentities = null, DateTimeOffset? now = null)
+    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot, IReadOnlySet<string>? unverifiedIdentities = null, DateTimeOffset? now = null,
+        IReadOnlyDictionary<string, string[]>? sharedImpacts = null)
     {
         unverifiedIdentities ??= UnverifiedIdentities(batch, snapshot);
+        sharedImpacts ??= SharedImpacts(batch, snapshot);
         var userMap = AnalyticsService.UserPersonMap(snapshot);
         var enabledSeerr = snapshot.Connections.Where(x => x.Enabled && x.Kind == ProviderKind.Seerr).Select(x => x.Id).ToHashSet();
         var requests = snapshot.Requests.Where(x => enabledSeerr.Contains(x.ConnectionId) &&
@@ -78,7 +81,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                         root.ConnectionId == source.ConnectionId && root.ExternalId == source.SeriesExternalId && root.LibraryId == source.LibraryId));
                 libraries = libraries.Intersect(selectedSources.Select(source => source.ConnectionId + ":" + source.LibraryId));
             }
-            var authorizedLibraries = libraries.Where(library => LibraryAccessRules.Allows(person, library, now ?? DateTimeOffset.UtcNow)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var authorizedLibraries = libraries.Concat(sharedImpacts.GetValueOrDefault(target.ItemKey) ?? [])
+                .Where(library => LibraryAccessRules.Allows(person, library, now ?? DateTimeOffset.UtcNow)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (authorizedLibraries.Length == 0)
             {
                 inaccessible++;
@@ -164,9 +168,26 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     private RecipientReport[] BuildPreviews(CleanupBatch batch, LibrarySnapshot snapshot)
     {
         var unverified = UnverifiedIdentities(batch, snapshot);
+        var impacts = SharedImpacts(batch, snapshot);
         return [.. SystemIdentityProfiles.Classify(snapshot.Connections, snapshot.Users, snapshot.People).Values
             .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled)
-            .Select(person => Build(batch, person, snapshot, unverified, clock.GetUtcNow()))];
+            .Select(person => Build(batch, person, snapshot, unverified, clock.GetUtcNow(), impacts))];
+    }
+
+    /// <summary>Calculates bounded frozen physical-impact proofs once for all recipients in a report page or batch.</summary>
+    public static IReadOnlyDictionary<string, string[]> SharedImpacts(CleanupBatch batch, LibrarySnapshot snapshot)
+    {
+        var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
+        {
+            var key = target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey);
+            var title = snapshot.Titles.SingleOrDefault(title => title.Key == key || title.Aliases.Contains(key));
+            if (title is not null)
+            {
+                result[target.ItemKey] = NoticeAssetImpact.Libraries(target, title, snapshot);
+            }
+        }
+        return result;
     }
 
     /// <summary>Queues one stable delivery per captured notice-plan revision and captured recipient.</summary>

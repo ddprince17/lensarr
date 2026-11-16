@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { ControllerView } from './controller-view';
 import type { PeopleController } from '../controllers/people-controller';
+import type { LibraryAccessSource } from '../models/library-access-source';
 import type { AccessLibrary } from '../models/access-library';
 
 /** Edits Lensarr's library visibility without changing provider permissions. */
@@ -31,6 +32,45 @@ export class LibraryAccessPicker extends ControllerView<PeopleController> {
       sonarr: 'Sonarr',
     };
     return labels[value] ?? 'Other provider';
+  }
+  private diagnostic(source: LibraryAccessSource) {
+    if (source.status !== 'unknown' && !source.diagnostic) return nothing;
+    const explanations: Record<string, string> = {
+      pendingInvitation:
+        'The Plex server invitation is pending. Accept the invitation before verifying access.',
+      missingPolicy:
+        'Plex did not return this account’s policy. Review the account’s server share in Plex.',
+      missingFields:
+        'The permission response omitted required policy fields. Review this account’s server sharing policy in Plex; retrying alone may return the same incomplete policy.',
+      invalidValue:
+        'Plex returned an unsupported policy value. Review the sharing policy and server compatibility.',
+      conflictingValue:
+        'Plex returned conflicting policy views for this account. Review its server share and managed-profile settings before verifying access.',
+      serverMismatch:
+        'The permission response did not match the verified server. Review this connection’s owner-account and server binding.',
+      contentRestriction:
+        'This account has content restrictions that Lensarr cannot express as whole-library access. Those restrictions remain enforced.',
+      unsupportedManagedPolicy:
+        'This managed profile did not provide complete restriction evidence. Whole-library access cannot be assumed.',
+      invalidSection:
+        'A shared section lacked a valid library key or explicit access flag. Review the server share and compatibility.',
+      missingSections:
+        'The selected-library share returned no section evidence. Review which server libraries are shared with this account.',
+      sectionsOutsideCatalog:
+        'The share includes sections outside Lensarr’s supported movie/TV catalog. Review this account’s shared libraries in Plex; no access was assumed for unmatched sections.',
+      missingDirectoryAccount:
+        'The server share could not be bound to an account in the owner’s directory. Review the owner sign-in and this account’s share.',
+      providerUnavailable:
+        'The account permission refresh failed. Review the connection’s recorded sync failure before verifying access.',
+    };
+    const detail = source.diagnostic;
+    return html`<p class="field-help">
+      ${source.syncFailed ? 'The connection’s latest sync failed.' : source.syncSucceeded ? 'The connection sync succeeded; account permission verification is a separate result.' : 'No successful connection sync is recorded.'}
+      ${source.lastSuccessfulSync ? ` Last successful sync: ${new Date(source.lastSuccessfulSync).toLocaleString()}.` : ''}
+      ${detail ? explanations[detail.code] : 'No detailed policy reason was recorded for this observation. Review the upstream account’s sharing permissions.'}
+      ${detail?.fields.length ? ` Policy fields: ${detail.fields.join(', ')}.` : ''}
+      ${source.observedAt ? ` Observed ${new Date(source.observedAt).toLocaleString()}.` : ''}
+    </p>`;
   }
   private toggle(library: AccessLibrary, checked: boolean): void {
     const c = this.controller;
@@ -92,7 +132,15 @@ export class LibraryAccessPicker extends ControllerView<PeopleController> {
               <p class="field-help">
                 ${c.accessDirty && c.accessMode === 'automatic' ? 'Save to refresh synced access.' : access.status === 'unknown' ? 'No verified library access is available yet. Review the permission sources or choose libraries manually.' : access.status === 'denied' ? 'No libraries are currently available.' : access.sources.some((source) => source.status === 'unknown') ? 'Verified access is retained. Some media-server permissions still need verification.' : 'Library access is verified.'}
               </p>
-              ${access.sources.map((source) => html`<p class="field-help">${source.connectionName} (${this.providerLabel(source.provider)}) · ${source.accountName}: ${source.status === 'notApplicable' ? 'Does not provide library permissions' : `${source.status}${source.reason && source.reason !== 'none' ? ` (${this.reason(source.reason)})` : ''}`}${source.verifiedAt ? ` · verified ${new Date(source.verifiedAt).toLocaleString()}` : ''}</p>`)}
+              ${access.sources.map(
+                (source) =>
+                  html`<p class="field-help">
+                      ${source.connectionName} (${this.providerLabel(source.provider)}) ·
+                      ${source.accountName}:
+                      ${source.status === 'notApplicable' ? 'Does not provide library permissions' : `${source.status}${source.reason && source.reason !== 'none' ? ` (${this.reason(source.reason)})` : ''}`}${source.verifiedAt ? ` · verified ${new Date(source.verifiedAt).toLocaleString()}` : ''}
+                    </p>
+                    ${this.diagnostic(source)}`,
+              )}
               ${
                 access.legacyAllLibraries && !c.accessDirty
                   ? html`<p>All libraries (legacy manual setting)</p>

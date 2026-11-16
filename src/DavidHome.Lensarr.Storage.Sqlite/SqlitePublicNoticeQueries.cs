@@ -79,8 +79,10 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         var inventory = await ReportingReports.InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
         var unverified = ReportService.UnverifiedIdentities(batch, inventory);
         var entitled = ReportService.Build(batch, access.Person, inventory, unverified);
-        var keys = entitled.Requested.Concat(entitled.Other).Select(item => item.ItemKey).ToHashSet(StringComparer.Ordinal);
-        return new PublicNoticeRead(access, rows, matches, hasMore, unverified.Count == 0 && rows.All(row => keys.Contains(row.Item.ItemKey)))
+        var currentItems = entitled.Requested.Concat(entitled.Other).ToDictionary(item => item.ItemKey, StringComparer.Ordinal);
+        return new PublicNoticeRead(access, rows, matches, hasMore, unverified.Count == 0 && rows.All(row =>
+            currentItems.TryGetValue(row.Item.ItemKey, out var current) && (row.Target.NoticeAssetFingerprint.Length == 0 ||
+                row.Item.AuthorizedLibraryIds.Intersect(current.AuthorizedLibraryIds, StringComparer.Ordinal).Any())))
         {
             FilterTotal = filterTotal
         };

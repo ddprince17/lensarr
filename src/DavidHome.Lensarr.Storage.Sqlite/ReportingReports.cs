@@ -47,7 +47,8 @@ internal static class ReportingReports
             """, ct, ("$people", personKeys), ("$titles", resolvedTitleKeys)).ConfigureAwait(false);
         var snapshot = inventory with { Users = accounts, People = people.Items, Requests = requests };
         var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
-        return new([.. people.Items.Select(person => ReportService.Build(batch, person, snapshot, unverified))], people.HasMore, people.NextCursor, request.PageSize);
+        var impacts = ReportService.SharedImpacts(batch, snapshot);
+        return new([.. people.Items.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], people.HasMore, people.NextCursor, request.PageSize);
     }
     internal static async Task<bool> IdentitiesVerifiedAsync(string connectionString, string batchId, CancellationToken ct)
     {
@@ -71,14 +72,12 @@ internal static class ReportingReports
             SELECT json FROM reporting_titles WHERE id IN (SELECT value FROM json_each($keys))
               OR id IN (SELECT title FROM reporting_items WHERE id IN (SELECT value FROM json_each($sources)))
             """, ct, ("$keys", titleKeys), ("$sources", sourceKeys)).ConfigureAwait(false);
-        var aliasMovieKeys = JsonSerializer.Serialize(titles.Where(title => title.Kind == MediaKind.Movie &&
-            batch.Targets.Any(target => title.Aliases.Contains(target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey)) &&
-                (target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey)) != title.Key)).Select(title => title.Key));
+        var movieKeys = JsonSerializer.Serialize(titles.Where(title => title.Kind == MediaKind.Movie).Select(title => title.Key));
         var sources = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
             """
             SELECT json FROM documents WHERE type='SourceItem' AND id IN (SELECT value FROM json_each($sources)
               UNION SELECT id FROM reporting_items WHERE title IN (SELECT value FROM json_each($titles)))
-            """, ct, ("$sources", sourceKeys), ("$titles", aliasMovieKeys)).ConfigureAwait(false);
+            """, ct, ("$sources", sourceKeys), ("$titles", movieKeys)).ConfigureAwait(false);
         var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction, "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);
         return new LibrarySnapshot(connections, sources, titles, [], [], [], [], [], [], []);
     }

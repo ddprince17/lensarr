@@ -51,7 +51,14 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
             Position = position,
             Requested = entry.Requested,
             Item = entry.Item,
-            Target = targets[entry.Item.ItemKey] with { Actions = [], AssetKeys = [], DeletedSourceItemIds = [] }
+            Target = targets[entry.Item.ItemKey] with
+            {
+                Actions = [],
+                NoticeAssetFingerprint = targets[entry.Item.ItemKey].AssetKeys.Length > 0
+                    ? NoticeAssetImpact.Fingerprint(targets[entry.Item.ItemKey].AssetKeys) : "",
+                AssetKeys = [],
+                DeletedSourceItemIds = []
+            }
         }).ToArray();
         return new PublicNoticeIssue(grant, items, token);
     }

@@ -145,7 +145,13 @@ public sealed class LibraryAccessService(IReportingStore store, ILibraryAccessQu
             status = LibraryAccessStatus.Unknown;
             reason = LibraryAccessReason.Stale;
         }
-        return new(connection.Id, connection.Name, connection.Kind, account.Name, status, reason, evidence?.ObservedAt, evidence?.VerifiedAt);
+        return new(connection.Id, connection.Name, connection.Kind, account.Name, status, reason, evidence?.ObservedAt, evidence?.VerifiedAt)
+        {
+            Diagnostic = evidence?.Diagnostic,
+            SyncSucceeded = connection.Error is null && connection.LastSuccessfulSync is not null,
+            SyncFailed = connection.Error is not null,
+            LastSuccessfulSync = connection.LastSuccessfulSync
+        };
     }
 
     private LibraryAccessChoice Choice(LibraryAccessContext context, string key)
