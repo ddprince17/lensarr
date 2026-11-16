@@ -40,9 +40,7 @@ export class PersonDuplicateReview extends ControllerView<PeopleDuplicatesContro
                   >${profile.providers.map(titleCase).join(', ') || 'No linked platforms'}</span
                 >
                 <span class="field-help"
-                  >${profile.libraryAccessConfirmed ? 'Library access reviewed' : 'Library access not reviewed'}
-                  ·
-                  ${profile.reportEnabled ? 'Removal notices enabled' : 'Removal notices disabled'}</span
+                  >${profile.reportEnabled ? 'Removal notices enabled' : 'Removal notices disabled'}</span
                 >
               </span>
             </label>`,

@@ -98,13 +98,16 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
                 Title = row.Text("title")
             };
         }).ToList();
-        await EnrichUsersAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
+        var permissions = new List<AccountLibraryAccess>();
+        var directoryComplete = await EnrichUsersAsync(c, probe, users, permissions, warnings, ct).ConfigureAwait(false);
         var watchTime = await ReadWatchTimeAsync(c, probe.ServerIdentity, users, warnings, ct).ConfigureAwait(false);
         return new ConnectorSnapshot
         {
             Probe = probe,
             Items = items,
             Users = [.. users.Values],
+            LibraryAccess = permissions,
+            LibraryAccessComplete = directoryComplete,
             Events = events,
             WatchTime = watchTime,
             CatalogComplete = true,
@@ -140,22 +143,34 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         }
     }
 
-    private async Task EnrichUsersAsync(Connection c, string serverIdentity, Dictionary<string, ExternalUser> users, List<string> warnings, CancellationToken ct)
+    private async Task<bool> EnrichUsersAsync(Connection c, ProbeResult probe, Dictionary<string, ExternalUser> users, List<AccountLibraryAccess> permissions, List<string> warnings, CancellationToken ct)
     {
         PlexUserDirectory directory;
         try
         {
-            directory = await _directory.ReadAsync(c, serverIdentity, ct).ConfigureAwait(false);
+            directory = await _directory.ReadAsync(c, probe.ServerIdentity, ct).ConfigureAwait(false);
         }
         catch (ReportingException exception)
         {
             _logger.LogWarning(_diagnostics.Sanitize(exception, c), "Plex account identities could not be refreshed for connection {ConnectionId}.", c.Id);
             // Cloud directory enrichment is optional; a PMS catalog/history import remains useful without it.
             warnings.Add("Plex account names and emails could not be refreshed. Sign in with the server owner's account in Settings and check access to plex.tv. Managed or removed profiles may have no email.");
-            return;
+            return false;
         }
         void Add(string localId, PlexDirectoryUser identity)
         {
+            var evidence = identity.LibraryAccess ?? new AccountLibraryAccess { ServerIdentity = probe.ServerIdentity };
+            var ids = evidence.LibraryIds.Contains("*") ? probe.Libraries.Select(library => library.Id).ToArray() : evidence.LibraryIds;
+            var known = probe.Libraries.Select(library => library.Id).ToHashSet(StringComparer.Ordinal);
+            permissions.Add(evidence with
+            {
+                Id = Id(c.Id, localId),
+                ConnectionId = c.Id,
+                ExternalId = localId,
+                LibraryIds = ids.Where(known.Contains).ToArray(),
+                Status = ids.Any(id => !known.Contains(id)) ? LibraryAccessStatus.Unknown : evidence.Status,
+                Reason = ids.Any(id => !known.Contains(id)) ? LibraryAccessReason.IncompletePolicy : evidence.Reason
+            });
             users[localId] = new ExternalUser
             {
                 Id = Id(c.Id, localId),
@@ -176,6 +191,21 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             Add(identity.Id, identity);
         }
+        var observed = permissions.Select(access => access.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var user in users.Values.Where(user => !observed.Contains(user.Id)))
+        {
+            var stillShared = directory.ServerUserIds.Contains(user.ExternalId);
+            permissions.Add(new AccountLibraryAccess
+            {
+                Id = user.Id,
+                ConnectionId = c.Id,
+                ExternalId = user.ExternalId,
+                ServerIdentity = probe.ServerIdentity,
+                Status = stillShared ? LibraryAccessStatus.Unknown : LibraryAccessStatus.Denied,
+                Reason = stillShared ? LibraryAccessReason.IncompletePolicy : LibraryAccessReason.NoLibraries
+            });
+        }
+        return true;
     }
 
     private async Task<JsonElement[]> PagedAsync(Connection c, string path, CancellationToken ct, SourceItem? membership = null)

@@ -208,7 +208,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
             The ${batch.noticeDays}-day wait starts after every required notice is accepted, or
             external delivery is explicitly confirmed.
           </p>
-          ${!batch.noticeRecipientIds.length ? html`<p>No recipients were captured. Review report preferences and confirmed library access in <a href="#people">People</a>, or deliver notices externally and confirm them.</p>` : nothing}
+          ${!batch.noticeRecipientIds.length ? html`<p>No recipients were captured. Review report preferences and library access in <a href="#people">People</a>, or deliver notices externally and confirm them.</p>` : nothing}
           ${!this.controller.state.summary?.smtpConfigured ? html`<p>Email is not configured. <a href="#settings">Configure email in Settings</a>, or export notices and send them yourself.</p>` : nothing}
           ${batch.noticeFailed || batch.noticeUncertain ? html`<p>Review failed or unconfirmed deliveries in Notices. Accepted notices will not be resent automatically.</p>` : nothing}`;
       case 'waiting':

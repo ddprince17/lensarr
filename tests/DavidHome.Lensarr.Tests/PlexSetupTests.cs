@@ -256,7 +256,7 @@ public sealed class PlexSetupTests
     private static ConnectionInput Input(string setupId) => new(ProviderKind.Plex, null, "https://local.test:32400", null, true, null, [], [], null, false, false, false,
         PlexSetupId: setupId, PlexServerId: "test-server");
     private static ConnectionsController Controller(TestFixture fixture, PlexSetupService setup, string owner = "admin-id") =>
-        new(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), setup)
+        new(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), setup, fixture.LibraryAccess)
         {
             ControllerContext = new ControllerContext
             {

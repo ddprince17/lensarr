@@ -88,7 +88,7 @@ internal sealed class ReportingChanges
         if (change.Type == nameof(Person) && old is not null && updated is not null &&
             old.RootElement.EnumerateObject().Select(property => property.Name)
                 .Union(updated.RootElement.EnumerateObject().Select(property => property.Name))
-                .Where(name => name is not "libraryAccessConfirmed" and not "reportEnabled")
+                .Where(name => name is not "libraryAccessConfirmed" and not "reportEnabled" and not "allowedLibraryIds" and not "libraryAccess" and not "libraryGrants" and not "libraryAccessInvalidatedAt" and not "nameOverridden" and not "emailOverridden")
                 .All(name => !Changed(name)))
         {
             PersonIds.Add(change.Id);

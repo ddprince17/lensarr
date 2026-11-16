@@ -13,6 +13,8 @@ public record ReportItem(
     long? EstimatedBytes,
     string? RequestContext)
 {
+    /// <summary>Alternative connection-qualified libraries authorizing this frozen item.</summary>
+    public string[] AuthorizedLibraryIds { get; init; } = [];
     /// <summary>The exact frozen members, without inferring newly discovered episodes.</summary>
     public string[] EpisodeLabels { get; init; } = [];
     /// <summary>The frozen request evidence; section membership remains the report’s explicit Requested/Other split.</summary>

@@ -21,6 +21,10 @@ public static class NoticeLinkLifetime
         {
             return false;
         }
+        if (!LibraryAccessRules.RequirementsAvailable(access.Person, grant.LibraryAccessRequirements, now))
+        {
+            return false;
+        }
         if (access.NoticesCompletedAt is null)
         {
             return access.Status == BatchStatus.Notices && access.DeleteAfter is null && access.CapturedDeadline is null;

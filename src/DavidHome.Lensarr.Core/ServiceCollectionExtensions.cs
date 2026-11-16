@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CleanupLifecycleService>();
         services.AddScoped<ReportService>();
         services.AddScoped<PersonAccountService>();
+        services.AddScoped<LibraryAccessService>();
         services.AddScoped<PersonPreferenceService>();
         services.AddScoped<PersonDuplicateService>();
         return services;

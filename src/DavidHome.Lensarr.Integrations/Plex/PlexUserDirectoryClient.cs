@@ -62,6 +62,7 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         var ownerId = owner.Id.ToString(CultureInfo.InvariantCulture);
         var identity = new PlexDirectoryUser(ownerId, Name(ownerId, owner.FriendlyName, owner.Title, owner.Username), Email(owner.Email), false, owner.Thumb);
         var users = new Dictionary<string, PlexDirectoryUser> { [ownerId] = identity };
+        var permissionUsers = new Dictionary<string, XElement>(StringComparer.Ordinal);
         foreach (var path in new[] { "api/users", "api/home/users" })
         {
             var document = await ReadXmlAsync(connection, path, token, ct).ConfigureAwait(false);
@@ -71,6 +72,11 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
                 if (string.IsNullOrWhiteSpace(id) || id == ownerId)
                 {
                     continue;
+                }
+                // Prefer the unrestricted directory policy only when both views agree.
+                if (!permissionUsers.ContainsKey(id) || row.Attributes().Any(attribute => attribute.Name.LocalName.StartsWith("filter", StringComparison.Ordinal) && attribute.Value.Length > 0))
+                {
+                    permissionUsers[id] = row;
                 }
                 var previous = users.GetValueOrDefault(id);
                 users[id] = new PlexDirectoryUser(id,
@@ -83,6 +89,38 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         var shares = await ReadXmlAsync(connection, "api/servers/" + Uri.EscapeDataString(serverIdentity) + "/shared_servers", token, ct).ConfigureAwait(false);
         var ids = shares.Descendants().Where(element => element.Name.LocalName == "SharedServer")
             .Select(element => element.Attribute("userID")?.Value).Where(id => !string.IsNullOrWhiteSpace(id)).Cast<string>().ToHashSet(StringComparer.Ordinal);
+        foreach (var share in shares.Descendants().Where(element => element.Name.LocalName == "SharedServer"))
+        {
+            var userId = share.Attribute("userID")?.Value;
+            if (userId is not null && users.TryGetValue(userId, out var user))
+            {
+                users[userId] = user with { LibraryAccess = PlexLibraryAccess.Read(share, permissionUsers.GetValueOrDefault(userId), serverIdentity) };
+            }
+        }
+        foreach (var user in users.Values.Where(user => user.Id != ownerId && !user.IsManaged && !ids.Contains(user.Id)).ToArray())
+        {
+            // Retaining a friend identity does not retain a revoked share on this owned server.
+            users[user.Id] = user with
+            {
+                LibraryAccess = new AccountLibraryAccess
+                {
+                    ServerIdentity = serverIdentity,
+                    Status = LibraryAccessStatus.Denied,
+                    Reason = LibraryAccessReason.NoLibraries
+                }
+            };
+        }
+        identity = identity with
+        {
+            LibraryAccess = new AccountLibraryAccess
+            {
+                ServerIdentity = serverIdentity,
+                Status = LibraryAccessStatus.Verified,
+                Reason = LibraryAccessReason.None,
+                LibraryIds = ["*"]
+            }
+        };
+        users[ownerId] = identity;
         return new PlexUserDirectory(identity, users, ids);
     }
 

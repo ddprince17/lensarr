@@ -351,7 +351,7 @@ public sealed class WatchTimeEstimationTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        var controller = new ConnectionsController(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup)
+        var controller = new ConnectionsController(fixture.Gate, fixture.Store, new ReportingRuntime(false), fixture.Cleanup, fixture.Sync, new PlainSecrets(), fixture.PlexSetup, new LibraryAccessService(fixture.Store, new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath), fixture.Clock, new(false), fixture.Gate))
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };

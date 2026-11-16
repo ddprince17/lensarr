@@ -155,7 +155,7 @@ public sealed class PeopleBrowsingTests
 
     private static PeopleController Controller(TestFixture fixture, string role = "admin") =>
         new(fixture.Gate, fixture.Store, fixture.CurrentPerson,
-            fixture.Cleanup, fixture.Queries, fixture.Duplicates, new PersonPreferenceService(fixture.Store, fixture.Gate))
+            fixture.Cleanup, fixture.Queries, fixture.Duplicates, new PersonPreferenceService(fixture.Store, fixture.Gate), new LibraryAccessService(fixture.Store, new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath), fixture.Clock, new(false), fixture.Gate))
         {
             ControllerContext = new ControllerContext
             {

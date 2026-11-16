@@ -15,6 +15,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="queries">Indexed bounded reporting queries.</param>
+/// <param name="libraryAccess">Current permission views and reviewed typed access mutations.</param>
 /// <param name="preferences">Atomic reviewed person preferences.</param>
 /// <param name="duplicates">Reviewed profile merges and retained aliases.</param>
 [ApiVersion("1.0")]
@@ -24,7 +25,7 @@ public sealed class PeopleController(
     IReportingStore store,
     CurrentPersonService accounts,
     CleanupService cleanup,
-    IReportingQueries queries, PersonDuplicateService duplicates, PersonPreferenceService preferences) : ReportingControllerBase
+    IReportingQueries queries, PersonDuplicateService duplicates, PersonPreferenceService preferences, LibraryAccessService libraryAccess) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -88,6 +89,18 @@ public sealed class PeopleController(
         });
     }
 
+    /// <summary>Reads current local permission sources and the complete bounded saved selection.</summary>
+    [HttpGet("{id}/library-access")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> LibraryAccessAsync(string id, CancellationToken ct) => Ok(await libraryAccess.ReadAsync(id, ct));
+
+    /// <summary>Searches known local libraries without calling a provider.</summary>
+    [HttpGet("libraries")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> LibrariesAsync([FromQuery] string? personId, [FromQuery] string? search,
+        [FromQuery] string? cursor, CancellationToken ct, [FromQuery] int pageSize = 50) =>
+        Ok(await libraryAccess.CatalogAsync(personId, search, cursor, pageSize, ct));
+
     /// <summary>Updates reviewed person details and report entitlements.</summary>
     /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
     /// <param name="input">The validated request body supplied by the caller.</param>
@@ -101,22 +114,8 @@ public sealed class PeopleController(
         {
             throw new ReportingException("Provide a name and a valid-length email address.");
         }
-        using var lease = await _gate.EnterAsync(ct);
-        var store = _store;
-        var person = await store.ReadAsync<Person>(id, ct) ?? throw new ReportingException("Person not found.", 404);
-        if (person.IsSystemIdentity)
-        {
-            throw new ReportingException("Person not found.", 404);
-        }
-        person.Name = input.Name.Trim();
-        person.Email = string.IsNullOrWhiteSpace(input.Email) ? null : input.Email.Trim();
-        person.NameOverridden = true;
-        person.EmailOverridden = true;
-        person.AllowedLibraryIds = [.. input.AllowedLibraryIds.Distinct()];
-        person.ReportEnabled = input.ReportEnabled;
-        person.LibraryAccessConfirmed = input.LibraryAccessConfirmed;
-        await store.WriteAsync(person, ct);
-        await _cleanup.AuditAsync(Actor, "person.updated", person.Name, ct);
+        await libraryAccess.SaveAsync(id, input.Name, input.Email, input.ReportEnabled, input.LibraryAccess,
+            input.AllowedLibraryIds, input.LibraryAccessConfirmed, Actor, ct);
         return Ok();
     }
 
@@ -128,7 +127,7 @@ public sealed class PeopleController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> BulkUpdateAsync([FromBody] BulkPeopleInput input, CancellationToken ct)
     {
-        var result = await preferences.UpdateAsync(input.Ids, input.LibraryAccessConfirmed, input.ReportEnabled, Actor, ct);
+        var result = await preferences.UpdateAsync(input.Ids, input.LibraryAccessConfirmed, input.ReportEnabled, Actor, ct, input.AccessAction);
         return Ok(new { changed = result.Changed, unchanged = result.Unchanged });
     }
 

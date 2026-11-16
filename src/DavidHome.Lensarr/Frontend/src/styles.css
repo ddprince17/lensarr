@@ -3162,3 +3162,61 @@ sync-activity {
     font-size: 24px;
   }
 }
+
+.library-access {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-width: 0;
+}
+.library-access h3 {
+  margin: 0 0 8px;
+}
+.library-access p {
+  overflow-wrap: anywhere;
+}
+.library-access-selected {
+  margin: 10px 0;
+}
+.library-access-group {
+  min-width: 0;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.library-access-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.library-access-selected .tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.library-access-selected button {
+  margin-left: 4px;
+}
+.library-access fieldset {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+}
+.library-access legend {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.library-access .check-label {
+  overflow-wrap: anywhere;
+}
+.library-access nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-access :focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}

@@ -38,9 +38,10 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <param name="batch">The active or previewed cleanup plan.</param>
     /// <param name="person">The reviewed canonical recipient and confirmed library entitlements.</param>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
+    /// <param name="now">Optional authoritative read-time freshness clock.</param>
     /// <param name="unverifiedIdentities">Shared failed identity checks for this snapshot, or null to verify locally.</param>
     /// <returns>Exactly two title sections with request context and missing-evidence warnings.</returns>
-    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot, IReadOnlySet<string>? unverifiedIdentities = null)
+    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot, IReadOnlySet<string>? unverifiedIdentities = null, DateTimeOffset? now = null)
     {
         unverifiedIdentities ??= UnverifiedIdentities(batch, snapshot);
         var userMap = AnalyticsService.UserPersonMap(snapshot);
@@ -77,8 +78,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                         root.ConnectionId == source.ConnectionId && root.ExternalId == source.SeriesExternalId && root.LibraryId == source.LibraryId));
                 libraries = libraries.Intersect(selectedSources.Select(source => source.ConnectionId + ":" + source.LibraryId));
             }
-            if (!person.LibraryAccessConfirmed || !libraries.Any(library =>
-                person.AllowedLibraryIds.Contains("*") || person.AllowedLibraryIds.Contains(library)))
+            var authorizedLibraries = libraries.Where(library => LibraryAccessRules.Allows(person, library, now ?? DateTimeOffset.UtcNow)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (authorizedLibraries.Length == 0)
             {
                 inaccessible++;
                 continue;
@@ -117,6 +118,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             }
             var report = new ReportItem(target.ItemKey, target.Title, target.Reason, target.EstimatedBytes, context)
             {
+                AuthorizedLibraryIds = authorizedLibraries,
                 EpisodeLabels = target.EpisodeLabels,
                 ScopeKind = target.ScopeKind,
                 Relationship = relationship
@@ -137,7 +139,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         if (!person.LibraryAccessConfirmed)
         {
-            warnings.Add("An administrator must confirm this person's library access before exporting or sending their report.");
+            warnings.Add("Review this person's library access: synced permissions are unavailable or no libraries are selected.");
         }
         if (enabledSeerr.Count > 0 && !requestMatchingKnown)
         {
@@ -159,12 +161,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         return BuildPreviews(batch, snapshot);
     }
 
-    private static RecipientReport[] BuildPreviews(CleanupBatch batch, LibrarySnapshot snapshot)
+    private RecipientReport[] BuildPreviews(CleanupBatch batch, LibrarySnapshot snapshot)
     {
         var unverified = UnverifiedIdentities(batch, snapshot);
         return [.. SystemIdentityProfiles.Classify(snapshot.Connections, snapshot.Users, snapshot.People).Values
             .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled)
-            .Select(person => Build(batch, person, snapshot, unverified))];
+            .Select(person => Build(batch, person, snapshot, unverified, clock.GetUtcNow()))];
     }
 
     /// <summary>Queues one stable delivery per captured notice-plan revision and captured recipient.</summary>
@@ -188,7 +190,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var reports = BuildPreviews(batch, snapshot);
         var people = snapshot.People.ToDictionary(person => person.Id, StringComparer.Ordinal);
-        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct).ConfigureAwait(false);
+        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
         if (batch.NoticeRecipientIds.Length == 0)
         {
             throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
@@ -239,6 +241,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 Subject = "Planned library cleanup · " + batch.Name,
                 NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token)),
                 PublicNoticeGrantId = issue?.Grant.Id,
+                LibraryAccessRequirements = report.Requested.Concat(report.Other).Select(item => item.AuthorizedLibraryIds).Where(ids => ids.Length > 0).ToArray(),
                 NoticePreferenceFingerprint = NoticeTokens.Preferences(people[recipient]),
                 CreatedAt = clock.GetUtcNow(),
                 Status = DeliveryStatus.Queued
@@ -281,6 +284,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     delivery.Status = DeliveryStatus.Failed;
                     delivery.Error = "The captured recipient was a provider system identity. Prepare a new notice revision; no email was sent.";
                     await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+                    continue;
+                }
+                if (recipientPeople.TryGetValue(delivery.PersonId, out var currentRecipient) &&
+                    (!LibraryAccessRules.RequirementsAvailable(currentRecipient, delivery.LibraryAccessRequirements, clock.GetUtcNow()) ||
+                    !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(currentRecipient))))
+                {
                     continue;
                 }
                 if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
@@ -335,7 +344,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 batch.NoticeRecipientIds.All(p => accepted.Any(d => d.BatchId == batch.Id && d.BatchRevision == batch.Revision && d.PersonId == p)))
             {
                 recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
-                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch)))
                 {
                     continue;
                 }

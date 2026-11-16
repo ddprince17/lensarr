@@ -6,8 +6,9 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Reviews whole-profile identity changes without copying report consent or library permissions.</summary>
 /// <param name="store">Transactional profile, account, decision and audit persistence.</param>
 /// <param name="gate">Serialization with imports and explicit account adjustments.</param>
+/// <param name="runtime">Configured permission freshness.</param>
 /// <param name="clock">The authoritative clock for captured identity invalidation.</param>
-public sealed class PersonDuplicateService(IReportingStore store, OperationGate gate, TimeProvider? clock = null)
+public sealed class PersonDuplicateService(IReportingStore store, OperationGate gate, TimeProvider? clock = null, ReportingRuntime? runtime = null)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -47,6 +48,8 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
         }
         people[source.Id] = source with { MergedIntoId = target.Id };
         SystemIdentityProfiles.Reclassify(connections, current.Values, people, changes, clock?.GetUtcNow());
+        await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? DateTimeOffset.UtcNow,
+            TimeSpan.FromHours(runtime?.PermissionFreshnessHours ?? 24), ct).ConfigureAwait(false);
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 

@@ -26,6 +26,10 @@ public sealed class ReportingOptions : IValidatableObject
     [Range(1, 3650)]
     public int SyncHistoryRetentionDays { get; set; } = 30;
 
+    /// <summary>Automatic permission freshness in hours; Reporting__PermissionFreshnessHours, default 24, permitted 1–720.</summary>
+    [Range(1, 720)]
+    public int PermissionFreshnessHours { get; set; } = 24;
+
     /// <summary>Total planned items displayed per email; Reporting__EmailItemLimit overrides the default ten.</summary>
     [Range(1, 100, ErrorMessage = "Reporting:EmailItemLimit must be between 1 and 100.")]
     public int EmailItemLimit { get; set; } = 10;
