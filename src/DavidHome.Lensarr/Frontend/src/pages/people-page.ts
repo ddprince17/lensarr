@@ -29,21 +29,23 @@ export class PeoplePage extends ControllerView<PeopleController> {
                 />
                 Select people on this page</label
               >
-              ${
-                this.controller.selected.size
-                  ? html`<span
-                        >${this.controller.selected.size} selected
-                        (${this.controller.selected.size - listing.items.filter((p) => this.controller.selected.has(p.id)).length}
-                        not on this page)</span
-                      >
-                      <button class="button small" @click=${() => void this.controller.openBulk()}>
-                        Edit selected
-                      </button>
-                      <button class="button small" @click=${() => this.controller.clearSelection()}>
-                        Clear
-                      </button>`
-                  : ''
-              }
+              <div
+                class="person-selection-extra"
+                ?inert=${!this.controller.selected.size}
+                aria-hidden=${!this.controller.selected.size}
+              >
+                <span class="person-selection-count"
+                  >${this.controller.selected.size || 24} selected
+                  (${this.controller.selected.size ? this.controller.selected.size - listing.items.filter((p) => this.controller.selected.has(p.id)).length : 0}
+                  not on this page)</span
+                >
+                <button class="button small" @click=${() => void this.controller.openBulk()}>
+                  Edit selected
+                </button>
+                <button class="button small" @click=${() => this.controller.clearSelection()}>
+                  Clear
+                </button>
+              </div>
             </div>`
           : ''
       }

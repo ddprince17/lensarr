@@ -4,7 +4,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
-    const peopleCount = Number(process.env.LENSARR_PEOPLE_COUNT || 5000), target = Number('9'.repeat(String(peopleCount).length - 1));
+    const peopleCount = Number(process.env.LENSARR_PEOPLE_COUNT || 5000); let target = Number('9'.repeat(String(peopleCount).length - 1));
     const origin = process.env.LENSARR_TEST_URL, errors = [], measurements = [], payloads = [], apiResponses = [], duplicateRequests = [];
     page.on('response', async response => {
       if (response.url().includes('/api/')) apiResponses.push({ path: new URL(response.url()).pathname, status: response.status() });
@@ -48,6 +48,48 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       await measure('activity ' + value, () => filter.selectOption(value), async () => { await response; await expect(page.locator('people-page [aria-busy="true"]')).toHaveCount(0); await expect(cards).toHaveCount(24); });
     }
     const pageSelect = page.getByRole('checkbox', { name: 'Select people on this page', exact: true });
+    const geometry = async () => page.evaluate(() => {
+      const toolbar = document.querySelector('.person-selection-actions');
+      const grid = document.querySelector('.people-results');
+      const row = toolbar.getBoundingClientRect();
+      const result = grid.getBoundingClientRect();
+      const centers = [...toolbar.querySelectorAll('.person-selection-extra > *')].map(element => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; });
+      const label = toolbar.querySelector('.person-selection-control').getBoundingClientRect(); const count = toolbar.querySelector('.person-selection-count'); const style = getComputedStyle(count); return { height: row.height, gridOffset: result.top - row.top, scrollY: window.scrollY, centers, labelCenter: label.top + label.height / 2, fontSize: style.fontSize, lineHeight: style.lineHeight, numerals: style.fontVariantNumeric };
+    });
+    const stable = (before, after, label) => {
+      expect(Math.abs(before.height - after.height), label + ' toolbar').toBeLessThanOrEqual(1);
+      expect(Math.abs(before.gridOffset - after.gridOffset), label + ' grid').toBeLessThanOrEqual(1);
+    };
+    const baseline = await page.addStyleTag({ content: '.person-selection-extra { display: contents !important; } .person-selection-extra[inert] { display: none !important; } .person-selection-count { font-size: inherit !important; line-height: normal !important; } .person-selection-control { margin-bottom: 7px !important; }' });
+    const oldEmpty = await geometry();
+    await cards.first().getByRole('checkbox').check();
+    const oldOne = await geometry();
+    expect(Math.abs(oldOne.gridOffset - oldEmpty.gridOffset)).toBeGreaterThan(1);
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await baseline.evaluate(element => element.remove());
+    const layouts = [];
+    for (const width of [1440, 320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const empty = await geometry();
+      const inaccessible = await page.locator('.person-selection-extra button').first().evaluate(button => { button.focus(); return document.activeElement !== button; });
+      expect(inaccessible).toBe(true);
+      const firstCheckbox = cards.first().getByRole('checkbox'); await firstCheckbox.focus(); await firstCheckbox.press('Space');
+      await expect(firstCheckbox).toBeChecked(); await expect(firstCheckbox).toBeFocused();
+      const one = await geometry(); stable(empty, one, `${width} first selection`);
+      await pageSelect.check();
+      await expect(page.locator('.person-selection-count')).toContainText('24 selected');
+      const all = await geometry(); stable(empty, all, `${width} page selection`);
+      expect(Math.max(...all.centers) - Math.min(...all.centers)).toBeLessThanOrEqual(1);
+      if (width === 1440) expect(Math.abs(all.labelCenter - all.centers[0])).toBeLessThanOrEqual(1);
+      expect(all.fontSize).toBe('13px'); expect(all.lineHeight).toBe('18.2px'); expect(all.numerals).toContain('tabular-nums');
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+      const cleared = await geometry(); stable(empty, cleared, `${width} clear`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      layouts.push({ width, empty, one, all, cleared });
+    }
+    console.log(JSON.stringify({ baseline: { empty: oldEmpty, one: oldOne }, layouts }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await cards.first().getByRole('checkbox').check();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await pageSelect.check();
@@ -59,6 +101,10 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
       await expect(cards).toHaveCount(24);
     });
     await cards.first().getByRole('checkbox').check();
+    const selectedIds = await page.evaluate(() => [...document.querySelector('lensarr-app').people.selected.keys()]);
+    expect(selectedIds).toHaveLength(25);
+    target = await page.evaluate(({ ids, count }) => Array.from({ length: count - Math.ceil(count / 10) }, (_, index) => Math.ceil(count / 10) + index).find(index => !ids.includes('person-' + index)), { ids: selectedIds, count: peopleCount });
+    expect(target).toBeDefined();
     const searchResponse = page.waitForResponse(r => r.url().includes('/people/browse?') && new URL(r.url()).searchParams.get('search') === 'Viewer ' + target);
     await measure('search', () => page.getByLabel('Search people', { exact: true }).fill('Viewer ' + target), async () => {
       await searchResponse; await expect(cards).toHaveCount(1);
