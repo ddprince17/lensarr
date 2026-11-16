@@ -97,6 +97,19 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
                 users[userId] = user with { LibraryAccess = PlexLibraryAccess.Read(share, permissionUsers.GetValueOrDefault(userId), serverIdentity) };
             }
         }
+        foreach (var user in users.Values.Where(user => user.Id != ownerId && !user.IsManaged && !ids.Contains(user.Id)).ToArray())
+        {
+            // Retaining a friend identity does not retain a revoked share on this owned server.
+            users[user.Id] = user with
+            {
+                LibraryAccess = new AccountLibraryAccess
+                {
+                    ServerIdentity = serverIdentity,
+                    Status = LibraryAccessStatus.Denied,
+                    Reason = LibraryAccessReason.NoLibraries
+                }
+            };
+        }
         identity = identity with
         {
             LibraryAccess = new AccountLibraryAccess

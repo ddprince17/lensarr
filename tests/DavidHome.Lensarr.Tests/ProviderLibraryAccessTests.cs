@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml.Linq;
+using DavidHome.Lensarr.Integrations;
 using DavidHome.Lensarr.Integrations.Jellyfin;
 using DavidHome.Lensarr.Integrations.Plex;
 using DavidHome.Lensarr.Models;
@@ -73,6 +74,28 @@ public sealed class ProviderLibraryAccessTests
         CollectionAssert.AreEqual(new[] { "*" }, PlexLibraryAccess.Read(share, user, "server").LibraryIds);
         user.SetAttributeValue("filterMovies", "contentRating=G");
         Assert.AreEqual(LibraryAccessReason.ContentRestricted, PlexLibraryAccess.Read(share, user, "server").Reason);
+    }
+
+    [TestMethod]
+    public async Task PlexFriendRetainedWithoutServerShareIsDeniedManagedIncompletePolicyRemainsUnknown()
+    {
+        using var handler = new ResponseHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v2/user" => "{\"id\":42,\"username\":\"Owner\"}",
+            "/api/v2/resources" => "[{\"name\":\"Owned PMS\",\"owned\":true,\"clientIdentifier\":\"server\",\"provides\":\"server\",\"connections\":[]}]",
+            "/api/users" => "<MediaContainer><User id=\"7\" title=\"Friend\"/><User id=\"8\" title=\"Managed\" restricted=\"1\"/></MediaContainer>",
+            _ => "<MediaContainer/>"
+        });
+        using var client = new HttpClient(handler);
+        var directory = await new PlexUserDirectoryClient(client, new PlainSecrets()).ReadAsync(new Connection
+        {
+            Id = "plex",
+            SecretCiphertext = "synthetic-owner-token"
+        }, "server", default);
+        Assert.AreEqual(LibraryAccessStatus.Denied, directory.Users["7"].LibraryAccess!.Status);
+        Assert.IsNull(directory.Users["8"].LibraryAccess);
+        Assert.AreEqual(LibraryAccessStatus.Verified, directory.Owner.LibraryAccess!.Status);
+        Assert.AreEqual(5, handler.Paths.Count, "Permission parsing must not introduce per-user requests.");
     }
 
     private static AccountLibraryAccess ReadJellyfin(string policy)

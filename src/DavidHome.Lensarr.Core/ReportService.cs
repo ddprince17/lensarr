@@ -78,7 +78,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                         root.ConnectionId == source.ConnectionId && root.ExternalId == source.SeriesExternalId && root.LibraryId == source.LibraryId));
                 libraries = libraries.Intersect(selectedSources.Select(source => source.ConnectionId + ":" + source.LibraryId));
             }
-            var authorizedLibraries = libraries.Where(library => LibraryAccessRules.Allows(person, library, now ?? DateTimeOffset.UtcNow)).ToArray();
+            var authorizedLibraries = libraries.Where(library => LibraryAccessRules.Allows(person, library, now ?? DateTimeOffset.UtcNow)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (authorizedLibraries.Length == 0)
             {
                 inaccessible++;
@@ -139,7 +139,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         if (!person.LibraryAccessConfirmed)
         {
-            warnings.Add("An administrator must confirm this person's library access before exporting or sending their report.");
+            warnings.Add("Review this person's library access: synced permissions are unavailable or no libraries are selected.");
         }
         if (enabledSeerr.Count > 0 && !requestMatchingKnown)
         {

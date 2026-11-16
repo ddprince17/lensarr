@@ -50,7 +50,7 @@ public sealed class RemovalNoticeProjectionTests
         await fixture.Store.WriteAsync(person);
         var unconfirmed = (await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest())).Items.Single();
         Assert.AreEqual(0, unconfirmed.Requested.Length + unconfirmed.Other.Length);
-        Assert.IsTrue(unconfirmed.Warnings.Any(warning => warning.Contains("confirm", StringComparison.Ordinal)));
+        Assert.IsTrue(unconfirmed.Warnings.Any(warning => warning.Contains("synced permissions are unavailable", StringComparison.Ordinal)));
         person.LibraryAccessConfirmed = true;
         await fixture.Store.WriteAsync(person);
         batch.Targets[0].ItemKey = "unknown";

@@ -191,6 +191,20 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             Add(identity.Id, identity);
         }
+        var observed = permissions.Select(access => access.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var user in users.Values.Where(user => !observed.Contains(user.Id)))
+        {
+            var stillShared = directory.ServerUserIds.Contains(user.ExternalId);
+            permissions.Add(new AccountLibraryAccess
+            {
+                Id = user.Id,
+                ConnectionId = c.Id,
+                ExternalId = user.ExternalId,
+                ServerIdentity = probe.ServerIdentity,
+                Status = stillShared ? LibraryAccessStatus.Unknown : LibraryAccessStatus.Denied,
+                Reason = stillShared ? LibraryAccessReason.IncompletePolicy : LibraryAccessReason.NoLibraries
+            });
+        }
         return true;
     }
 
