@@ -5,6 +5,7 @@ import { checkbox } from '../templates/checkbox';
 import { field } from '../templates/field';
 
 import '../components/person-accounts';
+import '../components/library-access-picker';
 export class PersonForm extends ControllerView<PeopleController> {
   render() {
     const p = this.controller.state.formPerson!;
@@ -33,29 +34,24 @@ export class PersonForm extends ControllerView<PeopleController> {
             'email',
           )}
         </div>
-        ${field(
-          'Allowed library IDs',
-          p.allowedLibraryIds.join(', '),
-          (v) => {
-            p.allowedLibraryIds = v
-              .split(',')
-              .map((x) => x.trim())
-              .filter(Boolean);
-          },
-          'text',
-          'Use connection:library IDs. An administrator can explicitly use * for all libraries.',
-        )}${checkbox('Library access has been confirmed', p.libraryAccessConfirmed, (v) => {
-          p.libraryAccessConfirmed = v;
-          this.workspace.requestUpdate();
-        })}${checkbox('Include this person in removal notices', p.reportEnabled, (v) => {
+        <library-access-picker
+          .controller=${this.controller}
+          .revision=${this.revision}
+        ></library-access-picker>
+        ${checkbox('Include this person in removal notices', p.reportEnabled, (v) => {
           p.reportEnabled = v;
           this.workspace.requestUpdate();
         })}
         <div class="notice">
-          Only confirmed libraries appear in personalized notices. Confirm platform account links
-          before categorizing Seerr requests.
+          Library access controls notice visibility in Lensarr; it does not change Plex or Jellyfin
+          permissions. Confirm platform account links before categorizing Seerr requests.
         </div>
-        <button class="button primary" ?disabled=${this.workspace.busy}>Save profile</button>
+        <button
+          class="button primary"
+          ?disabled=${this.workspace.busy || this.controller.accessLoading || Boolean(this.controller.accessError)}
+        >
+          Save profile
+        </button>
       </form>
       <person-accounts
         .controller=${this.controller}

@@ -11,6 +11,8 @@ import { FeatureController } from './feature-controller';
 import { PeopleDuplicatesController } from './people-duplicates-controller';
 
 import type { Person } from '../models/person';
+import type { LibraryAccess } from '../models/library-access';
+import type { AccessLibrary } from '../models/access-library';
 import { api } from '../services/api-client';
 export class PeopleController extends FeatureController<PeopleState> {
   readonly accountListing: PagedListing<LinkableAccount>;
@@ -18,9 +20,18 @@ export class PeopleController extends FeatureController<PeopleState> {
   readonly activityListing: PagedListing<PersonWatchActivity>;
   readonly duplicates: PeopleDuplicatesController;
   selected = new Map<string, string>();
-  bulkAccess = '';
+  bulkAccess: '' | 'useSyncedAccess' | 'noLibraries' = '';
   bulkNotices = '';
   private activityEpoch = 0;
+  private accessEpoch = 0;
+  access: LibraryAccess | null = null;
+  accessLoading = false;
+  accessError = '';
+  accessDirty = false;
+  accessMode: 'automatic' | 'manual' = 'automatic';
+  selectedLibraries = new Map<string, AccessLibrary>();
+  selectedLibraryIds = new Set<string>();
+  readonly libraryListing: PagedListing<AccessLibrary>;
 
   selectPerson(person: Person, selected: boolean): void {
     if (selected) this.selected.set(person.id, person.name);
@@ -42,7 +53,7 @@ export class PeopleController extends FeatureController<PeopleState> {
   async applyBulk(): Promise<void> {
     const result = await api<{ changed: number; unchanged: number }>('/people/bulk', 'PATCH', {
       ids: [...this.selected.keys()],
-      libraryAccessConfirmed: this.bulkAccess === '' ? null : this.bulkAccess === 'true',
+      accessAction: this.bulkAccess || null,
       reportEnabled: this.bulkNotices === '' ? null : this.bulkNotices === 'true',
     });
     await this.loadResults();
@@ -70,6 +81,10 @@ export class PeopleController extends FeatureController<PeopleState> {
       accountsLoading: false,
       accountsError: '',
     });
+    this.libraryListing = new PagedListing(workspace, (query, signal) =>
+      api<CursorPage<AccessLibrary>>(`/people/libraries?${query}`, 'GET', undefined, signal),
+    );
+    this.libraryListing.state.pageSize = 12;
     this.accountListing = new PagedListing(
       workspace,
       (query, signal) =>
@@ -114,6 +129,8 @@ export class PeopleController extends FeatureController<PeopleState> {
     this.cancelBrowse();
     this.cancelActivity();
     this.cancelAccountDirectory();
+    ++this.accessEpoch;
+    this.libraryListing.cancel();
     this.duplicates.listing.cancel();
   }
   cancelBrowse(): void {
@@ -155,7 +172,42 @@ export class PeopleController extends FeatureController<PeopleState> {
   }
   async managePerson(person: Person): Promise<void> {
     this.state.formPerson = structuredClone(person);
+    this.access = null;
+    this.accessDirty = false;
+    this.accessError = '';
+    this.selectedLibraries.clear();
+    this.selectedLibraryIds.clear();
+    this.libraryListing.reset();
+    const epoch = ++this.accessEpoch;
+    this.accessLoading = true;
     await this.workspace.openModal('person');
+    if (epoch !== this.accessEpoch || this.workspace.modal !== 'person') {
+      if (epoch === this.accessEpoch) this.accessLoading = false;
+      return;
+    }
+    try {
+      const catalog = this.libraryListing.load(
+        new URLSearchParams({ personId: person.id, search: '' }),
+      );
+      const access = await api<LibraryAccess>(
+        `/people/${encodeURIComponent(person.id)}/library-access`,
+      );
+      if (epoch !== this.accessEpoch || this.workspace.modal !== 'person') return;
+      this.access = access;
+      this.accessMode = access.mode;
+      this.selectedLibraryIds = new Set(access.libraryIds);
+      for (const library of access.libraries) {
+        if (access.libraryIds.includes(library.id)) this.selectedLibraries.set(library.id, library);
+      }
+      await catalog;
+    } catch (error) {
+      if (epoch === this.accessEpoch)
+        this.accessError =
+          error instanceof Error ? error.message : 'Library access could not be loaded.';
+    } finally {
+      if (epoch === this.accessEpoch) this.accessLoading = false;
+      this.workspace.requestUpdate();
+    }
   }
   async showActivity(person: Person): Promise<void> {
     this.cancelActivity();
@@ -196,7 +248,19 @@ export class PeopleController extends FeatureController<PeopleState> {
   }
 
   async saveProfile(p: Person): Promise<void> {
-    await api(`/people/${p.id}`, 'PUT', p);
+    const { allowedLibraryIds: _ids, libraryAccessConfirmed: _confirmed, ...profile } = p;
+    await api(`/people/${encodeURIComponent(p.id)}`, 'PUT', {
+      ...profile,
+      ...(this.accessDirty && this.access
+        ? {
+            libraryAccess: {
+              mode: this.accessMode,
+              libraryIds: this.accessMode === 'manual' ? [...this.selectedLibraryIds] : [],
+              revision: this.access.revision,
+            },
+          }
+        : {}),
+    });
     this.workspace.modal = null;
     await this.workspace.loadPage();
   }

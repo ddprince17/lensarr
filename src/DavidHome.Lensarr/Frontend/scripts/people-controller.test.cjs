@@ -256,7 +256,7 @@ test('bulk selection persists across pages and retains choices after a failed re
   await assert.rejects(people.applyBulk());
   assert.deepEqual(sent, {
     ids: ['one', 'two'],
-    libraryAccessConfirmed: null,
+    accessAction: null,
     reportEnabled: false,
   });
   assert.equal(people.selected.size, 2);
@@ -267,7 +267,7 @@ test('bulk selection persists across pages and retains choices after a failed re
 test('bulk choices reset on open, send independent fields and report server counts', async (context) => {
   const people = controller();
   people.selectPerson({ id: 'one', name: 'One' }, true);
-  people.bulkAccess = 'true';
+  people.bulkAccess = 'useSyncedAccess';
   people.bulkNotices = 'false';
   await people.openBulk();
   assert.equal(people.bulkAccess, '');
@@ -282,11 +282,11 @@ test('bulk choices reset on open, send independent fields and report server coun
     }
     return response(result('one', false));
   });
-  people.bulkAccess = 'false';
+  people.bulkAccess = 'noLibraries';
   await people.applyBulk();
   assert.deepEqual(payloads[0], {
     ids: ['one'],
-    libraryAccessConfirmed: false,
+    accessAction: 'noLibraries',
     reportEnabled: null,
   });
   assert.deepEqual(notices, ['0 changed, 1 unchanged.']);
@@ -307,4 +307,122 @@ test('loading People never requests optional duplicate matching', async (context
   assert.deepEqual(paths, ['/api/v1/people/browse']);
   assert.equal(people.duplicates.state.checked, false);
   assert.equal(people.duplicates.state.open, false);
+});
+
+test('access draft preserves manual selections and sends revision only after explicit edits', async (context) => {
+  const people = controller();
+  const calls = [];
+  people.workspace.loadPage = async () => {};
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, options });
+    if (options.method === 'PUT') return response({});
+    if (url.includes('/library-access'))
+      return response({
+        revision: 'rev1',
+        mode: 'manual',
+        status: 'unknown',
+        libraryIds: ['plex:1'],
+        legacyAllLibraries: false,
+        reviewRequired: true,
+        libraries: [
+          {
+            id: 'plex:1',
+            name: 'Movies',
+            connectionId: 'plex',
+            connectionName: 'Home',
+            provider: 'plex',
+            selectable: true,
+            disabledReason: null,
+          },
+        ],
+        sources: [],
+      });
+    return response({ items: [], hasMore: false, nextCursor: null, pageSize: 12 });
+  });
+  const person = {
+    id: 'p',
+    name: 'Viewer',
+    allowedLibraryIds: ['old'],
+    libraryAccessConfirmed: true,
+    reportEnabled: false,
+  };
+  await people.managePerson(person);
+  assert.equal(people.selectedLibraryIds.has('plex:1'), true);
+  await people.saveProfile(person);
+  let payload = JSON.parse(calls.find((call) => call.options.method === 'PUT').options.body);
+  assert.equal('libraryAccess' in payload, false);
+  assert.equal('allowedLibraryIds' in payload, false);
+  people.accessDirty = true;
+  people.accessMode = 'manual';
+  people.selectedLibraryIds.clear();
+  await people.saveProfile(person);
+  payload = JSON.parse(calls.filter((call) => call.options.method === 'PUT').at(-1).options.body);
+  assert.deepEqual(payload.libraryAccess, { mode: 'manual', libraryIds: [], revision: 'rev1' });
+});
+
+test('late access responses cannot replace the newly opened person draft', async (context) => {
+  const people = controller();
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', (url) => {
+    if (url.includes('/library-access'))
+      return new Promise((resolve) => requests.push({ url, resolve }));
+    return Promise.resolve(response({ items: [], hasMore: false, nextCursor: null, pageSize: 12 }));
+  });
+  const first = people.managePerson({ id: 'first', name: 'First' });
+  await flush();
+  const second = people.managePerson({ id: 'second', name: 'Second' });
+  await flush();
+  const access = (revision) => ({
+    revision,
+    mode: 'automatic',
+    status: 'unknown',
+    libraryIds: [],
+    libraries: [],
+    sources: [],
+    legacyAllLibraries: false,
+    reviewRequired: false,
+    selectionEditable: true,
+    selectedCount: 0,
+  });
+  requests[1].resolve(response(access('new')));
+  await second;
+  requests[0].resolve(response(access('old')));
+  await first;
+  assert.equal(people.access.revision, 'new');
+  assert.equal(people.state.formPerson.id, 'second');
+  assert.equal(people.accessLoading, false);
+});
+
+test('a failed access save retains the manual draft and open profile', async (context) => {
+  const people = controller();
+  people.workspace.modal = 'person';
+  people.access = {
+    revision: 'old',
+    mode: 'manual',
+    status: 'unknown',
+    libraryIds: [],
+    libraries: [],
+    sources: [],
+    legacyAllLibraries: false,
+    reviewRequired: false,
+    selectionEditable: true,
+    selectedCount: 0,
+  };
+  people.accessDirty = true;
+  people.accessMode = 'manual';
+  people.selectedLibraryIds.add('server:library');
+  context.mock.method(globalThis, 'fetch', async () =>
+    response({ error: 'Access changed' }, false),
+  );
+  await assert.rejects(
+    people.saveProfile({
+      id: 'p',
+      name: 'Edited',
+      allowedLibraryIds: [],
+      libraryAccessConfirmed: false,
+    }),
+  );
+  assert.equal(people.workspace.modal, 'person');
+  assert.equal(people.accessDirty, true);
+  assert.deepEqual([...people.selectedLibraryIds], ['server:library']);
 });

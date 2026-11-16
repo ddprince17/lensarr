@@ -1,0 +1,313 @@
+import { html, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
+import { ControllerView } from './controller-view';
+import type { PeopleController } from '../controllers/people-controller';
+import type { AccessLibrary } from '../models/access-library';
+
+/** Edits Lensarr's library visibility without changing provider permissions. */
+export class LibraryAccessPicker extends ControllerView<PeopleController> {
+  private editing = false;
+  private expanded = false;
+  private reason(value: string | null): string {
+    const labels: Record<string, string> = {
+      incompletePolicy: 'Incomplete permissions',
+      accountDisabled: 'Account disabled',
+      contentRestricted: 'Content restricted',
+      noLibraries: 'No libraries',
+      stale: 'Access is out of date',
+      unavailable: 'Provider unavailable',
+    };
+    return value ? (labels[value] ?? 'Access needs review') : '';
+  }
+  private toggle(library: AccessLibrary, checked: boolean): void {
+    const c = this.controller;
+    if (checked && (!library.selectable || c.selectedLibraryIds.size >= 2000)) return;
+    c.accessDirty = true;
+    c.accessMode = 'manual';
+    if (checked) {
+      c.selectedLibraryIds.add(library.id);
+      c.selectedLibraries.set(library.id, library);
+    } else {
+      c.selectedLibraryIds.delete(library.id);
+      c.selectedLibraries.delete(library.id);
+    }
+    this.workspace.requestUpdate();
+  }
+  render() {
+    const c = this.controller;
+    const access = c.access;
+    const listing = c.libraryListing;
+    const person = c.state.formPerson!;
+    const selectedGroups = new Map<string, AccessLibrary[]>();
+    for (const library of c.selectedLibraries.values()) {
+      const group = selectedGroups.get(library.connectionId) ?? [];
+      group.push(library);
+      selectedGroups.set(library.connectionId, group);
+    }
+    const groups = new Map<string, AccessLibrary[]>();
+    for (const library of listing.state.items) {
+      const group = groups.get(library.connectionId) ?? [];
+      group.push(library);
+      groups.set(library.connectionId, group);
+    }
+    return html`<section class="library-access" aria-labelledby="library-access-title">
+      <h3 id="library-access-title">Library access</h3>
+      ${c.accessLoading ? html`<p role="status">Loading library access…</p>` : nothing}
+      ${c.accessError ? html`<p role="alert">${c.accessError} Close and reopen this profile to try again.</p>` : nothing}
+      ${
+        access
+          ? html`
+              <p>
+                <strong>${c.accessMode === 'automatic' ? 'Automatic' : 'Manual'}</strong>
+                ${access.reviewRequired ? ' · Review needed' : ''}
+              </p>
+              <p class="field-help">
+                ${c.accessDirty && c.accessMode === 'automatic' ? 'Save to refresh synced access.' : access.status === 'unknown' ? 'Some access is unknown or out of date. Verified access from other accounts is retained.' : access.status === 'denied' ? 'No libraries are currently available.' : 'Access is verified.'}
+              </p>
+              ${access.sources.map((source) => html`<p class="field-help">${source.connectionName} (${source.provider === 'plex' ? 'Plex' : 'Jellyfin'}) · ${source.accountName}: ${source.status}${source.reason && source.reason !== 'none' ? ` (${this.reason(source.reason)})` : ''}${source.verifiedAt ? ` · verified ${new Date(source.verifiedAt).toLocaleString()}` : ''}</p>`)}
+              ${
+                access.legacyAllLibraries && !c.accessDirty
+                  ? html`<p>All libraries (legacy manual setting)</p>
+                      <button
+                        type="button"
+                        class="button small"
+                        ?disabled=${!access.selectionEditable}
+                        @click=${() => {
+                          this.editing = true;
+                          this.expanded = true;
+                          c.accessDirty = true;
+                          c.accessMode = 'manual';
+                          this.workspace.requestUpdate();
+                        }}
+                      >
+                        Edit library selection
+                      </button>
+                      ${
+                        !access.selectionEditable
+                          ? html`<p class="field-help">
+                                ${access.selectedCount} libraries are included. This selection is
+                                too large to edit individually; keep it, clear it, or use synced
+                                access.
+                              </p>
+                              <button
+                                type="button"
+                                class="button small"
+                                @click=${() => {
+                                  c.selectedLibraryIds.clear();
+                                  c.selectedLibraries.clear();
+                                  c.accessMode = 'manual';
+                                  c.accessDirty = true;
+                                  this.editing = true;
+                                  this.workspace.requestUpdate();
+                                }}
+                              >
+                                Clear selection
+                              </button>`
+                          : nothing
+                      }`
+                  : nothing
+              }
+              ${!access.legacyAllLibraries && c.selectedLibraryIds.size === 0 && !(c.accessDirty && c.accessMode === 'automatic') ? html`<p class="field-help">${c.accessMode === 'manual' ? 'No libraries selected.' : access.status === 'unknown' ? 'Library access is not known yet.' : 'No libraries are available from synced access.'}</p>` : nothing}
+              <div class="library-access-selected">
+                ${
+                  !(c.accessDirty && c.accessMode === 'automatic')
+                    ? [...selectedGroups.values()].map(
+                        (libraries) =>
+                          html`<div class="library-access-group">
+                            <strong
+                              >${libraries[0].connectionName}
+                              (${libraries[0].provider === 'plex' ? 'Plex' : 'Jellyfin'})</strong
+                            >
+                            <div class="library-access-chips">
+                              ${libraries.map((library) => html`<span class="tag">${library.name}${(this.editing || c.accessMode === 'manual') && !(access.legacyAllLibraries && !c.accessDirty) ? html` <button type="button" aria-label=${`Remove ${library.name} from ${library.connectionName}`} @click=${() => this.toggle(library, false)}>×</button>` : nothing}</span>`)}
+                            </div>
+                          </div>`,
+                      )
+                    : nothing
+                }
+              </div>
+              ${
+                c.accessMode === 'manual' || this.editing
+                  ? html`<p class="field-help">
+                        Manual selection replaces synced access. Sync will not overwrite it.
+                        Selecting no libraries denies access.
+                      </p>
+                      <button
+                        type="button"
+                        class="button small"
+                        @click=${() => {
+                          c.accessDirty = true;
+                          c.accessMode = 'automatic';
+                          this.editing = false;
+                          this.expanded = false;
+                          this.workspace.requestUpdate();
+                        }}
+                      >
+                        Use synced access
+                      </button>`
+                  : html`<button
+                      type="button"
+                      class="button small"
+                      @click=${() => {
+                        this.editing = true;
+                        this.expanded = true;
+                        c.accessDirty = true;
+                        c.accessMode = 'manual';
+                        this.workspace.requestUpdate();
+                      }}
+                    >
+                      Edit library selection
+                    </button>`
+              }
+              ${
+                this.editing || (c.accessMode === 'manual' && !access.legacyAllLibraries)
+                  ? html` ${c.selectedLibraryIds.size > c.selectedLibraries.size ? html`<p role="status">Some saved libraries are unavailable in the current catalog. They remain selected until you clear the selection.</p>` : nothing}
+                      <button
+                        type="button"
+                        class="button small"
+                        @click=${() => {
+                          c.selectedLibraryIds.clear();
+                          c.selectedLibraries.clear();
+                          c.accessMode = 'manual';
+                          c.accessDirty = true;
+                          this.workspace.requestUpdate();
+                        }}
+                      >
+                        Clear selection
+                      </button>
+                      <label
+                        >Search libraries<input
+                          type="search"
+                          aria-label="Search libraries"
+                          aria-expanded=${this.expanded}
+                          aria-controls="library-options"
+                          .value=${live(listing.searchTerm)}
+                          @click=${() => {
+                            this.expanded = true;
+                            this.requestUpdate();
+                          }}
+                          @keydown=${(event: KeyboardEvent) => {
+                            if (event.key === 'Escape') {
+                              event.preventDefault();
+                              this.expanded = false;
+                              event.stopPropagation();
+                              this.requestUpdate();
+                            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                              event.preventDefault();
+                              const direction = event.key;
+                              this.expanded = true;
+                              this.requestUpdate();
+                              void this.updateComplete.then(() => {
+                                const options = this.querySelectorAll<HTMLInputElement>(
+                                  '#library-options input:not(:disabled)',
+                                );
+                                (direction === 'ArrowUp'
+                                  ? options.item(options.length - 1)
+                                  : options.item(0)
+                                )?.focus();
+                              });
+                            }
+                          }}
+                          @input=${(event: Event) => {
+                            this.expanded = true;
+                            listing.queue(
+                              new URLSearchParams({
+                                personId: person.id,
+                                search: (event.target as HTMLInputElement).value,
+                              }),
+                            );
+                          }}
+                      /></label>
+                      ${
+                        this.expanded
+                          ? html`<div
+                              id="library-options"
+                              @keydown=${(event: KeyboardEvent) => {
+                                if (event.key === 'Escape') {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  this.expanded = false;
+                                  this.requestUpdate();
+                                  this.querySelector<HTMLInputElement>(
+                                    '[aria-label="Search libraries"]',
+                                  )?.focus();
+                                }
+                                if (
+                                  (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+                                  event.target instanceof HTMLInputElement
+                                ) {
+                                  event.preventDefault();
+                                  const options = [
+                                    ...this.querySelectorAll<HTMLInputElement>(
+                                      '#library-options input:not(:disabled)',
+                                    ),
+                                  ];
+                                  const next = Math.max(
+                                    0,
+                                    Math.min(
+                                      options.length - 1,
+                                      options.indexOf(event.target) +
+                                        (event.key === 'ArrowDown' ? 1 : -1),
+                                    ),
+                                  );
+                                  options[next]?.focus();
+                                }
+                              }}
+                            >
+                              ${listing.state.loading ? html`<p role="status">Searching libraries…</p>` : nothing}
+                              ${listing.state.error ? html`<div role="alert">${listing.state.error} <button type="button" class="button small" @click=${() => void listing.load()}>Retry libraries</button></div>` : nothing}
+                              ${!listing.state.loading && !listing.state.items.length ? html`<p>No matching libraries.</p>` : nothing}
+                              ${[...groups.values()].map(
+                                (libraries) =>
+                                  html`<fieldset>
+                                    <legend>
+                                      ${libraries[0].connectionName}
+                                      (${libraries[0].provider === 'plex' ? 'Plex' : 'Jellyfin'})
+                                    </legend>
+                                    ${libraries.map(
+                                      (library) =>
+                                        html`<label class="check-label"
+                                          ><input
+                                            type="checkbox"
+                                            .checked=${c.selectedLibraryIds.has(library.id)}
+                                            ?disabled=${(!library.selectable || c.selectedLibraryIds.size >= 2000) && !c.selectedLibraryIds.has(library.id)}
+                                            @keydown=${(event: KeyboardEvent) => {
+                                              if (event.key === 'Enter') event.preventDefault();
+                                            }}
+                                            @change=${(event: Event) => this.toggle(library, (event.target as HTMLInputElement).checked)}
+                                          />${library.name}${!library.selectable ? html`<span class="field-help">${this.reason(library.disabledReason)}</span>` : nothing}</label
+                                        >`,
+                                    )}
+                                  </fieldset>`,
+                              )}
+                              <nav aria-label="Libraries pages">
+                                <span>Page ${listing.state.page}</span>
+                                <button
+                                  type="button"
+                                  class="button small"
+                                  ?disabled=${listing.state.loading || listing.state.page <= 1}
+                                  @click=${() => void listing.navigate(-1)}
+                                >
+                                  Previous
+                                </button>
+                                <button
+                                  type="button"
+                                  class="button small"
+                                  ?disabled=${listing.state.loading || !listing.state.hasMore}
+                                  @click=${() => void listing.navigate(1)}
+                                >
+                                  Next
+                                </button>
+                              </nav>
+                            </div>`
+                          : nothing
+                      }`
+                  : nothing
+              }
+            `
+          : nothing
+      }
+    </section>`;
+  }
+}
+customElements.define('library-access-picker', LibraryAccessPicker);
