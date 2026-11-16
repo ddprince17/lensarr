@@ -202,13 +202,37 @@ const {
     await expect(dialog).toHaveCount(0);
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(
+        (theme) => {
+          document.documentElement.dataset.theme = theme;
+        },
+        width === 320 ? "dark" : "light",
+      );
       dialog = await open();
+      await dialog
+        .getByRole("button", { name: "Edit library selection", exact: true })
+        .click();
+      const mobileSearch = dialog.getByLabel("Search libraries", {
+        exact: true,
+      });
+      await mobileSearch.fill("Movies");
+      await expect(mobileSearch).toBeFocused();
+      await expect(
+        dialog.getByRole("group", { name: "Home Plex (Plex)", exact: true }),
+      ).toBeVisible();
+      expect(
+        await mobileSearch.evaluate(
+          (element) => element.selectionStart === element.value.length,
+        ),
+      ).toBe(true);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
-      await page.keyboard.press("Escape");
+      await dialog
+        .getByRole("button", { name: "Close dialog", exact: true })
+        .click();
       await expect(dialog).toHaveCount(0);
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
