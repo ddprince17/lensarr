@@ -16,8 +16,11 @@ variables:
 application-checks:
   stage: validate
   image: mcr.microsoft.com/dotnet/sdk:10.0-noble
-  timeout: 30m
+  timeout: 45m
   variables:
+    # Bound scripts early enough to retain cleanup and artifact-upload headroom.
+    RUNNER_SCRIPT_TIMEOUT: "40m"
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "2m"
     LENSARR_WEB_TEST_PUBLISH_PATH: $CI_PROJECT_DIR/artifacts/publish
     NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
     DOTNET_ROLL_FORWARD: Major
