@@ -5,7 +5,12 @@ import type { PeopleController } from '../controllers/people-controller';
 export class PeopleBulkForm extends ControllerView<PeopleController> {
   render() {
     const c = this.controller;
-    const choice = (label: string, value: string, update: (value: string) => void) =>
+    const choice = (
+      label: string,
+      value: string,
+      update: (value: string) => void,
+      access = false,
+    ) =>
       html` <label
         >${label}<select
           aria-label=${label}
@@ -16,8 +21,13 @@ export class PeopleBulkForm extends ControllerView<PeopleController> {
           }}
         >
           <option value="">Leave unchanged</option>
-          <option value="true">Enable</option>
-          <option value="false">Disable</option>
+          ${
+            access
+              ? html`<option value="useSyncedAccess">Use synced access</option>
+                  <option value="noLibraries">No libraries</option>`
+              : html`<option value="true">Enable</option>
+                  <option value="false">Disable</option>`
+          }
         </select></label
       >`;
     return html`<form
@@ -41,11 +51,18 @@ export class PeopleBulkForm extends ControllerView<PeopleController> {
       }}
     >
       <p>${c.selected.size} selected: ${[...c.selected.values()].join(', ')}</p>
-      ${choice('Library access has been confirmed', c.bulkAccess, (v) => (c.bulkAccess = v))}
+      ${choice(
+        'Library access',
+        c.bulkAccess,
+        (v) => {
+          c.bulkAccess = v === 'useSyncedAccess' || v === 'noLibraries' ? v : '';
+        },
+        true,
+      )}
       ${choice('Include this person in removal notices', c.bulkNotices, (v) => (c.bulkNotices = v))}
       <p>
         Review:
-        ${c.bulkAccess ? `Library confirmation ${c.bulkAccess === 'true' ? 'enabled' : 'disabled'}. ` : ''}${c.bulkNotices ? `Removal notices ${c.bulkNotices === 'true' ? 'enabled' : 'disabled'}.` : ''}
+        ${c.bulkAccess ? `Library access: ${c.bulkAccess === 'useSyncedAccess' ? 'use synced access' : 'no libraries'}. ` : ''}${c.bulkNotices ? `Removal notices ${c.bulkNotices === 'true' ? 'enabled' : 'disabled'}.` : ''}
       </p>
       <button
         class="button primary"

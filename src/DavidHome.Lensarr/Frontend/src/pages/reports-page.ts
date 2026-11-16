@@ -73,8 +73,8 @@ export class ReportsPage extends ControllerView<ReportsController> {
                 : nothing
             }
             <div class="notice">
-              Configure recipients’ email, report preference and confirmed library access in People.
-              Review Seerr account links before sending notices. Sending notices does not authorize
+              Configure recipients’ email, report preference and library access in People. Review
+              Seerr account links before sending notices. Sending notices does not authorize
               deletion.
               <a href="#cleanup" class="button small ml-3">Back to plans</a>
             </div>

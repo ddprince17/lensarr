@@ -323,6 +323,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     const epoch = ++this.modalEpoch;
     const trigger = document.activeElement as HTMLElement | null;
     if (name === 'media') await import('../dialogs/media-detail');
+    if (name === 'person') await import('../dialogs/person-form');
     if (name === 'cleanupNotices') await import('../dialogs/cleanup-notice-plan');
     if (name === 'cleanupReview') await import('../dialogs/cleanup-execution-review');
     if (name === 'cleanupCancel') await import('../dialogs/cleanup-cancel');
