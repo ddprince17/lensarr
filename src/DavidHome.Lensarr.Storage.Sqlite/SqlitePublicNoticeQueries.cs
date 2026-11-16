@@ -76,10 +76,11 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
                 json_extract(b.json,'$.noticesStartedAt'),json_extract(b.json,'$.noticesCompletedAt'),
                 json_extract(b.json,'$.deleteAfter'),json_extract(b.json,'$.noticeDays'),
                 EXISTS(SELECT 1 FROM json_each(b.json,'$.noticeRecipientIds') WHERE value=json_extract(g.json,'$.personId')),
-                json_extract(b.json,'$.cancellationRequestedAt') IS NOT NULL,t.revoked,t.deadline
+                (json_extract(b.json,'$.cancellationRequestedAt') IS NOT NULL OR coalesce(json_extract(c.json,'$.revision')=json_extract(g.json,'$.revision'),0)),t.revoked,t.deadline
             FROM public_notice_grants t JOIN documents g ON g.type='PublicNoticeGrant' AND g.id=t.id
             JOIN documents b ON b.type='CleanupBatch' AND b.id=json_extract(g.json,'$.batchId')
-            JOIN documents p ON p.type='Person' AND p.id=json_extract(g.json,'$.personId') WHERE t.id=$grant
+            JOIN documents p ON p.type='Person' AND p.id=json_extract(g.json,'$.personId')
+            LEFT JOIN documents c ON c.type='CleanupCancellation' AND c.id=b.id WHERE t.id=$grant
             """, ("$grant", grantId));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))

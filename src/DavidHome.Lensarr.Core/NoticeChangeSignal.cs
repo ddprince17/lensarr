@@ -34,7 +34,7 @@ public sealed class NoticeChangeSignal
     /// <param name="types">The actually changed canonical document types.</param>
     public void Committed(IEnumerable<string> types)
     {
-        if (!types.Any(type => type is "CleanupBatch" or "Person" or "SourceItem" or "ContentIdentity" or "Connection"))
+        if (!types.Any(type => type is "CleanupBatch" or "CleanupCancellation" or "Person" or "SourceItem" or "ContentIdentity" or "Connection"))
         {
             return;
         }

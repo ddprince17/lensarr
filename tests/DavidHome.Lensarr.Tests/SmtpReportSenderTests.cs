@@ -121,6 +121,35 @@ public sealed class SmtpReportSenderTests
     }
 
     [TestMethod]
+    public async Task ReflectedPrivateNoticeBearersAreRedactedWithCompleteSmtpEvidence()
+    {
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
+        var token = NoticeTokens.Create();
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, fixture.NoticeProtection);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var rejection = RejectAsync(listener, token, timeout.Token);
+        var delivery = new ReportDelivery
+        {
+            Recipient = "recipient@example.test",
+            NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("<p>Private notice</p>", "Private notice", token))
+        };
+        var error = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(delivery, new()
+        {
+            Host = "127.0.0.1",
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            FromAddress = "sender@example.test"
+        }, timeout.Token));
+        await rejection;
+        Assert.IsFalse(error.ToString().Contains(token, StringComparison.Ordinal));
+        Assert.IsFalse(error.ToString().Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(token)), StringComparison.Ordinal));
+        Assert.IsTrue(error.InnerException!.ToString().Contains("SmtpCommandException", StringComparison.Ordinal));
+        Assert.IsTrue(error.InnerException.ToString().Contains("Stack trace:", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task ConnectionRefusalIdentifiesTheServerPortAndSocketFailure()
     {
         await using var fixture = new TestFixture();

@@ -84,6 +84,12 @@ internal static class PublicNoticeStorage
                     """, ct, ("$id", change.Id), ("$json", change.Json)).ConfigureAwait(false);
             }
         }
+        else if (change.Type == nameof(CleanupCancellation) && change.Json is not null)
+        {
+            await ReportingDb.ExecuteAsync(connection, transaction,
+                "UPDATE public_notice_grants SET revoked=1 WHERE batch=$id AND revoked=0 AND revision=json_extract($json,'$.revision')",
+                ct, ("$id", change.Id), ("$json", change.Json)).ConfigureAwait(false);
+        }
         else if (change.Type == nameof(Person))
         {
             var preferences = change.Json is null ? "" : NoticeTokens.Preferences(JsonSerializer.Deserialize<Person>(change.Json, ModelJson.Options)!);

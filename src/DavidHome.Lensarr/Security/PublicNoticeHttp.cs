@@ -1,5 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication;
 
 namespace DavidHome.Lensarr.Security;
 
@@ -40,13 +42,21 @@ public static class PublicNoticeHttp
         });
     }
 
-    /// <summary>Runs normal session authentication and authorization only outside the reserved public namespace.</summary>
+    /// <summary>Uses a framework policy scheme to suppress ambient cookie identity on public routes.</summary>
+    /// <param name="services">The application registrations, after Identity registration.</param>
+    /// <returns>The application registrations.</returns>
+    public static IServiceCollection AddNoticeSessionIsolation(this IServiceCollection services)
+    {
+        services.AddAuthentication(options => options.DefaultAuthenticateScheme = "Lensarr.NoticeAwareSession")
+            .AddPolicyScheme("Lensarr.NoticeAwareSession", null, options => options.ForwardDefaultSelector = context =>
+                IsPublic(context) ? "Lensarr.PublicNotice" : IdentityConstants.ApplicationScheme)
+            .AddScheme<AuthenticationSchemeOptions, PublicNoticeAuthenticationHandler>("Lensarr.PublicNotice", _ => { });
+        return services;
+    }
+
+    /// <summary>Explicitly preserves authentication middleware ordering after the startup gate.</summary>
     /// <param name="application">The routed application pipeline.</param>
     /// <returns>The application pipeline.</returns>
     public static IApplicationBuilder UseNoticeSessionIsolation(this IApplicationBuilder application) =>
-        application.UseWhen(context => !IsPublic(context), authenticated =>
-        {
-            authenticated.UseAuthentication();
-            authenticated.UseAuthorization();
-        });
+        application.UseAuthentication().UseAuthorization();
 }

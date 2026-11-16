@@ -47,6 +47,7 @@ builder.Services.AddScoped<PlexSetupService>();
 builder.Services.AddOpenAiExceptionRules();
 builder.Services.AddEmailReports();
 builder.Services.AddApplicationIdentity(Path.Combine(dataPath, demo ? "demo-identity.db" : "identity.db"), reporting.SecureCookies);
+builder.Services.AddNoticeSessionIsolation();
 builder.Services.AddSingleton<StartupState>();
 builder.Services.AddSingleton<IReportingInitializationProgress>(services => services.GetRequiredService<StartupState>());
 builder.Services.AddSingleton<IStartupPreparation, ApplicationStartupPreparation>();

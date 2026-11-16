@@ -166,6 +166,21 @@ public sealed class PublicNoticeTests
     }
 
     [TestMethod]
+    public async Task CanonicalCancellationRevokesBeforeTheDeferredBatchStateChanges()
+    {
+        await using var fixture = new TestFixture(applicationUrl: "https://local.test");
+        await fixture.InitializeAsync();
+        var batch = await PublicNoticeTestPlan.CreateAsync(fixture);
+        await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        var token = PublicNoticeTestPlan.Token(fixture, (await fixture.Store.ReadAllAsync<ReportDelivery>())[0]);
+        await fixture.Workflow.CancelAsync(batch.Id, "admin", default);
+        Assert.AreEqual(BatchStatus.Notices, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.Status);
+        Assert.IsNotNull(await fixture.Store.ReadAsync<CleanupCancellation>(batch.Id));
+        Assert.IsNull(await fixture.PublicNotices.AccessAsync(token, default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.PublicNotices.PageAsync(token, null, null, 10, default));
+    }
+
+    [TestMethod]
     public async Task OverflowRenderingFailureDoesNotCommitAnyGrantItemsOrDelivery()
     {
         await using var fixture = new TestFixture(applicationUrl: "https://local.test");

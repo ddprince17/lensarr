@@ -8,10 +8,10 @@ module.exports = (_env, argv = {}) => {
   const production = mode === 'production';
   return {
     mode,
-    entry: './src/app.ts',
+    entry: { app: './src/app.ts', notice: './src/public-notice.ts' },
     output: {
       path: path.resolve(__dirname, '../wwwroot/dist'),
-      filename: 'app.[contenthash:12].js',
+      filename: '[name].[contenthash:12].js',
       publicPath: '/dist/',
       clean: true,
     },
@@ -37,8 +37,14 @@ module.exports = (_env, argv = {}) => {
       minimizer: ['...', new CssMinimizerPlugin()],
     },
     plugins: [
-      new HtmlWebpackPlugin({ template: './src/index.html' }),
-      new MiniCssExtractPlugin({ filename: 'app.[contenthash:12].css' }),
+      new HtmlWebpackPlugin({ template: './src/index.html', chunks: ['app'] }),
+      new HtmlWebpackPlugin({
+        template: './src/public-notice.html',
+        filename: 'notice.html',
+        chunks: ['notice'],
+        publicPath: '../dist/',
+      }),
+      new MiniCssExtractPlugin({ filename: '[name].[contenthash:12].css' }),
     ],
     performance: {
       hints: production ? 'error' : false,

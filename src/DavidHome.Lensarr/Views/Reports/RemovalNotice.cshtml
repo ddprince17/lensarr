@@ -34,7 +34,7 @@
     @if (Model.Email is { FullListUrl: not null } email && email.Total > email.Shown)
     {
         <p><a href="@email.FullListUrl">View all @email.Total planned items</a></p>
-        <p>This private link provides read-only access to the planned items in this notice.</p>
+        <p>Anyone with this private link can read the notice until the plan’s waiting deadline or earlier revocation.</p>
     }
     @foreach (var warning in Model.Report.Warnings)
     {

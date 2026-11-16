@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <title>Your planned items · Lensarr</title>
+  </head>
+  <body>
+    <main class="notice-page">
+      <p class="notice-brand">Lensarr</p>
+      <h1>Your planned items</h1>
+      <p id="notice-plan"></p>
+      <p class="notice-muted">
+        These are the planned items from your private notice. Reading this list does not authorize
+        removal or submit a keep request.
+      </p>
+      <p id="notice-expiry" class="notice-muted"></p>
+      <form id="notice-search-form" role="search" hidden>
+        <label for="notice-search">Search planned items</label>
+        <div class="notice-search-row">
+          <input
+            id="notice-search"
+            type="search"
+            maxlength="200"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Title, reason or request"
+          />
+          <button type="submit">Search</button>
+        </div>
+      </form>
+      <p id="notice-status" role="status" aria-live="polite">Opening your notice…</p>
+      <p id="notice-count" class="notice-muted"></p>
+      <ol id="notice-items" aria-label="Planned items" hidden></ol>
+      <nav id="notice-pagination" aria-label="Planned item pages" hidden>
+        <button id="notice-previous" type="button" disabled>Previous</button>
+        <button id="notice-next" type="button" disabled>Next</button>
+      </nav>
+      <button id="notice-retry" type="button" hidden>Try again</button>
+      <noscript>Enable JavaScript to open this private notice. The link is read-only.</noscript>
+    </main>
+  </body>
+</html>

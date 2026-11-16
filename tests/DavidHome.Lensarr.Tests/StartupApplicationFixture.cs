@@ -70,6 +70,7 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         builder.Services.AddSqliteReportingStorage(DatabasePath);
         builder.Services.AddLensarrCore();
         builder.Services.AddSingleton<ISecretProtector, PlainSecrets>();
+        builder.Services.AddSingleton<INoticeProtection, NoticeProtection>();
         builder.Services.AddSingleton(new ReportingRuntime(DemoMode));
         builder.Services.AddSingleton<IPlatformConnector>(Plex);
         builder.Services.AddSingleton<IReportSender>(Sender);

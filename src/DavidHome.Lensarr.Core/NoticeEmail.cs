@@ -56,7 +56,7 @@ public static class NoticeEmail
         if (total > selected.Length && fullListUrl is not null)
         {
             text.AppendLine().AppendLine("View all " + total + " planned items: " + fullListUrl)
-                .AppendLine("This private link provides read-only access to the planned items in this notice.");
+                .AppendLine("Anyone with this private link can read the notice until the plan’s waiting deadline or earlier revocation.");
         }
         foreach (var warning in report.Warnings)
         {

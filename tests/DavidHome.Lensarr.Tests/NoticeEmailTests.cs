@@ -15,9 +15,11 @@ public sealed class NoticeEmailTests
     [DataRow(0, 0, 10)]
     [DataRow(4, 5, 10)]
     [DataRow(4, 6, 10)]
+    [DataRow(5, 6, 10)]
     [DataRow(7, 7, 10)]
     [DataRow(15, 15, 10)]
     [DataRow(2, 7, 3)]
+    [DataRow(60, 60, 100)]
     public async Task EmailLimitIsTotalAcrossSectionsAndFullExportsRemainFull(int requestedCount, int otherCount, int limit)
     {
         var requested = Items("Related", requestedCount);

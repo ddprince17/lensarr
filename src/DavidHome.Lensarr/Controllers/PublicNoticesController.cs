@@ -1,4 +1,8 @@
 using Asp.Versioning;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Core;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -40,8 +44,18 @@ public sealed class PublicNoticesController(PublicNoticeService notices, NoticeC
     /// <param name="ct">Cancellation requested by the client.</param>
     /// <returns>The authorized page or a generic invalid/expired response.</returns>
     [HttpGet("items")]
-    public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default) =>
-        Ok(await notices.PageAsync(Bearer(), search, cursor, pageSize, ct));
+    public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var page = await notices.PageAsync(Bearer(), search, cursor, pageSize, ct);
+        var read = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        started = Stopwatch.GetTimestamp();
+        var json = JsonSerializer.SerializeToUtf8Bytes(page, ModelJson.Options);
+        var serialization = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        Response.Headers["Server-Timing"] = "read;dur=" + read.ToString("F2", CultureInfo.InvariantCulture) +
+            ", serialize;dur=" + serialization.ToString("F2", CultureInfo.InvariantCulture);
+        return File(json, "application/json; charset=utf-8");
+    }
 
     /// <summary>Clears an opened page on invalidation; every data read separately performs authoritative authorization.</summary>
     /// <param name="ct">The client connection lifetime.</param>

@@ -17,7 +17,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public SqliteDocumentListing Listings { get; }
     public SqliteReportingQueries Queries { get; }
     public SqlitePublicNoticeQueries NoticeQueries { get; }
-    public INoticeProtection NoticeProtection { get; } = new NoticeProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), NullLogger<NoticeProtection>.Instance);
+    public INoticeProtection NoticeProtection { get; }
     public PublicNoticeService PublicNotices { get; }
     public NoticeChangeSignal NoticeChanges { get; } = new();
     public SqlitePersonDuplicateQueries DuplicateQueries { get; }
@@ -57,9 +57,10 @@ internal sealed class TestFixture : IAsyncDisposable
     public FakeReportRenderer Renderer { get; } = new();
     public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
 
-    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null, int emailItemLimit = 10)
+    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null, int emailItemLimit = 10, INoticeProtection? noticeProtection = null)
     {
         Clock = clock ?? TimeProvider.System;
+        NoticeProtection = noticeProtection ?? new NoticeProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), NullLogger<NoticeProtection>.Instance);
         Now = Clock.GetUtcNow();
         Listings = new SqliteDocumentListing(Path.Combine(path, "tests.db"));
         Queries = new SqliteReportingQueries(Path.Combine(path, "tests.db"));

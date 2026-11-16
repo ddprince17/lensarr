@@ -166,6 +166,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var reports = BuildPreviews(batch, snapshot);
+        var people = snapshot.People.ToDictionary(person => person.Id, StringComparer.Ordinal);
         if (batch.NoticeRecipientIds.Length == 0)
         {
             throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
@@ -199,7 +200,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             PublicNoticeIssue? issue = null;
             if (report.Requested.Length + report.Other.Length > _runtime.EmailItemLimit)
             {
-                issue = _notices.Issue(batch, snapshot.People.Single(person => person.Id == recipient), report);
+                issue = _notices.Issue(batch, people[recipient], report);
                 changes.Add(ModelJson.Change(issue.Grant));
                 changes.AddRange(issue.Items.Select(ModelJson.Change));
             }
@@ -216,6 +217,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 Subject = "Planned library cleanup · " + batch.Name,
                 NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token)),
                 PublicNoticeGrantId = issue?.Grant.Id,
+                NoticePreferenceFingerprint = NoticeTokens.Preferences(people[recipient]),
                 CreatedAt = clock.GetUtcNow(),
                 Status = DeliveryStatus.Queued
             };
@@ -318,6 +320,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             delivery.Status is not (DeliveryStatus.Failed or DeliveryStatus.Uncertain))
         {
             throw new ReportingException("Only a failed or verified uncertain notice for this active notice stage can be retried.", 409);
+        }
+        var recipient = await _store.ReadAsync<Person>(delivery.PersonId, ct).ConfigureAwait(false);
+        if (recipient is null || delivery.NoticePreferenceFingerprint.Length == 0 ||
+            !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(recipient)))
+        {
+            throw new ReportingException("The recipient preferences changed. Prepare a new notice revision before resending.", 409);
         }
         var report = (await PreviewAsync(batch.Id, ct).ConfigureAwait(false)).SingleOrDefault(report => report.PersonId == delivery.PersonId);
         if (report is null || report.Email != delivery.Recipient || report.Warnings.Any(warning => warning.Contains("library access")))
