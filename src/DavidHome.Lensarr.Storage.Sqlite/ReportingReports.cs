@@ -20,6 +20,7 @@ internal static class ReportingReports
         await using var command = ReportingDb.Command(connection, transaction, "");
         command.CommandText = $"""
             SELECT *,{cursor.Columns} FROM reporting_people WHERE {cursor.Predicate(command)}
+            AND coalesce(json_extract(json,'$.isSystemIdentity'),0)=0
             AND ($person IS NULL AND json_extract(json,'$.reportEnabled')=1 OR id=$person)
             AND ($search='' OR instr(search,$search)>0) ORDER BY {cursor.OrderBy} LIMIT $limit
             """;

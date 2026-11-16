@@ -224,14 +224,19 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
             AND instr(a.path,'|'||json_extract(p.json,'$.mergedIntoId')||'|')=0
         ), canonical AS (
           SELECT origin,id,row_number() OVER(PARTITION BY origin ORDER BY depth DESC) rank FROM ancestry
+        ), eligible AS (
+          SELECT u.* FROM documents u WHERE u.type='ExternalUser' AND coalesce(json_extract(u.json,'$.isSystemIdentity'),0)=0
+            AND NOT EXISTS(SELECT 1 FROM documents provider WHERE provider.type='Connection'
+              AND provider.id=json_extract(u.json,'$.connectionId') AND json_extract(provider.json,'$.kind')='tautulli'
+              AND json_extract(u.json,'$.externalId')='0')
         ), aliases AS (
           SELECT json_extract(u.json,'$.connectionId') connection,json_extract(u.json,'$.externalId') external,
             coalesce(c.id,json_extract(u.json,'$.personId')) person,u.id account,0 priority
-          FROM documents u LEFT JOIN canonical c ON c.origin=json_extract(u.json,'$.personId') AND c.rank=1 WHERE u.type='ExternalUser'
+          FROM eligible u LEFT JOIN canonical c ON c.origin=json_extract(u.json,'$.personId') AND c.rank=1 WHERE u.type='ExternalUser'
           UNION ALL
           SELECT json_extract(u.json,'$.connectionId'),json_extract(u.json,'$.providerAccountId'),
             coalesce(c.id,json_extract(u.json,'$.personId')),u.id,1
-          FROM documents u LEFT JOIN canonical c ON c.origin=json_extract(u.json,'$.personId') AND c.rank=1
+          FROM eligible u LEFT JOIN canonical c ON c.origin=json_extract(u.json,'$.personId') AND c.rank=1
           WHERE u.type='ExternalUser' AND json_extract(u.json,'$.providerAccountId') IS NOT NULL
             AND json_extract(u.json,'$.providerAccountId')<>json_extract(u.json,'$.externalId')
         ) SELECT connection,external,person,account FROM (
@@ -245,23 +250,23 @@ internal sealed class ReportingProjection(SqliteConnection connection, SqliteTra
         DELETE FROM reporting_person_emails;
         INSERT OR IGNORE INTO reporting_person_emails(email,person)
         SELECT reporting_email(json_extract(json,'$.email')),id FROM documents
-        WHERE type='Person' AND json_extract(json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(json,'$.email')) IS NOT NULL;
+        WHERE type='Person' AND json_extract(json,'$.mergedIntoId') IS NULL AND coalesce(json_extract(json,'$.isSystemIdentity'),0)=0 AND reporting_email(json_extract(json,'$.email')) IS NOT NULL;
         INSERT OR IGNORE INTO reporting_person_emails(email,person)
         SELECT reporting_email(json_extract(u.json,'$.email')),a.person FROM reporting_accounts a
         JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
         JOIN documents p ON p.type='Person' AND p.id=a.person
-        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_email(json_extract(u.json,'$.email')) IS NOT NULL;
+        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND coalesce(json_extract(p.json,'$.isSystemIdentity'),0)=0 AND reporting_email(json_extract(u.json,'$.email')) IS NOT NULL;
         DELETE FROM reporting_person_names;
         INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
         SELECT reporting_username(json_extract(p.json,'$.name')),json_extract(p.json,'$.name'),p.id FROM documents p
-        WHERE p.type='Person' AND json_extract(p.json,'$.mergedIntoId') IS NULL AND reporting_username(json_extract(p.json,'$.name')) IS NOT NULL
+        WHERE p.type='Person' AND json_extract(p.json,'$.mergedIntoId') IS NULL AND coalesce(json_extract(p.json,'$.isSystemIdentity'),0)=0 AND reporting_username(json_extract(p.json,'$.name')) IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM reporting_accounts a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
             WHERE a.person=p.id AND reporting_placeholder_name(json_extract(p.json,'$.name'),json_extract(u.json,'$.externalId')));
         INSERT OR IGNORE INTO reporting_person_names(normalized,name,person)
         SELECT reporting_username(json_extract(u.json,'$.name')),json_extract(u.json,'$.name'),a.person FROM reporting_accounts a
         JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
         JOIN documents p ON p.type='Person' AND p.id=a.person
-        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND json_extract(u.json,'$.identityResolved')=1
+        WHERE json_extract(p.json,'$.mergedIntoId') IS NULL AND coalesce(json_extract(p.json,'$.isSystemIdentity'),0)=0 AND json_extract(u.json,'$.identityResolved')=1
           AND NOT reporting_placeholder_name(json_extract(u.json,'$.name'),json_extract(u.json,'$.externalId'))
           AND reporting_username(json_extract(u.json,'$.name')) IS NOT NULL;
         """, ct);

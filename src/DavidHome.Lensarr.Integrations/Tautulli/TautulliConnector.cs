@@ -49,6 +49,8 @@ public sealed class TautulliConnector(PlatformHttp http) : PlatformConnector(htt
                 Id = Id(c.Id, id),
                 ConnectionId = c.Id,
                 ExternalId = id,
+                IsSystemIdentity = ProviderSystemIdentity.IsKnown(c.Kind, id),
+                IdentityResolved = !ProviderSystemIdentity.IsKnown(c.Kind, id),
                 Name = row.Text("friendly_name", row.Text("username")),
                 Email = row.Text("email") is { Length: > 0 } email ? email : null,
                 Avatar = ArtworkReference.From(row.Text("user_thumb", row.Text("thumb")))

@@ -51,9 +51,24 @@ public sealed class AccountManagementService(ApplicationIdentityDbContext databa
         {
             throw new ReportingException("Select viewer or admin.");
         }
-        if (input.PersonId is not null && await _store.ReadAsync<Person>(input.PersonId, ct) is null)
+        if (input.PersonId is not null)
         {
-            throw new ReportingException("Select an existing person to link this account.");
+            var current = input.PersonId;
+            var visited = new HashSet<string>();
+            Person? person = null;
+            while (visited.Add(current))
+            {
+                person = await _store.ReadAsync<Person>(current, ct);
+                if (person?.MergedIntoId is not { } next)
+                {
+                    break;
+                }
+                current = next;
+            }
+            if (person is null || person.IsSystemIdentity || person.MergedIntoId is not null)
+            {
+                throw new ReportingException("Select an existing person to link this account.");
+            }
         }
         await using var transaction = await _database.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var user = await _users.FindByIdAsync(id);

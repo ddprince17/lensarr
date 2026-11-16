@@ -32,6 +32,7 @@ public sealed class CurrentPersonService(IReportingStore store, UserManager<Appl
         {
             current = next;
         }
-        return current;
+        var person = await _store.ReadAsync<Person>(current, ct);
+        return person is { IsSystemIdentity: false } ? current : null;
     }
 }

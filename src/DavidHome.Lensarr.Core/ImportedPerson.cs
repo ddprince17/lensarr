@@ -26,6 +26,10 @@ public static class ImportedPerson
     /// <summary>Hides unused identity stubs while preserving reviewed profiles and playback evidence.</summary>
     public static bool IsVisible(Person person, ExternalUser[] accounts, bool hasEvidence)
     {
+        if (person.IsSystemIdentity)
+        {
+            return false;
+        }
         if (hasEvidence || person.NameOverridden || person.EmailOverridden || !string.IsNullOrWhiteSpace(person.Email) ||
             person.ReportEnabled || person.LibraryAccessConfirmed || accounts.Length == 0)
         {

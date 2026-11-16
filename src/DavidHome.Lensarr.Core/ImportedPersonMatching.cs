@@ -24,7 +24,7 @@ public sealed class ImportedPersonMatching
         this.people = people;
         this.decisions = decisions;
         var existing = users.ToArray();
-        foreach (var group in existing.Concat(incoming).Where(user => !user.IsManaged && user.IdentityResolved)
+        foreach (var group in existing.Concat(incoming).Where(user => !user.IsManaged && user.IdentityResolved && !SystemIdentityProfiles.IsKnown(user, this.connections))
             .GroupBy(user => (user.ConnectionId, Email: PersonEmail.Normalize(user.Email)))
             .Where(group => group.Key.Email is not null && group.Select(AccountKey).Distinct().Count() > 1))
         {
@@ -121,7 +121,8 @@ public sealed class ImportedPersonMatching
     private string? Key(ExternalUser user)
     {
         if (!user.IdentityResolved || user.IsManaged || PersonEmail.Normalize(user.Email) is not { } email ||
-            !connections.TryGetValue(user.ConnectionId, out var connection) || !connection.Enabled)
+            !connections.TryGetValue(user.ConnectionId, out var connection) || !connection.Enabled || ProviderSystemIdentity.IsKnown(connection.Kind, user.ExternalId) ||
+            people.TryGetValue(Identity.PersonId(user.PersonId, people), out var person) && person.IsSystemIdentity)
         {
             return null;
         }

@@ -21,7 +21,7 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report)
     {
         if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.CancellationRequestedAt is not null ||
-            !batch.NoticeRecipientIds.Contains(person.Id) || person.MergedIntoId is not null || !person.ReportEnabled ||
+            !batch.NoticeRecipientIds.Contains(person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
             !person.LibraryAccessConfirmed || report.IdentityVerificationFailed || report.PersonId != person.Id ||
             report.BatchId != batch.Id || report.BatchRevision != batch.Revision)
         {

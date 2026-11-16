@@ -74,7 +74,7 @@ internal sealed class TestFixture : IAsyncDisposable
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
-        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli, Sonarr, Radarr], runtime, SyncStatus, History, SamplingLogger, Diagnostics);
+        Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli, Sonarr, Radarr], runtime, SyncStatus, History, SamplingLogger, Diagnostics, clock: Clock);
         Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
         Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Sender, runtime, Clock, NullLogger<CleanupLifecycleService>.Instance, Diagnostics);

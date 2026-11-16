@@ -33,7 +33,7 @@ public sealed class PersonPreferenceService(IReportingStore store, OperationGate
         foreach (var id in selectedIds)
         {
             var person = await _store.ReadAsync<Person>(id, ct).ConfigureAwait(false);
-            if (person is null || person.MergedIntoId is not null)
+            if (person is null || person.MergedIntoId is not null || person.IsSystemIdentity)
             {
                 throw new ReportingException("A selected person no longer exists or has been merged. Refresh and select again.", 409);
             }

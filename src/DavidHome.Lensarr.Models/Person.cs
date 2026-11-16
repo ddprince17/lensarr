@@ -1,8 +1,16 @@
+using System.Text.Json.Serialization;
+
 namespace DavidHome.Lensarr.Models;
 
 /// <summary>The canonical person represented by these statistics.</summary>
 public record Person : Entity
 {
+    /// <summary>Whether this retained profile has only known system identities and no real linked account.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSystemIdentity { get; set; }
+    /// <summary>The latest loss of verified personal identity; older captured notice revisions remain invalid after restoration.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DateTimeOffset? SystemIdentityInvalidatedAt { get; set; }
     /// <summary>The display name shown to the administrator or recipient.</summary>
     public string Name { get; set; } = "";
     /// <summary>The reviewed or provider-reported email address; reports require an explicit recipient mapping.</summary>

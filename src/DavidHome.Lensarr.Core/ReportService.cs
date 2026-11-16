@@ -142,7 +142,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     private static RecipientReport[] BuildPreviews(CleanupBatch batch, LibrarySnapshot snapshot)
     {
         var unverified = UnverifiedIdentities(batch, snapshot);
-        return [.. snapshot.People.Where(person => person.MergedIntoId is null && person.ReportEnabled)
+        return [.. SystemIdentityProfiles.Classify(snapshot.Connections, snapshot.Users, snapshot.People).Values
+            .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled)
             .Select(person => Build(batch, person, snapshot, unverified))];
     }
 
@@ -167,6 +168,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var reports = BuildPreviews(batch, snapshot);
         var people = snapshot.People.ToDictionary(person => person.Id, StringComparer.Ordinal);
+        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct).ConfigureAwait(false);
         if (batch.NoticeRecipientIds.Length == 0)
         {
             throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
@@ -240,6 +242,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         var verifiedBatches = new HashSet<string>();
+        Dictionary<string, Person>? recipientPeople = null;
         foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Queued))
         {
             using (await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false))
@@ -249,6 +252,14 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 {
                     delivery.Status = DeliveryStatus.Cancelled;
                     delivery.Error = "This plan or notice revision is no longer active. No email was sent.";
+                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+                    continue;
+                }
+                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+                if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
+                {
+                    delivery.Status = DeliveryStatus.Failed;
+                    delivery.Error = "The captured recipient was a provider system identity. Prepare a new notice revision; no email was sent.";
                     await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
                     continue;
                 }
@@ -303,6 +314,11 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             if (!await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) &&
                 batch.NoticeRecipientIds.All(p => accepted.Any(d => d.BatchId == batch.Id && d.BatchRevision == batch.Revision && d.PersonId == p)))
             {
+                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                {
+                    continue;
+                }
                 var completedAt = accepted.Where(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision &&
                     batch.NoticeRecipientIds.Contains(delivery.PersonId)).Max(delivery => delivery.SentAt);
                 await workflow.CompleteNoticesUnlockedAsync(batch, "smtp", ct, completedAt, ignoreCancellation: true).ConfigureAwait(false);
@@ -320,6 +336,11 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             delivery.Status is not (DeliveryStatus.Failed or DeliveryStatus.Uncertain))
         {
             throw new ReportingException("Only a failed or verified uncertain notice for this active notice stage can be retried.", 409);
+        }
+        var recipientPeople = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+        if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
+        {
+            throw new ReportingException("Review the system recipient and prepare a new notice revision before resending.", 409);
         }
         var recipient = await _store.ReadAsync<Person>(delivery.PersonId, ct).ConfigureAwait(false);
         if (recipient is null || delivery.NoticePreferenceFingerprint.Length == 0 ||

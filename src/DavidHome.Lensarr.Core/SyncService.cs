@@ -16,8 +16,9 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="logger">Reports recoverable live-observation failures.</param>
 /// <param name="diagnostics">Removes provider credentials before logging.</param>
 /// <param name="artwork">Optional image import when a persistent artwork cache is configured.</param>
+/// <param name="clock">The authoritative clock used to invalidate captured personal identities.</param>
 public sealed class SyncService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IEnumerable<IPlatformConnector> connectors, ReportingRuntime runtime, SyncStatus status, SyncHistoryService history, ILogger<SyncService> logger, IExceptionDiagnostics diagnostics, ArtworkSyncService? artwork = null)
+    IEnumerable<IPlatformConnector> connectors, ReportingRuntime runtime, SyncStatus status, SyncHistoryService history, ILogger<SyncService> logger, IExceptionDiagnostics diagnostics, ArtworkSyncService? artwork = null, TimeProvider? clock = null)
 {
     private readonly ILogger<SyncService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -256,10 +257,39 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             var id = Identity.For(c.Id, evt.ExternalUserId);
             users.TryAdd(id, new ExternalUser { Id = id, ConnectionId = c.Id, ExternalId = evt.ExternalUserId, Name = "Account " + evt.ExternalUserId, IdentityResolved = false });
         }
-        var matching = new ImportedPersonMatching(await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false), existingUsers.Values, people, users.Values,
+        var connections = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).ToDictionary(connection => connection.Id);
+        SystemIdentityProfiles.Normalize(connections, existingUsers, people, changes);
+        SystemIdentityProfiles.Reclassify(connections, existingUsers.Values, people, changes, clock?.GetUtcNow());
+        var systemReconciled = changes.Any(change => change.Type is nameof(ExternalUser) or nameof(Person));
+        var matching = new ImportedPersonMatching(connections.Values, existingUsers.Values, people, users.Values,
             await _store.ReadAllAsync<PersonDuplicateDecision>(ct).ConfigureAwait(false));
         foreach (var user in users.Values)
         {
+            var previous = existingUsers.GetValueOrDefault(user.Id);
+            user.IsSystemIdentity = ProviderSystemIdentity.IsKnown(c.Kind, user.ExternalId);
+            user.SystemProfileId = previous?.SystemProfileId;
+            if (user.IsSystemIdentity)
+            {
+                if (previous is not null)
+                {
+                    user.PersonLinkOverridden = previous.PersonLinkOverridden;
+                    user.Email ??= previous.Email;
+                    user.Avatar ??= previous.Avatar;
+                    user.AvatarImage ??= previous.AvatarImage;
+                    user.ProviderAccountId ??= previous.ProviderAccountId;
+                    user.MediaServerUserId ??= previous.MediaServerUserId;
+                    user.JoinedAt ??= previous.JoinedAt;
+                    user.IsManaged = previous.IsManaged;
+                    if (ImportedPerson.IsPlaceholderName(user.Name, user.ExternalId))
+                    {
+                        user.Name = previous.Name;
+                    }
+                }
+                user.PersonId = "";
+                user.IdentityResolved = false;
+                changes.Add(ModelJson.Change(user));
+                continue;
+            }
             if (string.IsNullOrWhiteSpace(user.Name))
             {
                 user.Name = "Account " + user.ExternalId;
@@ -298,6 +328,23 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                 newPeople.Add(personId);
             }
             changes.Add(ModelJson.Change(user));
+        }
+        var currentAccounts = new Dictionary<string, ExternalUser>(existingUsers);
+        foreach (var user in users.Values)
+        {
+            currentAccounts[user.Id] = user;
+        }
+        var beforeClassification = changes.Count;
+        SystemIdentityProfiles.Reclassify(connections, currentAccounts.Values, people, changes, clock?.GetUtcNow());
+        if (systemReconciled || changes.Count != beforeClassification)
+        {
+            changes.Add(ModelJson.Change(new AuditEntry
+            {
+                At = clock?.GetUtcNow() ?? attempt,
+                Actor = run.RequestedBy,
+                Action = "system.identity.reconciled",
+                Detail = $"Connection {c.Id}: known provider placeholders retained without personal attribution."
+            }));
         }
         changes.AddRange(snapshot.Events.Select(ModelJson.Change));
         changes.AddRange(snapshot.Counters.Select(ModelJson.Change));
@@ -350,7 +397,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                 Episodes = uniqueItems.Count(item => item.Kind == MediaKind.Episode),
                 NewItems = uniqueItems.Count(item => !oldItems.ContainsKey(item.Id)),
                 UnavailableItems = snapshot.CatalogComplete ? oldItems.Values.Count(item => item.Available && !receivedIds.Contains(item.Id)) : 0,
-                People = users.Values.Select(user => user.PersonId).Distinct().Count(),
+                People = users.Values.Where(user => !user.IsSystemIdentity).Select(user => user.PersonId).Distinct().Count(),
                 NewPeople = newPeople.Count,
                 PlaybackRecords = snapshot.Events.DistinctBy(evt => evt.Id).Count(),
                 UsageCounters = snapshot.Counters.DistinctBy(counter => counter.Id).Count(),
@@ -367,7 +414,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
             ],
             People =
             [
-                .. users.Values.DistinctBy(user => user.PersonId).OrderBy(user => user.Name, StringComparer.OrdinalIgnoreCase).Take(100)
+                .. users.Values.Where(user => !user.IsSystemIdentity).DistinctBy(user => user.PersonId).OrderBy(user => user.Name, StringComparer.OrdinalIgnoreCase).Take(100)
                     .Select(user => new SyncedPerson(user.PersonId!, user.Name[..Math.Min(200, user.Name.Length)], newPeople.Contains(user.PersonId!)))
             ],
             Warnings = [.. c.Warnings.Take(20).Select(warning => warning[..Math.Min(500, warning.Length)])]

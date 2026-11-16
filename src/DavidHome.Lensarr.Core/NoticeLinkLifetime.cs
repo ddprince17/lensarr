@@ -15,7 +15,8 @@ public static class NoticeLinkLifetime
         if (access.Revoked || access.Cancelled || !access.RecipientCaptured ||
             access.Status is not (BatchStatus.Notices or BatchStatus.Waiting) || access.Revision != grant.Revision ||
             access.NoticesStartedAt != grant.NoticesStartedAt || access.NoticeDays != grant.NoticeDays ||
-            access.Person.MergedIntoId is not null || !access.Person.ReportEnabled || !access.Person.LibraryAccessConfirmed ||
+            access.Person.IsSystemIdentity ||
+            access.Person.SystemIdentityInvalidatedAt >= grant.NoticesStartedAt || access.Person.MergedIntoId is not null || !access.Person.ReportEnabled || !access.Person.LibraryAccessConfirmed ||
             !NoticeTokens.Equal(grant.PreferenceFingerprint, NoticeTokens.Preferences(access.Person)))
         {
             return false;
