@@ -15,6 +15,9 @@ export class ReportsController extends FeatureController<ReportsState> {
   readonly batchListing: PagedListing<Batch>;
   readonly deliveryListing: PagedListing<Delivery>;
   readonly keepListing: PagedListing<KeepRequest>;
+  private batchLoadEpoch = 0;
+  private batchLoadItems: Batch[] = [];
+  private batchSelectionInitialized = false;
   constructor(
     workspace: WorkspaceHost,
     readonly people: PeopleController,
@@ -26,6 +29,8 @@ export class ReportsController extends FeatureController<ReportsState> {
       selectedBatch: '',
       selectedBatchStatus: '',
       selectedBatchName: '',
+      selectedBatchVerified: false,
+      batchSelectionNotice: '',
       selectedReport: '',
       deliveries: [],
       keepRequests: [],
@@ -37,18 +42,14 @@ export class ReportsController extends FeatureController<ReportsState> {
       (query, signal) =>
         api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
       (page) => {
-        this.state.batches = page.items;
-        const selected = page.items.find((batch) => batch.id === this.state.selectedBatch);
-        if (selected) this.state.selectedBatchStatus = selected.status;
-        if (!this.state.selectedBatch) {
-          const first = page.items.find((batch) => batch.status === 'notices') ?? page.items[0];
-          this.state.selectedBatch = first?.id ?? '';
-          this.state.selectedBatchName = first?.name ?? '';
-          this.state.selectedBatchStatus = first?.status ?? '';
-          this.reportListing.reset();
+        if (this.batchListing.state.page === 1) {
+          this.batchLoadItems = [...page.items];
+        } else {
+          this.batchLoadItems.push(...page.items);
         }
       },
     );
+    this.batchListing.state.pageSize = 100;
     this.deliveryListing = new PagedListing(
       workspace,
       (query, signal) =>
@@ -68,7 +69,10 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.reportListing = new PagedListing(
       workspace,
       (query, signal) => {
-        if (this.workspace.admin && !this.state.selectedBatch)
+        if (
+          this.workspace.admin &&
+          (!this.state.selectedBatch || !this.state.selectedBatchVerified)
+        )
           return Promise.resolve({
             items: [],
             hasMore: false,
@@ -94,8 +98,12 @@ export class ReportsController extends FeatureController<ReportsState> {
             : '';
       },
     );
+    if (workspace.admin) {
+      this.reportListing.state.pageSize = 6;
+    }
   }
   override hostDisconnected() {
+    ++this.batchLoadEpoch;
     this.batchListing.cancel();
     this.deliveryListing.cancel();
     this.keepListing.cancel();
@@ -104,7 +112,7 @@ export class ReportsController extends FeatureController<ReportsState> {
   async load() {
     if (this.workspace.admin) {
       await Promise.all([
-        this.batchListing.load(),
+        this.loadBatchOptions(),
         this.deliveryListing.load(),
         this.keepListing.load(),
         api<CleanupSummary>('/cleanup/summary').then((summary) => {
@@ -114,21 +122,125 @@ export class ReportsController extends FeatureController<ReportsState> {
       await this.loadReports();
     } else await Promise.all([this.loadReports(), this.keepListing.load()]);
   }
-  async loadReports() {
-    if (this.workspace.admin && !this.state.selectedBatch) {
-      this.state.reports = [];
+  async refreshActiveBatches(): Promise<void> {
+    if (!this.workspace.admin || this.batchListing.state.loading) {
       return;
     }
-    await this.reportListing.load(new URLSearchParams({ batch: this.state.selectedBatch }));
+    await this.loadBatchOptions();
+  }
+  private async loadBatchOptions(): Promise<void> {
+    const epoch = ++this.batchLoadEpoch;
+    this.batchLoadItems = [];
+    this.batchListing.reset();
+    this.batchListing.state.pageSize = 100;
+    await this.batchListing.load(new URLSearchParams({ activity: 'active' }), 1);
+    while (
+      epoch === this.batchLoadEpoch &&
+      this.batchListing.state.hasMore &&
+      !this.batchListing.state.error
+    ) {
+      await this.batchListing.navigate(1);
+    }
+    if (epoch !== this.batchLoadEpoch) {
+      return;
+    }
+    if (this.batchListing.state.error) {
+      this.state.batches = [];
+      if (this.state.selectedBatch) {
+        this.clearBatchSelection('Could not verify this plan is active.');
+        await this.loadReports();
+      }
+      return;
+    }
+    this.state.batches = this.batchLoadItems.filter(
+      (batch) => batch.status !== 'cancelled' && batch.status !== 'completed',
+    );
+    if (!this.state.selectedBatch) {
+      if (!this.batchSelectionInitialized) {
+        const first =
+          this.state.batches.find((batch) => batch.status === 'notices') ?? this.state.batches[0];
+        this.batchSelectionInitialized = true;
+        if (first) {
+          this.setSelectedBatch(first);
+        }
+      }
+      return;
+    }
+    const selected = this.state.batches.find((batch) => batch.id === this.state.selectedBatch);
+    if (selected && selected.status !== 'cancelled' && selected.status !== 'completed') {
+      this.state.selectedBatchName = selected.name;
+      this.state.selectedBatchStatus = selected.status;
+      this.state.selectedBatchVerified = true;
+      this.state.batchSelectionNotice = '';
+      return;
+    }
+    this.clearBatchSelection('This plan is no longer active.');
+    await this.loadReports();
+  }
+  async loadReports() {
+    if (this.workspace.admin) {
+      this.reportListing.state.pageSize = 6;
+    }
+    const parameters = new URLSearchParams();
+    if (this.workspace.admin) {
+      parameters.set('batch', this.state.selectedBatch);
+    }
+    const search = this.reportListing.searchTerm;
+    if (search) {
+      parameters.set('search', search);
+    }
+    if (this.workspace.admin && !this.state.selectedBatch) {
+      this.state.reports = [];
+    }
+    await this.reportListing.load(parameters, 1);
   }
   selectBatch(id: string, name?: string, status?: string) {
-    this.state.selectedBatchName =
-      name ?? this.state.batches.find((batch) => batch.id === id)?.name ?? 'Selected plan';
+    this.batchSelectionInitialized = true;
+    if (!id) {
+      this.clearBatchSelection('');
+      void this.loadReports();
+      return;
+    }
+    if (status === 'cancelled' || status === 'completed') {
+      this.clearBatchSelection('This plan is no longer active.');
+      void this.loadReports();
+      return;
+    }
+    const selected = this.state.batches.find((batch) => batch.id === id);
     this.state.selectedBatch = id;
-    this.state.selectedBatchStatus =
-      status ?? this.state.batches.find((batch) => batch.id === id)?.status ?? '';
-    this.reportListing.reset();
-    void this.loadReports();
+    this.state.selectedBatchVerified = selected !== undefined;
+    this.state.selectedBatchName =
+      name ?? selected?.name ?? (this.state.selectedBatchName || 'Selected plan');
+    this.state.selectedBatchStatus = status ?? selected?.status ?? '';
+    this.state.batchSelectionNotice = '';
+    this.clearReportResults();
+    if (selected) {
+      void this.loadReports();
+    }
+  }
+  private setSelectedBatch(batch: Batch): void {
+    this.state.selectedBatch = batch.id;
+    this.state.selectedBatchVerified = true;
+    this.state.selectedBatchName = batch.name;
+    this.state.selectedBatchStatus = batch.status;
+    this.state.batchSelectionNotice = '';
+  }
+  private clearBatchSelection(message: string): void {
+    this.state.selectedBatch = '';
+    this.state.selectedBatchVerified = false;
+    this.state.selectedBatchName = '';
+    this.state.selectedBatchStatus = '';
+    this.state.batchSelectionNotice = message;
+    this.clearReportResults();
+  }
+  private clearReportResults(): void {
+    this.reportListing.cancel();
+    this.reportListing.state.items = [];
+    this.reportListing.state.page = 1;
+    this.reportListing.state.hasMore = false;
+    this.reportListing.state.error = '';
+    this.state.reports = [];
+    this.state.selectedReport = '';
   }
   public decideKeep(id: string, decision: string) {
     void this.workspace.run(

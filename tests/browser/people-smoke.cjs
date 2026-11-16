@@ -13,6 +13,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'A clearer view of your library' })).toBeVisible();
     const artifacts = path.resolve('artifacts/browser'); fs.mkdirSync(artifacts, { recursive: true });
+    await require('./reports-recipient-ui.cjs')(page);
     await require('./people.cjs')(page, artifacts);
     await require('./people-duplicates.cjs')(page, artifacts);
     await require('./watch-time-sources.cjs')(page, artifacts);

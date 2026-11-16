@@ -10,6 +10,8 @@ export interface ReportsState {
   selectedBatch: string;
   selectedBatchStatus: string;
   selectedBatchName: string;
+  selectedBatchVerified: boolean;
+  batchSelectionNotice: string;
   selectedReport: string;
   deliveries: Delivery[];
   keepRequests: KeepRequest[];

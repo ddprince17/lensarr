@@ -1834,6 +1834,23 @@ person-card {
 .people-controls .search-field {
   max-width: none;
 }
+.person-selection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.person-selection-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.person-selection-control input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin: 0;
+}
 .people-result-count {
   margin-left: auto;
   white-space: nowrap;
@@ -2698,10 +2715,6 @@ sync-activity {
   }
   .report-layout {
     grid-template-columns: 1fr;
-  }
-  .report-layout > div:first-child {
-    max-height: 230px;
-    overflow: auto;
   }
   .report-paper {
     padding: 25px;

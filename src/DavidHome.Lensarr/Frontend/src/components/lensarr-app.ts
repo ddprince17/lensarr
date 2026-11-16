@@ -231,6 +231,9 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       ) {
         await this.cleanup.refreshBatches();
       }
+      if (this.page === 'reports' && this.admin) {
+        await this.reports.refreshActiveBatches();
+      }
     } catch (error) {
       if (this.session?.authenticated) this.error = (error as Error).message;
     }
