@@ -2716,10 +2716,6 @@ sync-activity {
   .report-layout {
     grid-template-columns: 1fr;
   }
-  .report-layout > div:first-child {
-    max-height: 230px;
-    overflow: auto;
-  }
   .report-paper {
     padding: 25px;
   }

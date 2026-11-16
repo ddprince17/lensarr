@@ -33,10 +33,10 @@ export class ReportsPage extends ControllerView<ReportsController> {
               }}
             >
               <option value="">Select a cleanup batch</option>
-              ${this.controller.state.selectedBatch && !this.controller.state.batches.some((batch) => batch.id === this.controller.state.selectedBatch) ? html`<option value=${this.controller.state.selectedBatch}>${this.controller.state.selectedBatchName} (selected)</option>` : nothing}
               ${this.controller.state.batches.map((b) => html`<option value=${b.id}>${b.name} · ${titleCase(b.status)}</option>`)}</select
             >${
               this.controller.state.selectedBatch &&
+              this.controller.state.selectedBatchVerified &&
               this.controller.state.selectedBatchStatus === 'notices' &&
               this.controller.state.smtpConfigured &&
               !this.workspace.session!.demo
@@ -59,16 +59,19 @@ export class ReportsPage extends ControllerView<ReportsController> {
     )}
     ${
       this.workspace.admin
-        ? html`<listing-search
-              label="Search cleanup plans"
-              .listing=${this.controller.batchListing}
-              .revision=${this.revision}
-            ></listing-search
-            ><listing-pagination
-              label="Plans"
-              .listing=${this.controller.batchListing}
-              .revision=${this.revision}
-            ></listing-pagination>
+        ? html`${
+              this.controller.batchListing.state.error
+                ? html`<div class="notice" role="alert">
+                    Active plans could not be loaded.
+                    <button
+                      class="button small ml-3"
+                      @click=${() => void this.controller.refreshActiveBatches()}
+                    >
+                      Retry
+                    </button>
+                  </div>`
+                : nothing
+            }
             <div class="notice">
               Configure recipients’ email, report preference and confirmed library access in People.
               Review Seerr account links before sending notices. Sending notices does not authorize
@@ -79,83 +82,115 @@ export class ReportsPage extends ControllerView<ReportsController> {
         : nothing
     }
     ${
-      this.controller.reportListing.state.items.length
-        ? html`<div class="report-layout">
-            <div class="card">
-              <div class="card-header">
-                <h2>${this.workspace.admin ? 'Recipients' : 'Your notices'}</h2>
-                <span class="tag">${this.controller.reportListing.state.items.length}</span>
+      this.workspace.admin && !this.controller.state.selectedBatch
+        ? html`<section class="card" role="status">
+            ${this.controller.state.batchSelectionNotice ? html`<p>${this.controller.state.batchSelectionNotice}</p>` : nothing}
+            <p>
+              ${
+                this.controller.batchListing.state.loading
+                  ? 'Loading active plans…'
+                  : this.controller.batchListing.state.error
+                    ? 'Active plans could not be loaded.'
+                    : this.controller.state.batches.length
+                      ? 'Select an active plan to preview its recipients.'
+                      : 'No active plans.'
+              }
+            </p>
+            <a href="#cleanup" class="button small">Back to plans</a>
+          </section>`
+        : this.workspace.admin || this.controller.reportListing.state.items.length
+          ? html`<div class="report-layout">
+              <div class="card">
+                <div class="card-header">
+                  <h2>${this.workspace.admin ? 'Recipients' : 'Your notices'}</h2>
+                  <span class="tag">${this.controller.reportListing.state.items.length}</span>
+                </div>
+                ${this.workspace.admin ? html`<listing-search label="Search recipients" .listing=${this.controller.reportListing} .revision=${this.revision}></listing-search>` : nothing}
+                ${
+                  this.controller.reportListing.state.items.length
+                    ? this.controller.reportListing.state.items.map(
+                        (r) =>
+                          html`<button
+                            class="report-select ${this.controller.state.selectedReport === `${r.batchId}:${r.personId}` ? 'active' : ''}"
+                            @click=${() => {
+                              this.controller.state.selectedReport = `${r.batchId}:${r.personId}`;
+                            }}
+                          >
+                            <div class="flex items-center gap-3">
+                              ${avatar(r.name)}
+                              <div>
+                                <div class="text-xs font-medium">${r.name}</div>
+                                <div class="muted text-xs mt-1">
+                                  ${r.requested.length} related
+                                  ${r.requested.length === 1 ? 'item' : 'items'} · ${r.other.length}
+                                  other
+                                </div>
+                              </div>
+                            </div>
+                          </button>`,
+                      )
+                    : listingEmpty(
+                        this.controller.reportListing,
+                        'No matching recipients',
+                        'Try another recipient name.',
+                        'people',
+                      )
+                }
+                <listing-pagination
+                  label="Recipients"
+                  singularLabel="recipient"
+                  .listing=${this.controller.reportListing}
+                  .revision=${this.revision}
+                  .fixedSize=${this.workspace.admin}
+                ></listing-pagination>
               </div>
-              ${this.workspace.admin ? html`<listing-search label="Search recipients" .listing=${this.controller.reportListing} .revision=${this.revision}></listing-search>` : nothing}
-              ${this.controller.reportListing.state.items.map(
-                (r) =>
-                  html`<button
-                    class="report-select ${this.controller.state.selectedReport === `${r.batchId}:${r.personId}` ? 'active' : ''}"
-                    @click=${() => {
-                      this.controller.state.selectedReport = `${r.batchId}:${r.personId}`;
-                    }}
-                  >
-                    <div class="flex items-center gap-3">
-                      ${avatar(r.name)}
-                      <div>
-                        <div class="text-xs font-medium">${r.name}</div>
-                        <div class="muted text-xs mt-1">
-                          ${r.requested.length} related
-                          ${r.requested.length === 1 ? 'item' : 'items'} · ${r.other.length} other
+              <section class="card report-paper">
+                ${
+                  report
+                    ? html`<div class="flex items-center justify-between gap-3">
+                          <span class="eyebrow mb-0">Planned library cleanup</span>
+                          <div class="flex gap-2">
+                            <a
+                              class="button small"
+                              href=${apiUrl(`/reports/${report.batchId}/${report.personId}/export?format=html`)}
+                              >HTML${icon('download')}</a
+                            ><a
+                              class="button small"
+                              href=${apiUrl(`/reports/${report.batchId}/${report.personId}/export?format=csv`)}
+                              >CSV${icon('download')}</a
+                            >
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  </button>`,
-              )}
+                        <p class="cleanup-guidance">
+                          Plan: ${report.batchName} · Revision ${report.batchRevision}
+                        </p>
+                        <h2>Hello, ${report.name.split(' ')[0]}.</h2>
+                        <p class="subtitle">
+                          We're making space for what's next. These titles are planned for removal
+                          from your libraries.
+                          ${report.deleteAfter ? `Ready for final administrator review: ${date(report.deleteAfter)}. Deletion requires a separate confirmation.` : `The ${report.noticeDays}-day waiting period starts after every required notice is complete.`}
+                        </p>
+                        ${report.warnings.map((w) => html`<div class="notice mt-4">${w}</div>`)}${this.reportSection('Related to your requests', 'These planned items relate to your recorded Seerr requests. Each item shows the retained request scope.', report.requested, report)}${this.reportSection('Other planned items', 'Other titles in your libraries included in this plan.', report.other, report)}
+                        <p class="help-note">
+                          ${icon('info')}A pending keep request protects a title until an
+                          administrator reviews it.
+                        </p>`
+                    : this.workspace.admin
+                      ? this.controller.reportListing.state.items.length
+                        ? html`<p class="field-help">Select a recipient to preview the notice.</p>`
+                        : nothing
+                      : nothing
+                }
+              </section>
+            </div>`
+          : html`<section class="card">
+              ${listingEmpty(this.controller.reportListing, 'No notices to show', 'Planned removal notices for your linked profile will appear here.', 'reports')}
               <listing-pagination
-                label="Recipients"
+                label="Notices"
                 .listing=${this.controller.reportListing}
                 .revision=${this.revision}
               ></listing-pagination>
-            </div>
-            <section class="card report-paper">
-              ${
-                report
-                  ? html`<div class="flex items-center justify-between gap-3">
-                        <span class="eyebrow mb-0">Planned library cleanup</span>
-                        <div class="flex gap-2">
-                          <a
-                            class="button small"
-                            href=${apiUrl(`/reports/${report.batchId}/${report.personId}/export?format=html`)}
-                            >HTML${icon('download')}</a
-                          ><a
-                            class="button small"
-                            href=${apiUrl(`/reports/${report.batchId}/${report.personId}/export?format=csv`)}
-                            >CSV${icon('download')}</a
-                          >
-                        </div>
-                      </div>
-                      <p class="cleanup-guidance">
-                        Plan: ${report.batchName} · Revision ${report.batchRevision}
-                      </p>
-                      <h2>Hello, ${report.name.split(' ')[0]}.</h2>
-                      <p class="subtitle">
-                        We're making space for what's next. These titles are planned for removal
-                        from your libraries.
-                        ${report.deleteAfter ? `Ready for final administrator review: ${date(report.deleteAfter)}. Deletion requires a separate confirmation.` : `The ${report.noticeDays}-day waiting period starts after every required notice is complete.`}
-                      </p>
-                      ${report.warnings.map((w) => html`<div class="notice mt-4">${w}</div>`)}${this.reportSection('Related to your requests', 'These planned items relate to your recorded Seerr requests. Each item shows the retained request scope.', report.requested, report)}${this.reportSection('Other planned items', 'Other titles in your libraries included in this plan.', report.other, report)}
-                      <p class="help-note">
-                        ${icon('info')}A pending keep request protects a title until an
-                        administrator reviews it.
-                      </p>`
-                  : nothing
-              }
-            </section>
-          </div>`
-        : html`<section class="card">
-            ${listingEmpty(this.controller.reportListing, 'No notices to show', this.workspace.admin ? 'Create a cleanup batch and enable reports for its recipients in People.' : 'Planned removal notices for your linked profile will appear here.', 'reports')}
-            <listing-pagination
-              label=${this.workspace.admin ? 'Recipients' : 'Notices'}
-              .listing=${this.controller.reportListing}
-              .revision=${this.revision}
-            ></listing-pagination>
-          </section>`
+            </section>`
     }
     ${
       this.workspace.admin && this.controller.deliveryListing.state.items.length
