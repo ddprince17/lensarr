@@ -18,8 +18,9 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="workflow">Starts the wait after the exact notice obligations are complete.</param>
 /// <param name="coordinator">Arbitrates cancellation and SMTP claims.</param>
 /// <param name="clock">The controllable notice clock.</param>
+/// <param name="queries">Bounded current inventory identity checks.</param>
 public sealed class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock)
+    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock, IReportingQueries queries)
 {
     private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -30,13 +31,16 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     private readonly CleanupService _cleanup = cleanup ?? throw new ArgumentNullException(nameof(cleanup));
     private readonly IReportRenderer _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+    private readonly IReportingQueries _queries = queries ?? throw new ArgumentNullException(nameof(queries));
     /// <summary>Separates an entitled recipient&apos;s requested and other planned titles using typed Seerr identities.</summary>
     /// <param name="batch">The active or previewed cleanup plan.</param>
     /// <param name="person">The reviewed canonical recipient and confirmed library entitlements.</param>
     /// <param name="snapshot">The coherent imported catalog and evidence snapshot.</param>
+    /// <param name="unverifiedIdentities">Shared failed identity checks for this snapshot, or null to verify locally.</param>
     /// <returns>Exactly two title sections with request context and missing-evidence warnings.</returns>
-    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot)
+    public static RecipientReport Build(CleanupBatch batch, Person person, LibrarySnapshot snapshot, IReadOnlySet<string>? unverifiedIdentities = null)
     {
+        unverifiedIdentities ??= UnverifiedIdentities(batch, snapshot);
         var userMap = AnalyticsService.UserPersonMap(snapshot);
         var enabledSeerr = snapshot.Connections.Where(x => x.Enabled && x.Kind == ProviderKind.Seerr).Select(x => x.Id).ToHashSet();
         var requests = snapshot.Requests.Where(x => enabledSeerr.Contains(x.ConnectionId) &&
@@ -48,12 +52,36 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             warnings.Add("No enabled Seerr connection; explicit requests could not be matched.");
         }
+        var unavailable = 0;
+        var inaccessible = 0;
+        var changed = 0;
         foreach (var target in batch.Targets.Where(x => x.Status == TargetStatus.Pending))
         {
-            var item = snapshot.Titles.FirstOrDefault(x => x.Key == (target.ParentTitleKey ?? target.ItemKey));
-            if (item is null || !person.LibraryAccessConfirmed || !person.AllowedLibraryIds.Contains("*") &&
-                !(target.LibraryIds.Length > 0 ? target.LibraryIds : item.LibraryIds).Intersect(person.AllowedLibraryIds).Any())
+            var titleKey = target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey);
+            var item = snapshot.Titles.SingleOrDefault(x => x.Key == titleKey || x.Aliases.Contains(titleKey));
+            if (item is null)
             {
+                unavailable++;
+                continue;
+            }
+            var libraries = target.LibraryIds.Length > 0 ? target.LibraryIds.Intersect(item.LibraryIds) : item.LibraryIds;
+            if (target.SourceItemIds.Length > 0)
+            {
+                var selectedSources = snapshot.Sources.Where(source => target.SourceItemIds.Contains(source.Id) && source.Available &&
+                    snapshot.Connections.Any(connection => connection.Enabled && connection.Id == source.ConnectionId) &&
+                    item.Sources.Any(root => root.Id == source.Id || source.Kind == MediaKind.Episode &&
+                        root.ConnectionId == source.ConnectionId && root.ExternalId == source.SeriesExternalId && root.LibraryId == source.LibraryId));
+                libraries = libraries.Intersect(selectedSources.Select(source => source.ConnectionId + ":" + source.LibraryId));
+            }
+            if (!person.LibraryAccessConfirmed || !libraries.Any(library =>
+                person.AllowedLibraryIds.Contains("*") || person.AllowedLibraryIds.Contains(library)))
+            {
+                inaccessible++;
+                continue;
+            }
+            if (unverifiedIdentities.Contains(target.ItemKey))
+            {
+                changed++;
                 continue;
             }
             var related = requests.Where(x => x.Kind == item.Kind && item.Sources.Any(s =>
@@ -72,6 +100,18 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             { EpisodeLabels = target.EpisodeLabels, ScopeKind = target.ScopeKind };
             (matches.Length > 0 ? requested : other).Add(report);
         }
+        if (changed > 0)
+        {
+            warnings.Add("Some planned identities could not be verified against current inventory. An administrator should refresh and review the plan before sending.");
+        }
+        if (unavailable > 0)
+        {
+            warnings.Add("Some planned items are no longer available in the current catalog. Resync and review the plan before sending.");
+        }
+        if (inaccessible > 0 && person.LibraryAccessConfirmed)
+        {
+            warnings.Add("Some planned items are outside this person's confirmed access or their selected library copies are no longer available. Review library access and the plan before sending.");
+        }
         if (!person.LibraryAccessConfirmed)
         {
             warnings.Add("An administrator must confirm this person's library access before exporting or sending their report.");
@@ -83,7 +123,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         }
         return new RecipientReport(batch.Id, person.Id, person.Name, person.Email, batch.DeleteAfter,
             [.. requested], [.. other], [.. warnings])
-        { NoticeDays = batch.NoticeDays, BatchName = batch.Name, BatchRevision = batch.Revision };
+        { NoticeDays = batch.NoticeDays, BatchName = batch.Name, BatchRevision = batch.Revision, IdentityVerificationFailed = unverifiedIdentities.Count > 0 };
     }
 
     /// <summary>Builds current entitled recipient previews without sending or queuing notices.</summary>
@@ -94,10 +134,11 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     {
         var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
+        var unverified = UnverifiedIdentities(batch, snapshot);
         return
         [
             .. snapshot.People.Where(x => x.MergedIntoId is null && x.ReportEnabled)
-                .Select(x => Build(batch, x, snapshot))
+                .Select(x => Build(batch, x, snapshot, unverified))
         ];
     }
 
@@ -123,6 +164,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         if (batch.NoticeRecipientIds.Length == 0)
         {
             throw new ReportingException("No recipients were captured. Configure report-enabled people with confirmed library access and create a new plan, or export and explicitly confirm external notices.");
+        }
+        foreach (var recipient in batch.NoticeRecipientIds)
+        {
+            var report = reports.FirstOrDefault(x => x.PersonId == recipient) ??
+                throw new ReportingException("A captured recipient was changed. Review recipients and confirm notices manually or create a new batch.", 409);
+            ValidateReport(report);
         }
         var deliveries = new List<ReportDelivery>();
         foreach (var recipient in batch.NoticeRecipientIds)
@@ -166,6 +213,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+        var verifiedBatches = new HashSet<string>();
         foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Queued))
         {
             using (await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false))
@@ -184,6 +232,14 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     delivery.Error = "Email is not configured. Configure SMTP, then retry this notice, or confirm notices sent externally.";
                     await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
                     continue;
+                }
+                if (!verifiedBatches.Contains(batch.Id))
+                {
+                    if (!await _queries.ReportIdentitiesVerifiedAsync(batch.Id, ct).ConfigureAwait(false))
+                    {
+                        throw new ReportingException("A planned identity could not be verified. Refresh and review the plan before sending notices.", 409);
+                    }
+                    verifiedBatches.Add(batch.Id);
                 }
                 delivery.Status = DeliveryStatus.Sending;
                 await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
@@ -272,14 +328,18 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <param name="applicationUrl">The public application root for authenticated preservation links.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>Standalone HTML produced by the configured MVC report renderer.</returns>
-    public Task<string> RenderHtmlAsync(RecipientReport report, string applicationUrl, CancellationToken ct) =>
-        _renderer.RenderAsync(report, _runtime.ResolveApplicationUrl(applicationUrl), ct);
+    public Task<string> RenderHtmlAsync(RecipientReport report, string applicationUrl, CancellationToken ct)
+    {
+        ValidateReport(report);
+        return _renderer.RenderAsync(report, _runtime.ResolveApplicationUrl(applicationUrl), ct);
+    }
 
     /// <summary>Renders a recipient CSV export with formula-safe cell values.</summary>
     /// <param name="report">The recipient-specific, entitled removal notice.</param>
     /// <returns>CSV text separating requested and other planned items.</returns>
     public static string RenderCsv(RecipientReport report)
     {
+        ValidateReport(report);
         var result = new StringBuilder("Section,Title,Reason,Estimated bytes,Request context\r\n");
         foreach (var item in report.Requested.Select(x => (Section: "Related to your requests", Item: x))
             .Concat(report.Other.Select(x => (Section: "Other planned items", Item: x))))
@@ -288,6 +348,53 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 item.Item.EstimatedBytes?.ToString() ?? "", item.Item.RequestContext ?? "" }.Select(CsvCell)).Append("\r\n");
         }
         return result.ToString();
+    }
+
+    /// <summary>Verifies frozen alias identities once against a coherent current inventory without recipient entitlements.</summary>
+    /// <param name="batch">The frozen cleanup targets.</param>
+    /// <param name="snapshot">Current bounded inventory and connections.</param>
+    /// <returns>Target keys whose identity is missing or cannot be verified.</returns>
+    public static HashSet<string> UnverifiedIdentities(CleanupBatch batch, LibrarySnapshot snapshot)
+    {
+        var failed = new HashSet<string>();
+        foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
+        {
+            var titleKey = target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey);
+            var item = snapshot.Titles.SingleOrDefault(title => title.Key == titleKey || title.Aliases.Contains(titleKey));
+            if (item is null)
+            {
+                failed.Add(target.ItemKey);
+                continue;
+            }
+            if (item.Key == titleKey)
+            {
+                continue;
+            }
+            var currentRoots = snapshot.Sources.Where(source => item.Sources.Any(root => root.Id == source.Id) &&
+                source.Available && snapshot.Connections.Any(connection => connection.Enabled && connection.Id == source.ConnectionId)).ToArray();
+            var selectedRoots = currentRoots.Where(source => target.SourceItemIds.Contains(source.Id)).ToArray();
+            if (item.Kind != MediaKind.Movie || target.ScopeKind != CleanupScopeKind.WholeTitle ||
+                string.IsNullOrWhiteSpace(target.Fingerprint) || selectedRoots.Length != target.SourceItemIds.Length || selectedRoots.Length == 0)
+            {
+                failed.Add(target.ItemKey);
+                continue;
+            }
+            var frozenRoot = item with { Key = titleKey, Sources = currentRoots, Leaves = currentRoots };
+            var verified = CleanupScopes.Build(frozenRoot, selectedRoots, selectedRoots, snapshot.Connections, target.ScopeKind, target.SeasonNumber, target.EpisodeNumber);
+            if (verified.Fingerprint != target.Fingerprint || verified.ScopeReasons.Length > 0)
+            {
+                failed.Add(target.ItemKey);
+            }
+        }
+        return failed;
+    }
+
+    private static void ValidateReport(RecipientReport report)
+    {
+        if (report.IdentityVerificationFailed)
+        {
+            throw new ReportingException("A planned identity could not be verified. Refresh and review the plan before exporting or sending notices.", 409);
+        }
     }
 
     /// <summary>Escapes CSV text and neutralizes spreadsheet formula prefixes.</summary>

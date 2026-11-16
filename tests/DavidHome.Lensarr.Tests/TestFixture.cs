@@ -71,7 +71,7 @@ internal sealed class TestFixture : IAsyncDisposable
         Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
         Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Sender, runtime, Clock, NullLogger<CleanupLifecycleService>.Instance, Diagnostics);
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries);
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
     }

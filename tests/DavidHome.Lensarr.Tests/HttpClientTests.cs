@@ -309,6 +309,7 @@ public sealed class HttpClientTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IReportingStore>(fixture.Store);
+        services.AddSingleton<IReportingQueries>(fixture.Queries);
         services.AddSingleton<ISyncHistoryStore>(fixture.HistoryStore);
         services.AddSingleton<IReportSender>(fixture.Sender);
         services.AddSingleton<IReportRenderer>(fixture.Renderer);
@@ -389,6 +390,7 @@ public sealed class HttpClientTests
         };
         var services = new ServiceCollection();
         services.AddSingleton<IReportingStore>(fixture.Store);
+        services.AddSingleton<IReportingQueries>(fixture.Queries);
         services.AddSingleton(fixture.Catalog);
         services.AddSingleton(fixture.Gate);
         services.AddSingleton<IPlatformConnector>(fixture.Plex);

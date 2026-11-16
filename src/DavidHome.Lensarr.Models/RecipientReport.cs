@@ -19,6 +19,8 @@ public record RecipientReport(
     ReportItem[] Other,
     string[] Warnings)
 {
+    /// <summary>Whether a planned identity could not be verified for safe rendering or delivery.</summary>
+    public bool IdentityVerificationFailed { get; init; }
     /// <summary>The promised wait after every required notice is complete; it does not schedule deletion.</summary>
     public int NoticeDays { get; init; }
     /// <summary>The exact cleanup plan name represented by this personalized preview.</summary>
