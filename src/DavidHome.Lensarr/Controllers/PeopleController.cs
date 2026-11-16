@@ -104,6 +104,10 @@ public sealed class PeopleController(
         using var lease = await _gate.EnterAsync(ct);
         var store = _store;
         var person = await store.ReadAsync<Person>(id, ct) ?? throw new ReportingException("Person not found.", 404);
+        if (person.IsSystemIdentity)
+        {
+            throw new ReportingException("Person not found.", 404);
+        }
         person.Name = input.Name.Trim();
         person.Email = string.IsNullOrWhiteSpace(input.Email) ? null : input.Email.Trim();
         person.NameOverridden = true;

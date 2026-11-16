@@ -272,6 +272,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("A fresh final review and explicit deletion confirmation are required.", 409);
         }
+        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct).ConfigureAwait(false);
         var confirmedReview = await _store.ReadAsync<CleanupExecutionReview>(batch.ExecutionReviewId, ct).ConfigureAwait(false);
         if (confirmedReview?.ConsumedAt is null || confirmedReview.BatchId != batch.Id || confirmedReview.BatchRevision != batch.Revision ||
             batch.Targets.Any(target => !confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey && item.Eligible == target.ExecutionIncluded &&

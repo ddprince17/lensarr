@@ -6,7 +6,8 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Reviews provider-account links without deleting activity or copying report entitlements.</summary>
 /// <param name="store">Transactional persistence for accounts, canonical people and audit events.</param>
 /// <param name="gate">Shared serialization with imports, person changes and cleanup decisions.</param>
-public sealed class PersonAccountService(IReportingStore store, OperationGate gate)
+/// <param name="clock">The authoritative clock for captured identity invalidation.</param>
+public sealed class PersonAccountService(IReportingStore store, OperationGate gate, TimeProvider? clock = null)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -22,6 +23,11 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
     {
         using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
         var user = await _store.ReadAsync<ExternalUser>(accountId, ct).ConfigureAwait(false) ?? throw new ReportingException("External account not found.", 404);
+        var provider = await _store.ReadAsync<Connection>(user.ConnectionId, ct).ConfigureAwait(false);
+        if (provider is not null && ProviderSystemIdentity.IsKnown(provider.Kind, user.ExternalId))
+        {
+            throw new ReportingException("This provider account represents unidentified activity and cannot be linked or unlinked as a person.", 409);
+        }
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var person = people.GetValueOrDefault(personId) ?? throw new ReportingException("Person not found.", 404);
         if (person.MergedIntoId is not null)
@@ -38,16 +44,23 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         }
         var sourceId = Identity.PersonId(user.PersonId, people);
         var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
+        var providers = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).ToDictionary(connection => connection.Id);
         var changes = new List<StoredChange>
         {
             ModelJson.Change(user with { PersonId = person.Id, PersonLinkOverridden = true }),
             ModelJson.Change(Audit(actor, "account.linked", user.Name + " → " + person.Name))
         };
         if (people.TryGetValue(sourceId, out var source) &&
-            !accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == sourceId))
+            !accounts.Any(account => account.Id != user.Id && !SystemIdentityProfiles.IsKnown(account, providers) && Identity.PersonId(account.PersonId, people) == sourceId))
         {
-            changes.Add(ModelJson.Change(source with { MergedIntoId = person.Id }));
+            var merged = source with { MergedIntoId = person.Id };
+            people[sourceId] = merged;
+            changes.Add(ModelJson.Change(merged));
         }
+        var current = accounts.ToDictionary(account => account.Id);
+        SystemIdentityProfiles.Normalize(providers, current, people, changes);
+        current[user.Id] = user with { PersonId = person.Id, PersonLinkOverridden = true };
+        SystemIdentityProfiles.Reclassify(providers, current.Values, people, changes, clock?.GetUtcNow());
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
@@ -65,6 +78,11 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         wait?.Stop();
         using var preparation = ReportingActivity.Source.StartActivity("account.unlink.prepare");
         var user = await _store.ReadAsync<ExternalUser>(accountId, ct).ConfigureAwait(false) ?? throw new ReportingException("External account not found.", 404);
+        var provider = await _store.ReadAsync<Connection>(user.ConnectionId, ct).ConfigureAwait(false);
+        if (provider is not null && ProviderSystemIdentity.IsKnown(provider.Kind, user.ExternalId))
+        {
+            throw new ReportingException("This provider account represents unidentified activity and cannot be linked or unlinked as a person.", 409);
+        }
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         if (!people.ContainsKey(personId))
         {
@@ -75,7 +93,8 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
             throw new ReportingException("This account's link changed. Refresh the linked accounts before unlinking it.", 409);
         }
         var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
-        if (!accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId))
+        var providers = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).ToDictionary(connection => connection.Id);
+        if (!accounts.Any(account => account.Id != user.Id && !SystemIdentityProfiles.IsKnown(account, providers) && Identity.PersonId(account.PersonId, people) == personId))
         {
             throw new ReportingException("A profile must keep at least one linked account. Link another account before unlinking this one.", 409);
         }
@@ -89,6 +108,11 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         var sharedEmail = email is not null && (PersonEmail.Normalize(people[personId].Email) == email ||
             accounts.Any(account => account.Id != user.Id && Identity.PersonId(account.PersonId, people) == personId && PersonEmail.Normalize(account.Email) == email));
         changes.Add(ModelJson.Change(PersonDuplicateService.Decision(personId, separate.Id, sharedEmail ? email : null, actor)));
+        var current = accounts.ToDictionary(account => account.Id);
+        SystemIdentityProfiles.Normalize(providers, current, people, changes);
+        current[user.Id] = user with { PersonId = separate.Id, PersonLinkOverridden = true };
+        people[separate.Id] = separate;
+        SystemIdentityProfiles.Reclassify(providers, current.Values, people, changes, clock?.GetUtcNow());
         preparation?.Stop();
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         return separate;

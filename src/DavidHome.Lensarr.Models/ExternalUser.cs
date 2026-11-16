@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DavidHome.Lensarr.Models;
 
 /// <summary>A provider account linked to a canonical person, with available directory metadata.</summary>
@@ -21,6 +23,12 @@ public record ExternalUser : Entity
     public CachedImage? AvatarImage { get; set; }
     /// <summary>Whether the provider supplied a usable account name or an authenticated directory identity.</summary>
     public bool IdentityResolved { get; set; } = true;
+    /// <summary>Whether a documented provider placeholder was reconciled without personal attribution.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSystemIdentity { get; set; }
+    /// <summary>The retained original profile association, used only to classify profiles, never for attribution or access.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string? SystemProfileId { get; set; }
     /// <summary>The verified cloud account identifier, which can differ from Plex's local owner identifier of one.</summary>
     public string? ProviderAccountId { get; set; }
     /// <summary>Whether Plex identifies this account as a managed profile without its own sign-in.</summary>

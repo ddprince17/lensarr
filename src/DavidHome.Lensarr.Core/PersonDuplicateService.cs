@@ -6,7 +6,8 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Reviews whole-profile identity changes without copying report consent or library permissions.</summary>
 /// <param name="store">Transactional profile, account, decision and audit persistence.</param>
 /// <param name="gate">Serialization with imports and explicit account adjustments.</param>
-public sealed class PersonDuplicateService(IReportingStore store, OperationGate gate)
+/// <param name="clock">The authoritative clock for captured identity invalidation.</param>
+public sealed class PersonDuplicateService(IReportingStore store, OperationGate gate, TimeProvider? clock = null)
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -26,11 +27,26 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
         var source = Required(people, sourceId);
         var target = Required(people, targetId);
         var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
-        Validate(source, target, email, username, accounts, people);
+        var connections = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).ToDictionary(connection => connection.Id);
+        var classified = SystemIdentityProfiles.Classify(connections.Values, accounts, people.Values);
+        if (classified[source.Id].IsSystemIdentity || classified[target.Id].IsSystemIdentity)
+        {
+            throw new ReportingException("Provider system identities cannot be reviewed as duplicate people.", 409);
+        }
+        Validate(source, target, email, username, accounts.Where(account => !SystemIdentityProfiles.IsKnown(account, connections)).ToArray(), people);
         var changes = new List<StoredChange> { ModelJson.Change(source with { MergedIntoId = target.Id }) };
-        changes.AddRange(accounts.Where(account => Identity.PersonId(account.PersonId, people) == source.Id)
+        changes.AddRange(accounts.Where(account => !SystemIdentityProfiles.IsKnown(account, connections) && Identity.PersonId(account.PersonId, people) == source.Id)
             .Select(account => ModelJson.Change(account with { PersonId = target.Id, PersonLinkOverridden = true })));
         changes.Add(ModelJson.Change(Audit(actor, "person.merged", source.Name + " → " + target.Name)));
+        var current = accounts.ToDictionary(account => account.Id);
+        SystemIdentityProfiles.Normalize(connections, current, people, changes);
+        foreach (var account in current.Values.Where(account => !SystemIdentityProfiles.IsKnown(account, connections) &&
+            Identity.PersonId(account.PersonId, people) == source.Id).ToArray())
+        {
+            current[account.Id] = account with { PersonId = target.Id, PersonLinkOverridden = true };
+        }
+        people[source.Id] = source with { MergedIntoId = target.Id };
+        SystemIdentityProfiles.Reclassify(connections, current.Values, people, changes, clock?.GetUtcNow());
         await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
@@ -52,7 +68,14 @@ public sealed class PersonDuplicateService(IReportingStore store, OperationGate 
         var people = (await _store.ReadAllAsync<Person>(ct).ConfigureAwait(false)).ToDictionary(person => person.Id);
         var source = Required(people, sourceId);
         var target = Required(people, targetId);
-        Validate(source, target, email, username, await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false), people);
+        var accounts = await _store.ReadAllAsync<ExternalUser>(ct).ConfigureAwait(false);
+        var connections = (await _store.ReadAllAsync<Connection>(ct).ConfigureAwait(false)).ToDictionary(connection => connection.Id);
+        var classified = SystemIdentityProfiles.Classify(connections.Values, accounts, people.Values);
+        if (classified[source.Id].IsSystemIdentity || classified[target.Id].IsSystemIdentity)
+        {
+            throw new ReportingException("Provider system identities cannot be reviewed as duplicate people.", 409);
+        }
+        Validate(source, target, email, username, accounts.Where(account => !SystemIdentityProfiles.IsKnown(account, connections)).ToArray(), people);
         await _store.CommitAsync([ModelJson.Change(Decision(source.Id, target.Id, PersonEmail.Normalize(email), actor)),
             ModelJson.Change(Audit(actor, "person.kept-separate", source.Name + " / " + target.Name))], ct).ConfigureAwait(false);
     }

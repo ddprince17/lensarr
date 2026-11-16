@@ -37,9 +37,12 @@ public sealed class AnalyticsService
     internal static Dictionary<(string ConnectionId, string ExternalId), string> AccountPersonMap(LibrarySnapshot snapshot)
     {
         var people = snapshot.People.ToDictionary(x => x.Id);
-        var result = snapshot.Users.ToDictionary(x => (x.ConnectionId, x.ExternalId),
+        var connections = snapshot.Connections.ToDictionary(connection => connection.Id);
+        var attributed = snapshot.Users.Where(user => !string.IsNullOrWhiteSpace(user.PersonId) &&
+            !SystemIdentityProfiles.IsKnown(user, connections)).ToArray();
+        var result = attributed.ToDictionary(x => (x.ConnectionId, x.ExternalId),
             x => Identity.PersonId(x.PersonId, people));
-        foreach (var account in snapshot.Users.Where(user => user.ProviderAccountId is not null && user.ProviderAccountId != user.ExternalId))
+        foreach (var account in attributed.Where(user => user.ProviderAccountId is not null && user.ProviderAccountId != user.ExternalId))
         {
             // The authenticated owner directory verifies Plex's cloud ID as an alias for local account one.
             result[(account.ConnectionId, account.ProviderAccountId!)] = Identity.PersonId(account.PersonId, people);

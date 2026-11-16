@@ -14,6 +14,7 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
     public async Task ProcessAsync(CancellationToken ct)
     {
         using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
+        Dictionary<string, Person>? recipientPeople = null;
         foreach (var batch in await store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false))
         {
             using var claim = await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false);
@@ -39,6 +40,14 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
             if (batch.Status != BatchStatus.Waiting || batch.NoticesCompletedAt is null || batch.DeleteAfter is null || batch.DeleteAfter > clock.GetUtcNow())
             {
                 continue;
+            }
+            if (batch.NoticeRecipientIds.Length > 0)
+            {
+                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
+                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                {
+                    continue;
+                }
             }
             batch.Status = BatchStatus.Ready;
             batch.ReadyAt = clock.GetUtcNow();
@@ -70,6 +79,14 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
                 {
                     notification.Status = DeliveryStatus.Cancelled;
                     notification.Error = "This plan no longer needs a readiness notification.";
+                    await store.WriteAsync(notification, ct).ConfigureAwait(false);
+                    continue;
+                }
+                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
+                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople))
+                {
+                    notification.Status = DeliveryStatus.Failed;
+                    notification.Error = "A captured recipient requires a new notice revision before readiness can be confirmed.";
                     await store.WriteAsync(notification, ct).ConfigureAwait(false);
                     continue;
                 }
