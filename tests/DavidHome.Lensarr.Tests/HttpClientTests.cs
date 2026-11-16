@@ -310,6 +310,7 @@ public sealed class HttpClientTests
         services.AddLogging();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<ILibraryAccessQueries>(new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath));
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
         services.AddSingleton<ISyncHistoryStore>(fixture.HistoryStore);
