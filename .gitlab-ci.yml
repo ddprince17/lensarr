@@ -16,8 +16,11 @@ variables:
 application-checks:
   stage: validate
   image: mcr.microsoft.com/dotnet/sdk:10.0-noble
-  timeout: 30m
+  timeout: 45m
   variables:
+    # Bound scripts early enough to retain cleanup and artifact-upload headroom.
+    RUNNER_SCRIPT_TIMEOUT: "40m"
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "2m"
     LENSARR_WEB_TEST_PUBLISH_PATH: $CI_PROJECT_DIR/artifacts/publish
     NPM_CONFIG_CACHE: $CI_PROJECT_DIR/.npm
     DOTNET_ROLL_FORWARD: Major
@@ -58,7 +61,7 @@ application-checks:
     - dotnet format style DavidHome.Lensarr.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
     - dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
     - dotnet publish src/DavidHome.Lensarr --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
-    - dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
+    - dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'console;verbosity=normal' --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
   artifacts:
     when: always
     expire_in: 1 week

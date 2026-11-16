@@ -57,12 +57,14 @@ module.exports = async function verifyPeopleDuplicates(page, artifactPath) {
   const dialog = page.getByRole('dialog');
   try {
     await page.goto(origin + '/#people'); await page.reload();
+    await expect(panel).not.toHaveAttribute('open');
+    await expect(panel.locator('summary')).toContainText('Open Review matches');
+    await panel.locator('summary').click();
     await expect(panel.getByRole('alert')).toContainText('Matches temporarily unavailable.');
     failList = false;
     await panel.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(rows).toHaveCount(12);
-    await expect(panel).not.toHaveAttribute('open');
-    await panel.locator('summary').click();
+    await expect(panel).toHaveAttribute('open');
     await expect(rows.first()).toContainText('Same username: ddprince');
     await expect(rows.nth(1)).toContainText('Similar usernames: mediawatchr and mediawatcher');
     await expect(rows.nth(3)).toContainText('Shared email: viewer03@example.test');

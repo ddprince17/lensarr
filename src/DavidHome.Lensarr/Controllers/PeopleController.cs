@@ -15,6 +15,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
 /// <param name="queries">Indexed bounded reporting queries.</param>
+/// <param name="preferences">Atomic reviewed person preferences.</param>
 /// <param name="duplicates">Reviewed profile merges and retained aliases.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/people")]
@@ -23,7 +24,7 @@ public sealed class PeopleController(
     IReportingStore store,
     CurrentPersonService accounts,
     CleanupService cleanup,
-    IReportingQueries queries, PersonDuplicateService duplicates) : ReportingControllerBase
+    IReportingQueries queries, PersonDuplicateService duplicates, PersonPreferenceService preferences) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -113,6 +114,18 @@ public sealed class PeopleController(
         await store.WriteAsync(person, ct);
         await _cleanup.AuditAsync(Actor, "person.updated", person.Name, ct);
         return Ok();
+    }
+
+    /// <summary>Updates selected people’s reviewed preferences in one atomic commit.</summary>
+    /// <param name="input">Selected canonical identifiers and explicit optional preference choices.</param>
+    /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
+    /// <returns>Changed and unchanged counts for distinct selected people.</returns>
+    [HttpPatch("bulk")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> BulkUpdateAsync([FromBody] BulkPeopleInput input, CancellationToken ct)
+    {
+        var result = await preferences.UpdateAsync(input.Ids, input.LibraryAccessConfirmed, input.ReportEnabled, Actor, ct);
+        return Ok(new { changed = result.Changed, unchanged = result.Unchanged });
     }
 
     /// <summary>Merges two reviewed profiles while retaining destination entitlements.</summary>
