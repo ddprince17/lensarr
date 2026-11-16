@@ -427,13 +427,14 @@ public sealed class CleanupWorkflowTests
         await using var fixture = new TestFixture(clock);
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
-        await fixture.Store.WriteAsync(new Person { Id = "two", Name = "Two", Email = "two@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] });
+        var recipient = new Person { Id = "two", Name = "Two", Email = "two@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] };
+        await fixture.Store.WriteAsync(recipient);
         await fixture.Store.WriteAsync(new CleanupBatch { Id = "revision", Revision = 2, Status = BatchStatus.Notices, NoticeDays = 3, NoticeRecipientIds = ["one", "two"] });
         await fixture.Store.WriteManyAsync(new[]
         {
             new ReportDelivery { Id = "old", BatchId = "revision", BatchRevision = 1, PersonId = "two", Status = DeliveryStatus.Accepted, SentAt = clock.Now.AddDays(20) },
             new ReportDelivery { Id = "one", BatchId = "revision", BatchRevision = 2, PersonId = "one", Status = DeliveryStatus.Accepted, SentAt = clock.Now },
-            new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", Status = DeliveryStatus.Queued }
+            new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", NoticePreferenceFingerprint = NoticeTokens.Preferences(recipient), Status = DeliveryStatus.Queued }
         });
         fixture.Sender.Fail = true;
         await fixture.Reports.SendQueuedAsync(default);

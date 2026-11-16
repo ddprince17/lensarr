@@ -30,10 +30,11 @@ builder.Configuration["Reporting:DataPath"] = dataPath;
 builder.Services.AddOptions<ReportingOptions>().Bind(builder.Configuration.GetSection(ReportingOptions.SectionName))
     .ValidateDataAnnotations().ValidateOnStart();
 var demo = reporting.DemoMode;
-builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl));
+builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl, reporting.EmailItemLimit));
 builder.Services.AddDataProtection().SetApplicationName("DavidHome.Lensarr")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "keys")));
 builder.Services.AddSingleton<ISecretProtector, SecretProtector>();
+builder.Services.AddSingleton<INoticeProtection, NoticeProtection>();
 builder.Services.AddSqliteReportingStorage(Path.Combine(dataPath, demo ? "demo.db" : "reporting.db"));
 builder.Services.AddLensarrCore();
 builder.Services.AddMediaPlatformIntegrations();
@@ -46,6 +47,7 @@ builder.Services.AddScoped<PlexSetupService>();
 builder.Services.AddOpenAiExceptionRules();
 builder.Services.AddEmailReports();
 builder.Services.AddApplicationIdentity(Path.Combine(dataPath, demo ? "demo-identity.db" : "identity.db"), reporting.SecureCookies);
+builder.Services.AddNoticeSessionIsolation();
 builder.Services.AddSingleton<StartupState>();
 builder.Services.AddSingleton<IReportingInitializationProgress>(services => services.GetRequiredService<StartupState>());
 builder.Services.AddSingleton<IStartupPreparation, ApplicationStartupPreparation>();
@@ -75,6 +77,7 @@ builder.Services.AddAntiforgery(o =>
     o.Cookie.SecurePolicy = reporting.SecureCookies ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
 });
 builder.Services.AddAuthorization(o => o.AddPolicy(ApplicationRoles.Administrator, p => p.RequireRole(ApplicationRoles.Administrator)));
+builder.Services.AddPublicNoticeLimits();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
@@ -90,7 +93,11 @@ app.Use(async (context, next) =>
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Referrer-Policy"] = "same-origin";
         context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-        if (context.Request.Path.StartsWithSegments("/api"))
+        if (PublicNoticeHttp.IsPublic(context))
+        {
+            PublicNoticeHttp.Headers(context);
+        }
+        else if (context.Request.Path.StartsWithSegments("/api"))
         {
             // Identity cookie renewal also changes cache headers. Restore only an explicitly
             // private MVC policy on successful, authenticated responses; keep other APIs uncached.
@@ -114,8 +121,7 @@ app.Use(async (context, next) =>
 app.UseExceptionHandler();
 app.UseRouting();
 app.UseMiddleware<StartupAvailabilityMiddleware>();
-app.UseAuthentication();
-app.UseAuthorization();
+app.UseNoticeSessionIsolation();
 app.UseRateLimiter();
 app.Use(async (context, next) =>
 {
@@ -126,6 +132,7 @@ app.Use(async (context, next) =>
     }
     await next(context);
 });
+app.Map("/notice/{**path}", () => Results.NotFound(new { error = "This private notice link is invalid or has expired." }));
 app.MapStaticAssets().ShortCircuit();
 new StartupEndpointConventionBuilder(app.MapControllers()).ShortCircuit();
 app.Map("/api/{**path}", () => Results.NotFound(new { error = "API route not found." })).ShortCircuit();

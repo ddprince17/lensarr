@@ -19,6 +19,7 @@ internal sealed class SmtpTlsFixture : IAsyncDisposable
     private readonly IExceptionDiagnostics diagnostics;
     internal int Port { get; }
     internal bool Submitted { get; private set; }
+    internal string Message { get; private set; } = "";
     internal Exception? Failure { get; private set; }
     internal Task Completion { get; }
 
@@ -69,7 +70,7 @@ internal sealed class SmtpTlsFixture : IAsyncDisposable
                 else if (line == "DATA")
                 {
                     await ReplyAsync(writer, "354 Send message", ct);
-                    await ExpectMessageAsync(reader, ct);
+                    Message = await ExpectMessageAsync(reader, ct);
                     Submitted = true;
                     await ReplyAsync(writer, "250 Queued", ct);
                 }
@@ -108,14 +109,16 @@ internal sealed class SmtpTlsFixture : IAsyncDisposable
         }
     }
 
-    private static async Task ExpectMessageAsync(StreamReader reader, CancellationToken ct)
+    private static async Task<string> ExpectMessageAsync(StreamReader reader, CancellationToken ct)
     {
+        var message = new StringBuilder();
         while (await reader.ReadLineAsync(ct) is { } line)
         {
             if (line == ".")
             {
-                return;
+                return message.ToString();
             }
+            message.AppendLine(line.StartsWith("..", StringComparison.Ordinal) ? line[1..] : line);
         }
         throw new EndOfStreamException("SMTP client closed the TLS fixture before completing the message.");
     }

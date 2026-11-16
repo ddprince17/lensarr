@@ -9,8 +9,9 @@ namespace DavidHome.Lensarr.Notifications.Email;
 
 /// <summary>Submits removal notices through TLS SMTP with deterministic message identifiers.</summary>
 /// <param name="secrets">Persistent application secret protection.</param>
-/// <param name="diagnostics">Redacts the SMTP password, including unsaved test credentials, from failures.</param>
-public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnostics diagnostics) : IReportSender
+/// <param name="diagnostics">Redacts SMTP credentials and the private bearer from failures.</param>
+/// <param name="notices">Purpose-separated private mail protection; operational test/readiness messages have no private envelope.</param>
+public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnostics diagnostics, INoticeProtection? notices = null) : IReportSender
 {
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -36,25 +37,28 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         message.From.Add(new MailboxAddress(settings.FromName, from.Address));
         message.To.Add(recipient);
         message.Subject = delivery.Subject;
-        message.Body = new BodyBuilder { HtmlBody = delivery.Html }.ToMessageBody();
+        var content = delivery.NoticeContentCiphertext.Length == 0 ? null :
+            (notices ?? throw new InvalidOperationException("Private notice mail protection is not configured.")).ReadMail(delivery.NoticeContentCiphertext);
+        var noticeSecret = content?.Token is null ? "" : _secrets.Protect(content.Token);
+        message.Body = new BodyBuilder { HtmlBody = content?.Html ?? delivery.Html, TextBody = content?.Text }.ToMessageBody();
         using var client = new SmtpClient();
         client.Timeout = 60000;
         if (settings.AllowSelfSignedCertificates)
         {
             client.ServerCertificateValidationCallback = (_, certificate, chain, errors) => SmtpCertificateValidator.Validate(certificate, chain, errors);
         }
-        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection").ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection", noticeSecret).ConfigureAwait(false);
         if (settings.Username.Length > 0)
         {
             var password = _secrets.Unprotect(settings.PasswordCiphertext);
-            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings, "authentication").ConfigureAwait(false);
+            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings, "authentication", noticeSecret).ConfigureAwait(false);
         }
-        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission").ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission", noticeSecret).ConfigureAwait(false);
         // SMTP acceptance is persisted separately from delivery to an inbox.
-        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect").ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect", noticeSecret).ConfigureAwait(false);
     }
 
-    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step)
+    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step, string noticeSecret)
     {
         try
         {
@@ -63,7 +67,7 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         catch (Exception ex) when (ex is SocketException or IOException or SslHandshakeException or
             AuthenticationException or SmtpCommandException or SmtpProtocolException or NotSupportedException)
         {
-            var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext };
+            var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext, PlexAccountSecretCiphertext = noticeSecret };
             var diagnostic = _diagnostics.Sanitize(ex, provider);
             var message = _diagnostics.SanitizeText(FailureMessage(ex, settings, step), provider);
             throw new ReportingException(message, 502, diagnostic);

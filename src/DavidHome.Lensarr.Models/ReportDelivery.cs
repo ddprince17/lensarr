@@ -13,6 +13,12 @@ public record ReportDelivery : Entity
     public string Subject { get; set; } = "";
     /// <summary>Escaped recipient notice HTML, including only entitled planned content.</summary>
     public string Html { get; set; } = "";
+    /// <summary>The protected HTML/text notice envelope, including any private bearer link.</summary>
+    public string NoticeContentCiphertext { get; set; } = "";
+    /// <summary>The recipient preferences captured before rendering; explicit retries cannot silently expand the notice.</summary>
+    public string NoticePreferenceFingerprint { get; set; } = "";
+    /// <summary>The optional issued capability hash; the bearer is only in protected mail content.</summary>
+    public string? PublicNoticeGrantId { get; set; }
     /// <summary>The persisted workflow or provider-request state.</summary>
     public DeliveryStatus Status { get; set; }
     /// <summary>The timestamp when this document or plan was created.</summary>

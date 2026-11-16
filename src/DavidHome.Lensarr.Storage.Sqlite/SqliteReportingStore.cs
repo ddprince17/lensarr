@@ -12,6 +12,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
 {
     private readonly ILogger<SqliteReportingStore>? _logger;
     private readonly IReportingInitializationProgress? _progress;
+    private readonly DavidHome.Lensarr.Core.NoticeChangeSignal? _noticeChanges;
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writer = new(1, 1);
 
@@ -19,11 +20,13 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     /// <param name="path">The database location or provider-relative request route.</param>
     /// <param name="logger">Optional application logging for reporting preparation.</param>
     /// <param name="progress">Optional database-free startup progress.</param>
-    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null, IReportingInitializationProgress? progress = null)
+    /// <param name="noticeChanges">Optional committed-state notifications for public notice views.</param>
+    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null, IReportingInitializationProgress? progress = null, DavidHome.Lensarr.Core.NoticeChangeSignal? noticeChanges = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _logger = logger;
         _progress = progress;
+        _noticeChanges = noticeChanges;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -79,6 +82,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, PublicNoticeStorage.Schema, cancellationToken).ConfigureAwait(false);
         EndPreparation("database-schema", schemaTimer);
         var reportingTimer = BeginPreparation("reporting-indexes");
         await using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");
@@ -173,6 +177,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             var projection = new ReportingChanges();
             var canonicalStart = elapsed.Elapsed.TotalMilliseconds;
             var changedDocuments = 0;
+            var changedTypes = new HashSet<string>();
             var processed = 0;
             progress?.Report(new StorageWriteProgress(StorageWriteStage.Canonical, processed, total));
             foreach (var change in changes)
@@ -185,6 +190,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                     projection.Add(change, before);
                     await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
                     changedDocuments++;
+                    changedTypes.Add(change.Type);
                 }
                 processed++;
                 if (processed % 256 == 0 || processed == total)
@@ -205,6 +211,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             progress?.Report(new StorageWriteProgress(StorageWriteStage.Commit, processed, total));
             cancellationToken.ThrowIfCancellationRequested();
             transaction.Commit();
+            _noticeChanges?.Committed(changedTypes);
             var metrics = reporting.Metrics;
             _logger?.LogInformation("Storage commit completed: total {TotalMilliseconds} ms, wait {WriterWaitMilliseconds} ms, begin {BeginMilliseconds} ms, canonical {CanonicalMilliseconds} ms, projection {ProjectionMilliseconds} ms, commit {CommitMilliseconds} ms; documents {ChangedDocuments}, partitions {Partitions}, full event rewrites {RewrittenEvents}, titles {Titles}, global event refreshes {GlobalEventRefreshes}, global usage refreshes {GlobalUsageRefreshes}.",
                 elapsed.Elapsed.TotalMilliseconds, waitMilliseconds, beginMilliseconds, canonicalMilliseconds, projectionMilliseconds, elapsed.Elapsed.TotalMilliseconds - commitStart,
@@ -236,6 +243,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             await WriteDocumentAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
             await new ReportingProjection(connection, transaction).ApplyAsync(projection, cancellationToken).ConfigureAwait(false);
             transaction.Commit();
+            _noticeChanges?.Committed([change.Type]);
             return updated;
         }
         finally
@@ -290,6 +298,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
             command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
         }
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await PublicNoticeStorage.ApplyAsync(connection, transaction, change, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Releases resources owned by this application service.</summary>

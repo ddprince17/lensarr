@@ -18,6 +18,7 @@ public static class SqliteServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        services.AddSingleton<IPublicNoticeQueries>(_ => new SqlitePublicNoticeQueries(path));
         services.AddSingleton<ITvBrowseQueries>(_ => new SqliteTvBrowseQueries(path));
         services.AddSingleton<ITvDiscoveryQueries>(_ => new SqliteTvDiscoveryQueries(path));
         services.AddSingleton<IArtworkOnDemand>(provider => new SqliteArtworkOnDemand(path, provider.GetRequiredService<IArtworkCache>()));
@@ -30,6 +31,6 @@ public static class SqliteServiceCollectionExtensions
         services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
         services.AddSingleton<IMediaRequesterQueries>(_ => new SqliteMediaRequesterQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
-        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>(), _.GetService<IReportingInitializationProgress>()));
+        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>(), _.GetService<IReportingInitializationProgress>(), _.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
     }
 }

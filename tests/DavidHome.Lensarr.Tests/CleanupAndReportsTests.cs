@@ -324,7 +324,8 @@ public sealed class CleanupAndReportsTests
             await fixture.Reports.QueueAsync("rendered-batch", "admin", default);
             var deliveries = await fixture.Store.ReadAllAsync<ReportDelivery>();
             Assert.AreEqual(2, deliveries.Length);
-            Assert.IsTrue(deliveries.All(delivery => delivery.Html == "Rendered notice for " + delivery.PersonId));
+            Assert.IsTrue(deliveries.All(delivery => delivery.Html.Length == 0 &&
+                fixture.NoticeProtection.ReadMail(delivery.NoticeContentCiphertext).Html == "Rendered notice for " + delivery.PersonId));
         }
         Assert.AreEqual(2, fixture.Renderer.Calls);
     }

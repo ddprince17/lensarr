@@ -14,6 +14,8 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddLensarrCore(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddSingleton<NoticeChangeSignal>();
+        services.AddScoped<PublicNoticeService>();
         services.AddSingleton<OperationGate>();
         services.AddSingleton<CleanupCoordinator>();
         services.AddSingleton<SyncStatus>();

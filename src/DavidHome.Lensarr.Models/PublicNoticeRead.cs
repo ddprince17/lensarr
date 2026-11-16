@@ -1,0 +1,9 @@
+namespace DavidHome.Lensarr.Models;
+
+/// <summary>A bounded snapshot page and its same-transaction canonical authorization evidence.</summary>
+/// <param name="Access">The canonical binding evidence.</param>
+/// <param name="Items">The bounded frozen entries.</param>
+/// <param name="Matches">The exact global search count.</param>
+/// <param name="HasMore">Whether a continuation exists.</param>
+/// <param name="InventoryVerified">Whether every displayed frozen source/copy identity remains entitled and verified.</param>
+public sealed record PublicNoticeRead(PublicNoticeAccess Access, PublicNoticeItem[] Items, int Matches, bool HasMore, bool InventoryVerified);
