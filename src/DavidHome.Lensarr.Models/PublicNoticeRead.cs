@@ -6,4 +6,8 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="Matches">The exact global search count.</param>
 /// <param name="HasMore">Whether a continuation exists.</param>
 /// <param name="InventoryVerified">Whether every displayed frozen source/copy identity remains entitled and verified.</param>
-public sealed record PublicNoticeRead(PublicNoticeAccess Access, PublicNoticeItem[] Items, int Matches, bool HasMore, bool InventoryVerified);
+public sealed record PublicNoticeRead(PublicNoticeAccess Access, PublicNoticeItem[] Items, int Matches, bool HasMore, bool InventoryVerified)
+{
+    /// <summary>The exact section-filter count before applying the global search or pagination.</summary>
+    public int FilterTotal { get; init; }
+}

@@ -9,4 +9,8 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="ExpiresAt">The captured waiting deadline, or null before the wait begins.</param>
 /// <param name="ServerTime">The authoritative response time used to clear an open page at its deadline.</param>
 /// <param name="NextCursor">Protected continuation state, or null at the end.</param>
-public sealed record PublicNoticePage(string PlanName, int Total, int Matches, int Start, PublicNoticeEntry[] Items, string? NextCursor, DateTimeOffset? ExpiresAt, DateTimeOffset ServerTime);
+public sealed record PublicNoticePage(string PlanName, int Total, int Matches, int Start, PublicNoticeEntry[] Items, string? NextCursor, DateTimeOffset? ExpiresAt, DateTimeOffset ServerTime)
+{
+    /// <summary>The exact section-filter count before applying the global search or pagination.</summary>
+    public int FilterTotal { get; init; }
+}

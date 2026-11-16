@@ -32,6 +32,31 @@ public sealed class PublicNoticeBrowserTests
         }
     }
 
+    [DataTestMethod]
+    [DataRow(1440, 1000, "related")]
+    [DataRow(390, 844, "related")]
+    [DataRow(1440, 1000, "other")]
+    [DataRow(390, 844, "other")]
+    public async Task SectionLinksOpenTheirFrozenFilterAndPreserveFocusSearchPagingAndRevocation(int width, int height, string filter)
+    {
+        RequireBrowser();
+        await using var fixture = new PublicNoticeWebFixture();
+        await fixture.StartAsync("/library");
+        var batch = await PublicNoticeTestPlan.CreateAsync(fixture.Data, 30);
+        await NoticeRequestFixture.SeedAsync(fixture.Data, 15, 30);
+        using var queued = await fixture.PostAsync($"api/v1/reports/{batch.Id}/send", new { });
+        queued.EnsureSuccessStatusCode();
+        var delivery = (await fixture.Data.Store.ReadAllAsync<ReportDelivery>()).Single(row => row.PersonId == "first");
+        var mail = fixture.Protection.ReadMail(delivery.NoticeContentCiphertext);
+        var links = System.Text.RegularExpressions.Regex.Matches(mail.Html, "href=\"([^\"]*filter=(?:related|other)[^\"]*)\"")
+            .Select(match => new Uri(WebUtility.HtmlDecode(match.Groups[1].Value))).ToArray();
+        Assert.AreEqual(2, links.Length);
+        Assert.IsTrue(links.All(link => link.Fragment == "#" + mail.Token), "Both section links must use the same recipient capability.");
+        Assert.IsTrue(links.Select(link => link.Query).Distinct().Count() == 2);
+        await RunAsync(fixture, batch, mail.Token!, 30, width, height, "section-" + filter);
+        Assert.AreEqual(0, fixture.Data.Sender.Calls);
+    }
+
     [TestMethod]
     public async Task MaximumPlanPagesAndSearchMeetTheRenderedBudgetOnLargeUnrelatedInventory()
     {
@@ -57,7 +82,7 @@ public sealed class PublicNoticeBrowserTests
     private async Task RunAsync(PublicNoticeWebFixture fixture, CleanupBatch batch, string token, int total, int width, int height, string mode)
     {
         var start = new ProcessStartInfo("node") { WorkingDirectory = fixture.Root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("tests/browser/public-notice.cjs");
+        start.ArgumentList.Add(mode.StartsWith("section-", StringComparison.Ordinal) ? "tests/browser/public-notice-sections.cjs" : "tests/browser/public-notice.cjs");
         start.Environment["LENSARR_TEST_URL"] = fixture.BaseUrl;
         start.Environment["LENSARR_PUBLIC_TOKEN"] = token;
         start.Environment["LENSARR_PUBLIC_BATCH"] = batch.Id;

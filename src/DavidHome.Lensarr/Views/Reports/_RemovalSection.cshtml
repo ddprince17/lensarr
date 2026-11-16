@@ -4,6 +4,10 @@
 {
     <p>@Model.Description</p>
 }
+@if (Model.Total is { } total)
+{
+    <p>Showing @Model.Items.Length of @total items in this section.</p>
+}
 <ul>
     @foreach (var item in Model.Items)
     {
@@ -29,3 +33,8 @@
         <li>@Model.EmptyMessage</li>
     }
 </ul>
+
+@if (Model.FullListUrl is not null)
+{
+    <p><a href="@Model.FullListUrl">View all @Model.Total items in this section</a></p>
+}

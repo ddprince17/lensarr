@@ -10,6 +10,10 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="Text">The matching plain-text email body.</param>
 public sealed record EmailNotice(RecipientReport Report, int Shown, int Total, string? FullListUrl, string Text, int RequestedTotal, int OtherTotal)
 {
+    /// <summary>The same private capability opened in the related section, only when that section is truncated.</summary>
+    public string? RelatedListUrl { get; init; }
+    /// <summary>The same private capability opened in the other section, only when that section is truncated.</summary>
+    public string? OtherListUrl { get; init; }
     /// <summary>Prevents accidental formatting from exposing private link content.</summary>
     public override string ToString() => "Private email notice";
 }

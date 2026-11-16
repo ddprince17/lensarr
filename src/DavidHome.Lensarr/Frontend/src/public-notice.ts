@@ -1,5 +1,7 @@
 import './public-notice.css';
 
+import type { NoticeItemFilter } from './models/notice-item-filter';
+import type { RequestRelationship } from './models/request-relationship';
 import type { NoticePage } from './models/notice-page';
 
 function element<T extends HTMLElement>(selector: string): T {
@@ -7,7 +9,9 @@ function element<T extends HTMLElement>(selector: string): T {
   if (!result) throw new Error('The private notice page is incomplete.');
   return result;
 }
-const list = element<HTMLOListElement>('#notice-items');
+const list = element<HTMLTableSectionElement>('#notice-items');
+const table = element<HTMLTableElement>('#notice-table');
+const filter = element<HTMLSelectElement>('#notice-filter');
 const status = element<HTMLParagraphElement>('#notice-status');
 const count = element<HTMLParagraphElement>('#notice-count');
 const plan = element<HTMLParagraphElement>('#notice-plan');
@@ -20,16 +24,33 @@ const next = element<HTMLButtonElement>('#notice-next');
 const retry = element<HTMLButtonElement>('#notice-retry');
 const storageKey = 'lensarr.private-notice:' + location.pathname;
 const fragment = location.hash.slice(1);
+const filterHint = new URLSearchParams(location.search).get('filter');
+const filterStorageKey = storageKey + '.filter';
+const isFilter = (value: string): value is NoticeItemFilter =>
+  value === 'all' || value === 'related' || value === 'other';
+let submittedFilter: NoticeItemFilter = filterHint && isFilter(filterHint) ? filterHint : 'all';
 history.replaceState(null, '', location.pathname);
 let token = fragment;
 try {
   if (token) sessionStorage.setItem(storageKey, token);
-  else token = sessionStorage.getItem(storageKey) ?? '';
+  else {
+    token = sessionStorage.getItem(storageKey) ?? '';
+    const restored = sessionStorage.getItem(filterStorageKey);
+    if (filterHint === null && restored && isFilter(restored)) submittedFilter = restored;
+  }
 } catch {
   console.warn(
     'Private notice tab storage is unavailable; keep the email link to reopen this page.',
   );
 }
+filter.value = submittedFilter;
+const relationshipLabels: Record<RequestRelationship, string> = {
+  unknown: 'Unknown',
+  directMovie: 'Direct movie request',
+  relatedSeries: 'Related series request · season scope unrecorded',
+  relatedSeason: 'Related season request · not episode-specific',
+  noMatchingRequest: 'No matching request',
+};
 let submittedSearch = '';
 let currentCursor: string | null = null;
 let nextCursor: string | null = null;
@@ -42,7 +63,7 @@ let invalid = false;
 
 function clearContent(): void {
   list.replaceChildren();
-  list.hidden = true;
+  table.hidden = true;
   plan.textContent = '';
   count.textContent = '';
   expiry.textContent = '';
@@ -72,6 +93,7 @@ function revoke(): void {
   token = '';
   try {
     sessionStorage.removeItem(storageKey);
+    sessionStorage.removeItem(filterStorageKey);
   } catch {
     console.warn('Private notice tab storage could not be cleared.');
   }
@@ -85,12 +107,17 @@ function render(page: NoticePage, elapsed: number): void {
     return;
   }
   plan.textContent = page.planName;
-  count.textContent = `${page.total} planned items in your notice.`;
+  count.textContent = `${page.total} planned items in your notice. ${page.filterTotal} in this filter before search.`;
   status.textContent = page.items.length
     ? `Showing ${page.start}–${page.start + page.items.length - 1} of ${page.matches} matching planned items.`
-    : 'No planned items match this search.';
+    : 'No planned items match this filter and search.';
   for (const item of page.items) {
-    const row = document.createElement('li');
+    const row = document.createElement('tr');
+    const details = document.createElement('td');
+    const relationship = document.createElement('td');
+    relationship.className = 'notice-relationship';
+    relationship.dataset.relationship = item.relationship;
+    relationship.textContent = relationshipLabels[item.relationship] ?? 'Unknown';
     row.dataset.noticeItem = '';
     const section = document.createElement('span');
     section.className = 'notice-section';
@@ -100,12 +127,12 @@ function render(page: NoticePage, elapsed: number): void {
     const reason = document.createElement('p');
     reason.className = 'notice-reason';
     reason.textContent = item.reason;
-    row.append(section, title, reason);
+    details.append(section, title, reason);
     if (item.requestContext) {
       const context = document.createElement('p');
       context.className = 'notice-context';
       context.textContent = item.requestContext;
-      row.append(context);
+      details.append(context);
     }
     if (item.episodeLabels.length) {
       const episodes = document.createElement('ul');
@@ -115,11 +142,12 @@ function render(page: NoticePage, elapsed: number): void {
         episode.textContent = label;
         episodes.append(episode);
       }
-      row.append(episodes);
+      details.append(episodes);
     }
+    row.append(details, relationship);
     list.append(row);
   }
-  list.hidden = false;
+  table.hidden = false;
   form.hidden = false;
   pagination.hidden = false;
   previous.disabled = previousCursors.length === 0;
@@ -138,6 +166,7 @@ function render(page: NoticePage, elapsed: number): void {
 }
 async function loadPage(cursor: string | null): Promise<void> {
   if (invalid || document.hidden) return;
+  const focus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const version = ++generation;
   pageRequest?.abort();
   pageRequest = new AbortController();
@@ -147,6 +176,7 @@ async function loadPage(cursor: string | null): Promise<void> {
   currentCursor = cursor;
   const started = performance.now();
   const url = new URL('items', location.href);
+  url.searchParams.set('filter', submittedFilter);
   if (submittedSearch) url.searchParams.set('search', submittedSearch);
   if (cursor) url.searchParams.set('cursor', cursor);
   try {
@@ -169,6 +199,8 @@ async function loadPage(cursor: string | null): Promise<void> {
     const page = (await response.json()) as NoticePage;
     if (version !== generation || invalid || document.hidden) return;
     render(page, performance.now() - started);
+    if (!invalid && focus && document.activeElement === document.body)
+      focus.focus({ preventScroll: true });
     if (!invalid) void watch();
   } catch {
     if (version === generation && !invalid) unavailable();
@@ -219,6 +251,17 @@ async function watch(): Promise<void> {
     if (watchRequest === controller) watchRequest = undefined;
   }
 }
+filter.addEventListener('change', () => {
+  if (!isFilter(filter.value)) return;
+  submittedFilter = filter.value;
+  try {
+    sessionStorage.setItem(filterStorageKey, submittedFilter);
+  } catch {
+    console.warn('Private notice filter storage is unavailable.');
+  }
+  previousCursors = [];
+  void loadPage(null);
+});
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   submittedSearch = search.value.trim();
@@ -251,4 +294,7 @@ window.addEventListener('pagehide', () => {
   clearContent();
 });
 if (!/^[A-Za-z0-9_-]{43}$/.test(token)) revoke();
-else void loadPage(null).then(watch);
+else if (filterHint !== null && !isFilter(filterHint)) {
+  form.hidden = false;
+  status.textContent = 'That planned-item filter is invalid. Choose a filter, then Search.';
+} else void loadPage(null).then(watch);

@@ -19,6 +19,12 @@
       </p>
       <p id="notice-expiry" class="notice-muted"></p>
       <form id="notice-search-form" role="search" hidden>
+        <label for="notice-filter">Show planned items</label>
+        <select id="notice-filter">
+          <option value="all">All planned items</option>
+          <option value="related">Related to my requests</option>
+          <option value="other">Other planned items</option>
+        </select>
         <label for="notice-search">Search planned items</label>
         <div class="notice-search-row">
           <input
@@ -34,7 +40,15 @@
       </form>
       <p id="notice-status" role="status" aria-live="polite">Opening your notice…</p>
       <p id="notice-count" class="notice-muted"></p>
-      <ol id="notice-items" aria-label="Planned items" hidden></ol>
+      <table id="notice-table" aria-label="Planned items" hidden>
+        <thead>
+          <tr>
+            <th scope="col">Planned item</th>
+            <th scope="col">Your request</th>
+          </tr>
+        </thead>
+        <tbody id="notice-items"></tbody>
+      </table>
       <nav id="notice-pagination" aria-label="Planned item pages" hidden>
         <button id="notice-previous" type="button" disabled>Previous</button>
         <button id="notice-next" type="button" disabled>Next</button>

@@ -47,6 +47,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var enabledSeerr = snapshot.Connections.Where(x => x.Enabled && x.Kind == ProviderKind.Seerr).Select(x => x.Id).ToHashSet();
         var requests = snapshot.Requests.Where(x => enabledSeerr.Contains(x.ConnectionId) &&
             userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalUserId)) == person.Id).ToArray();
+        var requestMatchingKnown = enabledSeerr.Count > 0 && snapshot.Users.Any(user => enabledSeerr.Contains(user.ConnectionId) &&
+            userMap.GetValueOrDefault(Identity.For(user.ConnectionId, user.ExternalId)) == person.Id);
         var requested = new List<ReportItem>();
         var other = new List<ReportItem>();
         var warnings = new List<string>();
@@ -98,8 +100,27 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             {
                 context += " · related series/season request; no episode-specific request is inferred";
             }
+            RequestRelationship relationship;
+            if (matches.Length > 0)
+            {
+                relationship = item.Kind == MediaKind.Movie ? RequestRelationship.DirectMovie
+                    : matches.Any(request => request.Seasons.Length > 0) ? RequestRelationship.RelatedSeason : RequestRelationship.RelatedSeries;
+            }
+            else if (!requestMatchingKnown || item.Kind == MediaKind.Series && related.Length > 0 &&
+                (related.Any(request => request.Seasons.Length == 0) || target.ScopeKind != CleanupScopeKind.WholeTitle && target.SeasonNumber is null))
+            {
+                relationship = RequestRelationship.Unknown;
+            }
+            else
+            {
+                relationship = RequestRelationship.NoMatchingRequest;
+            }
             var report = new ReportItem(target.ItemKey, target.Title, target.Reason, target.EstimatedBytes, context)
-            { EpisodeLabels = target.EpisodeLabels, ScopeKind = target.ScopeKind };
+            {
+                EpisodeLabels = target.EpisodeLabels,
+                ScopeKind = target.ScopeKind,
+                Relationship = relationship
+            };
             (matches.Length > 0 ? requested : other).Add(report);
         }
         if (changed > 0)
@@ -118,8 +139,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             warnings.Add("An administrator must confirm this person's library access before exporting or sending their report.");
         }
-        if (enabledSeerr.Count > 0 && !snapshot.Users.Any(x => enabledSeerr.Contains(x.ConnectionId) &&
-            userMap.GetValueOrDefault(Identity.For(x.ConnectionId, x.ExternalId)) == person.Id))
+        if (enabledSeerr.Count > 0 && !requestMatchingKnown)
         {
             warnings.Add("No linked Seerr account. Review account matching before sending this report.");
         }

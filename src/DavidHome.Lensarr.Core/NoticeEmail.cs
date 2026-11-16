@@ -29,7 +29,13 @@ public static class NoticeEmail
         {
             throw new ArgumentException("A valid private full-list URL is required for an overflow email.", nameof(fullListUrl));
         }
-        var selected = Ordered(report).Take(limit).ToArray();
+        var ordered = Ordered(report).ToArray();
+        var relatedBudget = Math.Min(report.Requested.Length, (limit + 1) / 2);
+        var otherBudget = Math.Min(report.Other.Length, limit - relatedBudget);
+        relatedBudget = Math.Min(report.Requested.Length, limit - otherBudget);
+        otherBudget = Math.Min(report.Other.Length, limit - relatedBudget);
+        var selected = ordered.Where(entry => entry.Requested).Take(relatedBudget)
+            .Concat(ordered.Where(entry => !entry.Requested).Take(otherBudget)).ToArray();
         var shown = report with
         {
             Requested = [.. selected.Where(item => item.Requested).Select(item => item.Item)],
@@ -40,19 +46,10 @@ public static class NoticeEmail
             .AppendLine($"Showing {selected.Length} of {total} planned items.")
             .AppendLine($"The administrator will wait {report.NoticeDays} days after all required notices are complete before a final review.")
             .AppendLine("Files remain until a separate administrator decision confirms deletion.");
-        foreach (var entry in selected)
-        {
-            text.AppendLine().AppendLine(entry.Requested ? "Related to your requests" : "Other planned items")
-                .AppendLine(entry.Item.Title).AppendLine(entry.Item.Reason);
-            if (entry.Item.RequestContext is not null)
-            {
-                text.AppendLine(entry.Item.RequestContext);
-            }
-            foreach (var label in entry.Item.EpisodeLabels)
-            {
-                text.AppendLine(label);
-            }
-        }
+        var relatedLink = fullListUrl is not null && shown.Requested.Length < report.Requested.Length ? SectionLink(fullListUrl, "related") : null;
+        var otherLink = fullListUrl is not null && shown.Other.Length < report.Other.Length ? SectionLink(fullListUrl, "other") : null;
+        AppendSection(text, "Related to your requests", shown.Requested, report.Requested.Length, relatedLink);
+        AppendSection(text, "Other planned items", shown.Other, report.Other.Length, otherLink);
         if (total > selected.Length && fullListUrl is not null)
         {
             text.AppendLine().AppendLine("View all " + total + " planned items: " + fullListUrl)
@@ -62,6 +59,34 @@ public static class NoticeEmail
         {
             text.AppendLine(warning);
         }
-        return new EmailNotice(shown, selected.Length, total, fullListUrl, text.ToString(), report.Requested.Length, report.Other.Length);
+        return new EmailNotice(shown, selected.Length, total, fullListUrl, text.ToString(), report.Requested.Length, report.Other.Length)
+        {
+            RelatedListUrl = relatedLink,
+            OtherListUrl = otherLink
+        };
     }
+
+    private static string SectionLink(string fullListUrl, string filter) => new UriBuilder(fullListUrl) { Query = "filter=" + filter }.Uri.AbsoluteUri;
+
+    private static void AppendSection(StringBuilder text, string heading, ReportItem[] items, int total, string? link)
+    {
+        text.AppendLine().AppendLine(heading).AppendLine($"Showing {items.Length} of {total} items in this section.");
+        foreach (var item in items)
+        {
+            text.AppendLine(item.Title).AppendLine(item.Reason);
+            if (item.RequestContext is not null)
+            {
+                text.AppendLine(item.RequestContext);
+            }
+            foreach (var label in item.EpisodeLabels)
+            {
+                text.AppendLine(label);
+            }
+        }
+        if (link is not null)
+        {
+            text.AppendLine("View all items in this section: " + link);
+        }
+    }
+
 }
