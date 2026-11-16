@@ -8,10 +8,12 @@ namespace DavidHome.Lensarr.Api;
 /// <param name="Email">The reviewed or provider-reported email address; reports require an explicit recipient mapping.</param>
 /// <param name="AllowedLibraryIds">Confirmed connection-qualified library keys; an explicit wildcard permits all libraries.</param>
 /// <param name="ReportEnabled">Whether this person is configured to receive planned-removal notices.</param>
+/// <param name="LibraryAccess">Optional revision-checked typed access selection.</param>
 /// <param name="LibraryAccessConfirmed">Whether an administrator reviewed this person&apos;s report content entitlements.</param>
 public record PersonInput(
     [property: JsonRequired] string Name,
     string? Email,
-    [property: JsonRequired] string[] AllowedLibraryIds,
+    string[]? AllowedLibraryIds,
     bool ReportEnabled,
-    bool LibraryAccessConfirmed);
+    bool LibraryAccessConfirmed,
+    PersonLibraryAccessInput? LibraryAccess = null);

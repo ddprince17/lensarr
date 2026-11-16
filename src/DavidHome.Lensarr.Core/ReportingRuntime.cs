@@ -4,8 +4,9 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="DemoMode">Whether provider mutations and external calls are replaced or blocked for the isolated demo.</param>
 /// <param name="SyncHistoryRetentionDays">The maximum age of retained import diagnostic records.</param>
 /// <param name="ApplicationUrl">An optional host-configured public URL taking precedence over the saved setting.</param>
+/// <param name="PermissionFreshnessHours">Maximum age of verified automatic permissions before reads temporarily fail closed.</param>
 /// <param name="EmailItemLimit">The total planned items displayed across both email sections.</param>
-public record ReportingRuntime(bool DemoMode, int SyncHistoryRetentionDays = 30, string? ApplicationUrl = null, int EmailItemLimit = 10)
+public record ReportingRuntime(bool DemoMode, int SyncHistoryRetentionDays = 30, string? ApplicationUrl = null, int EmailItemLimit = 10, int PermissionFreshnessHours = 24)
 {
     /// <summary>Whether host configuration manages the public URL instead of the Settings editor.</summary>
     public bool ApplicationUrlManaged => !string.IsNullOrWhiteSpace(ApplicationUrl);

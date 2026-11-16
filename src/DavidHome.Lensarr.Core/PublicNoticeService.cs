@@ -22,7 +22,7 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     {
         if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.CancellationRequestedAt is not null ||
             !batch.NoticeRecipientIds.Contains(person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
-            !person.LibraryAccessConfirmed || report.IdentityVerificationFailed || report.PersonId != person.Id ||
+            !person.LibraryAccessConfirmed || !LibraryAccessRules.Available(person, _clock.GetUtcNow()) || report.IdentityVerificationFailed || report.PersonId != person.Id ||
             report.BatchId != batch.Id || report.BatchRevision != batch.Revision)
         {
             throw new ReportingException("Review the active notice plan and recipient before preparing a private link.", 409);
@@ -40,6 +40,7 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
             PreferenceFingerprint = NoticeTokens.Preferences(person),
             PlanName = report.BatchName,
             TotalItems = report.Requested.Length + report.Other.Length,
+            LibraryAccessRequirements = report.Requested.Concat(report.Other).Select(item => item.AuthorizedLibraryIds).Where(ids => ids.Length > 0).ToArray(),
             Warnings = [.. report.Warnings]
         };
         var targets = batch.Targets.ToDictionary(target => target.ItemKey, StringComparer.Ordinal);

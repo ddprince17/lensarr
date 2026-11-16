@@ -30,7 +30,7 @@ builder.Configuration["Reporting:DataPath"] = dataPath;
 builder.Services.AddOptions<ReportingOptions>().Bind(builder.Configuration.GetSection(ReportingOptions.SectionName))
     .ValidateDataAnnotations().ValidateOnStart();
 var demo = reporting.DemoMode;
-builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl, reporting.EmailItemLimit));
+builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl, reporting.EmailItemLimit, reporting.PermissionFreshnessHours));
 builder.Services.AddDataProtection().SetApplicationName("DavidHome.Lensarr")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "keys")));
 builder.Services.AddSingleton<ISecretProtector, SecretProtector>();

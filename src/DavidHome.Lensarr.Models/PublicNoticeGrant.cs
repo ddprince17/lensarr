@@ -19,6 +19,8 @@ public sealed record PublicNoticeGrant : Entity
     public string PlanName { get; init; } = "";
     /// <summary>The full frozen authorized item count.</summary>
     public int TotalItems { get; init; }
+    /// <summary>Each frozen item requires at least one currently usable alternative library grant.</summary>
+    public string[][] LibraryAccessRequirements { get; init; } = [];
     /// <summary>The frozen report guidance.</summary>
     public string[] Warnings { get; init; } = [];
 }

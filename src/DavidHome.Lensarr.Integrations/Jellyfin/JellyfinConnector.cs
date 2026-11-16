@@ -122,6 +122,8 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
             Probe = probe,
             Items = items,
             Users = users,
+            LibraryAccess = userDoc.RootElement.Elements().Select(row => JellyfinLibraryAccess.Read(c, row, probe)).ToList(),
+            LibraryAccessComplete = true,
             Counters = counters,
             Events = [.. history.Events, .. activity.Events],
             CatalogComplete = true,

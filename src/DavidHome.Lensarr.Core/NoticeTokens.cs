@@ -28,15 +28,20 @@ public static class NoticeTokens
     /// <summary>Captures the recipient's current privacy and delivery preferences, excluding display-only changes.</summary>
     /// <param name="person">The canonical recipient.</param>
     /// <returns>A non-secret fingerprint; any relevant preference change revokes the old grant.</returns>
-    public static string Preferences(Person person) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+    public static string Preferences(Person person)
     {
-        person.Id,
-        person.Email,
-        person.MergedIntoId,
-        person.ReportEnabled,
-        person.LibraryAccessConfirmed,
-        libraries = person.AllowedLibraryIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
-    }, ModelJson.Options)));
+        var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            person.Id,
+            person.Email,
+            person.MergedIntoId,
+            person.ReportEnabled,
+            person.LibraryAccessConfirmed,
+            libraries = person.AllowedLibraryIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+        }, ModelJson.Options)));
+        return person.LibraryAccessInvalidatedAt is null ? fingerprint : Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(fingerprint + ":" + person.LibraryAccessInvalidatedAt.Value.ToString("O"))));
+    }
 
     /// <summary>Normalizes bounded word-prefix search without allowing FTS operators.</summary>
     /// <param name="search">The single global search input.</param>

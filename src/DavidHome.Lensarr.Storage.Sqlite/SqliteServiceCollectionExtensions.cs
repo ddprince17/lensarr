@@ -18,6 +18,7 @@ public static class SqliteServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        services.AddSingleton<ILibraryAccessQueries>(_ => new SqliteLibraryAccessQueries(path));
         services.AddSingleton<IPublicNoticeQueries>(_ => new SqlitePublicNoticeQueries(path));
         services.AddSingleton<ITvBrowseQueries>(_ => new SqliteTvBrowseQueries(path));
         services.AddSingleton<ITvDiscoveryQueries>(_ => new SqliteTvDiscoveryQueries(path));

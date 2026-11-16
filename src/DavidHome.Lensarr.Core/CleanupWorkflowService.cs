@@ -54,7 +54,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
             batch.NoticesStartedAt = clock.GetUtcNow();
             batch.NoticesStartedBy = actor;
             batch.NoticeRecipientIds = [.. (await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false)).Values
-                .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled && person.LibraryAccessConfirmed).Select(person => person.Id)];
+                .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled && LibraryAccessRules.Available(person, clock.GetUtcNow())).Select(person => person.Id)];
             await store.WriteAsync(batch, ct).ConfigureAwait(false);
         }
         if (!batch.RequireNotices)
@@ -93,7 +93,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         {
             return;
         }
-        await NoticeRecipientSafety.EnsureAsync(store, batch, ct).ConfigureAwait(false);
+        await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
         batch.NoticesCompletedAt = completedAt ?? clock.GetUtcNow();
         batch.DeleteAfter = batch.NoticesCompletedAt.Value.AddDays(batch.NoticeDays);
         batch.Status = BatchStatus.Waiting;
@@ -131,7 +131,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
         var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
         RequireReady(batch);
-        await NoticeRecipientSafety.EnsureAsync(store, batch, ct).ConfigureAwait(false);
+        await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
         await sync.RefreshUnlockedAsync(ct, "administrator", "cleanup-review").ConfigureAwait(false);
         await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
         var review = await BuildReviewAsync(batch, ct).ConfigureAwait(false);
@@ -209,7 +209,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
 
     private async Task<CleanupExecutionReview> BuildReviewAsync(CleanupBatch batch, CancellationToken ct)
     {
-        await NoticeRecipientSafety.EnsureAsync(store, batch, ct).ConfigureAwait(false);
+        await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
         var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
         var snapshot = await catalog.ReadAsync(ct).ConfigureAwait(false);
         var items = new List<CleanupReviewItem>();
