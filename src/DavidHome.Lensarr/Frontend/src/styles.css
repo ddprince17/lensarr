@@ -1893,6 +1893,9 @@ person-card {
   display: flex;
   flex-direction: column;
 }
+.person-card > .person-selection-control {
+  margin-bottom: 10px;
+}
 .person-identity,
 .person-activity-identity {
   display: flex;
