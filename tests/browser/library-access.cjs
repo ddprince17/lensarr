@@ -1,0 +1,296 @@
+const {
+  chromium,
+  expect,
+} = require("../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test");
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.LENSARR_CHROME_PATH || "/usr/bin/google-chrome",
+    headless: true,
+    args: ["--no-sandbox"],
+  });
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 1000 },
+    });
+    const page = await context.newPage();
+    const origin = process.env.LENSARR_TEST_URL;
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const session = await (
+      await context.request.get(`${origin}/api/v1/auth/session`)
+    ).json();
+    const login = await context.request.post(`${origin}/api/v1/auth/login`, {
+      headers: { "X-CSRF-TOKEN": session.csrf },
+      data: {
+        username: "access-browser",
+        password: "synthetic-history-password",
+      },
+    });
+    expect(login.status()).toBe(200);
+    const start = Date.now();
+    await page.goto(`${origin}/#people`);
+    const card = page.locator("person-card").filter({ hasText: "Person" });
+    await expect(card).toHaveCount(1);
+    const navigationMs = Date.now() - start;
+    expect(navigationMs).toBeLessThan(1000);
+    const repeatStart = Date.now();
+    await page.reload();
+    await expect(card).toHaveCount(1);
+    const repeatNavigationMs = Date.now() - repeatStart;
+    expect(repeatNavigationMs).toBeLessThan(1000);
+    const timings = [];
+    for (const value of ["jellyfin", ""]) {
+      await page.evaluate(() => performance.clearResourceTimings());
+      const begin = Date.now();
+      const response = page.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith("/people/browse"),
+      );
+      await page
+        .getByLabel("Filter people by platform", { exact: true })
+        .selectOption(value);
+      await response;
+      await expect(card).toHaveCount(1);
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+      const elapsed = Date.now() - begin;
+      expect(elapsed).toBeLessThan(1000);
+      const resources = await page.evaluate(() =>
+        performance
+          .getEntriesByType("resource")
+          .filter((entry) => entry.name.includes("/api/"))
+          .map((entry) => ({
+            path: new URL(entry.name).pathname,
+            duration: entry.duration,
+            responseMs: entry.responseEnd - entry.responseStart,
+            bytes: entry.encodedBodySize,
+            end: entry.responseEnd,
+          })),
+      );
+      const renderTailMs = await page.evaluate(
+        (end) => performance.now() - end,
+        Math.max(...resources.map((resource) => resource.end)),
+      );
+      timings.push({ value, elapsed, resources, renderTailMs });
+    }
+    const open = async () => {
+      await card
+        .getByRole("button", { name: "Manage profile", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog
+          .getByText("Automatic", { exact: true })
+          .or(dialog.getByText("Manual", { exact: true })),
+      ).toBeVisible();
+      return dialog;
+    };
+    let dialog = await open();
+    await expect(
+      dialog.getByText("Home Plex (Plex)", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText("Family Jellyfin (Jellyfin)", { exact: true }),
+    ).toBeVisible();
+    await expect(dialog.locator(".library-access-selected .tag")).toHaveCount(
+      2,
+    );
+    await expect(
+      dialog.getByLabel("Allowed library IDs", { exact: true }),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole("button", { name: "Edit library selection", exact: true })
+      .click();
+    const search = dialog.getByLabel("Search libraries", { exact: true });
+    await search.fill("Movies");
+    await expect(search).toBeFocused();
+    await expect(
+      dialog.locator("#library-options input[type=checkbox]"),
+    ).toHaveCount(3);
+    expect(
+      await search.evaluate(
+        (element) => element.selectionStart === element.value.length,
+      ),
+    ).toBe(true);
+    await search.press("ArrowDown");
+    const first = dialog
+      .locator("#library-options input[type=checkbox]:not(:disabled)")
+      .first();
+    await expect(first).toBeFocused();
+    const beforeEnter = await first.isChecked();
+    await first.press("Enter");
+    expect(await first.isChecked()).toBe(beforeEnter);
+    const plex = dialog
+      .getByRole("group", { name: "Home Plex (Plex)", exact: true })
+      .getByRole("checkbox");
+    await expect(plex).toBeChecked();
+    await plex.focus();
+    await plex.press("Space");
+    await expect(plex).not.toBeChecked();
+    await plex.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(dialog.locator("#library-options")).toHaveCount(0);
+    await dialog
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    let access = await (
+      await context.request.get(`${origin}/api/v1/people/person/library-access`)
+    ).json();
+    expect(access.mode).toBe("manual");
+    expect(access.libraryIds).toHaveLength(1);
+    dialog = await open();
+    await dialog
+      .getByRole("button", { name: "Clear selection", exact: true })
+      .click();
+    await dialog
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    access = await (
+      await context.request.get(`${origin}/api/v1/people/person/library-access`)
+    ).json();
+    expect(access.mode).toBe("manual");
+    expect(access.libraryIds).toHaveLength(0);
+    dialog = await open();
+    await dialog
+      .getByRole("button", { name: "Use synced access", exact: true })
+      .click();
+    await dialog
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    access = await (
+      await context.request.get(`${origin}/api/v1/people/person/library-access`)
+    ).json();
+    expect(access.mode).toBe("automatic");
+    expect(access.libraryIds).toHaveLength(2);
+    dialog = await open();
+    await dialog
+      .getByRole("button", { name: "Edit library selection", exact: true })
+      .click();
+    const conflictSearch = dialog.getByLabel("Search libraries", {
+      exact: true,
+    });
+    await conflictSearch.fill("Movies");
+    const conflictPlex = dialog
+      .getByRole("group", { name: "Home Plex (Plex)", exact: true })
+      .getByRole("checkbox");
+    await expect(conflictPlex).toBeChecked();
+    await conflictPlex.uncheck();
+    const currentSession = await (
+      await context.request.get(`${origin}/api/v1/auth/session`)
+    ).json();
+    const changed = await context.request.patch(
+      `${origin}/api/v1/people/bulk`,
+      {
+        headers: { "X-CSRF-TOKEN": currentSession.csrf },
+        data: { ids: ["person"], accessAction: null, reportEnabled: false },
+      },
+    );
+    expect(changed.status()).toBe(200);
+    await dialog
+      .getByRole("button", { name: "Save profile", exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(conflictPlex).not.toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      dialog = await open();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await card.getByRole("checkbox").check();
+    await page.getByRole("button", { name: /Edit selected/ }).click();
+    dialog = page.getByRole("dialog");
+    await dialog
+      .getByLabel("Library access", { exact: true })
+      .selectOption("noLibraries");
+    await dialog
+      .getByRole("button", { name: "Apply changes", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    access = await (
+      await context.request.get(`${origin}/api/v1/people/person/library-access`)
+    ).json();
+    expect(access.mode).toBe("manual");
+    expect(access.libraryIds).toHaveLength(0);
+    await card.getByRole("checkbox").check();
+    await page.getByRole("button", { name: /Edit selected/ }).click();
+    dialog = page.getByRole("dialog");
+    await dialog
+      .getByLabel("Library access", { exact: true })
+      .selectOption("useSyncedAccess");
+    await dialog
+      .getByLabel("Include this person in removal notices", { exact: true })
+      .selectOption("true");
+    await dialog
+      .getByRole("button", { name: "Apply changes", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    access = await (
+      await context.request.get(`${origin}/api/v1/people/person/library-access`)
+    ).json();
+    expect(access.mode).toBe("automatic");
+    expect(access.libraryIds).toHaveLength(2);
+    const people = await (
+      await context.request.get(`${origin}/api/v1/people?pageSize=24`)
+    ).json();
+    expect(
+      people.items.find((person) => person.id === "person").reportEnabled,
+    ).toBe(true);
+    const mixed = page
+      .locator("person-card")
+      .filter({ hasText: "Unknown Viewer" });
+    await mixed
+      .getByRole("button", { name: "Manage profile", exact: true })
+      .click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/Home Plex.*unknown/i)).toBeVisible();
+    await expect(
+      dialog.getByText("Family Jellyfin (Jellyfin)", { exact: true }),
+    ).toBeVisible();
+    await expect(dialog.locator(".library-access-selected .tag")).toHaveCount(
+      1,
+    );
+    await dialog
+      .getByRole("button", { name: "Edit library selection", exact: true })
+      .click();
+    await expect(dialog.getByLabel(/Restricted Movies/)).toBeDisabled();
+    await expect(
+      dialog.getByText("No libraries", { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    console.log(
+      JSON.stringify({
+        navigationMs,
+        repeatNavigationMs,
+        timings,
+        serverSerialization: "not separately exposed in this fixture",
+        conditions:
+          "Release Kestrel, small synthetic catalog, normal Identity, no debugger",
+      }),
+    );
+    console.log(
+      "Real API access union, manual selection, deny, synced reset, bulk and mobile checks passed.",
+    );
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
