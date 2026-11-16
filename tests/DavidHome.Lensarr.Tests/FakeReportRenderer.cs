@@ -10,6 +10,9 @@ internal sealed class FakeReportRenderer : IReportRenderer
     public int? FailureCall { get; set; }
     public string? ApplicationUrl { get; private set; }
 
+    public Task<string> RenderEmailAsync(EmailNotice email, string applicationUrl, CancellationToken cancellationToken) =>
+        RenderAsync(email.Report, applicationUrl, cancellationToken);
+
     public Task<string> RenderAsync(RecipientReport report, string applicationUrl, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

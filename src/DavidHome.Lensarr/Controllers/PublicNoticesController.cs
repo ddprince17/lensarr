@@ -1,0 +1,103 @@
+using Asp.Versioning;
+using DavidHome.Lensarr.Core;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace DavidHome.Lensarr.Controllers;
+
+/// <summary>Exposes only bearer-bound read-only notice content, without identity cookies or mutation authority.</summary>
+/// <param name="notices">Canonical capability authorization and bounded item reads.</param>
+/// <param name="changes">Local commit wakeups, used only to improve revocation feedback.</param>
+/// <param name="clock">The authoritative deadline clock.</param>
+/// <param name="environment">The built public shell location.</param>
+/// <param name="logger">Records expected connection cancellation without secret values.</param>
+[ApiController]
+[ApiVersionNeutral]
+[AllowAnonymous]
+[Route("notice")]
+public sealed class PublicNoticesController(PublicNoticeService notices, NoticeChangeSignal changes, TimeProvider clock,
+    IWebHostEnvironment environment, ILogger<PublicNoticesController> logger) : ControllerBase
+{
+    /// <summary>Returns the separate public shell; no link is created or validated by this shell request.</summary>
+    /// <returns>The self-contained public application shell.</returns>
+    [HttpGet("")]
+    public IActionResult Shell()
+    {
+        if (!Request.Path.Value!.EndsWith('/'))
+        {
+            return Redirect(Request.PathBase.Add("/notice/").Value!);
+        }
+        var file = environment.WebRootFileProvider.GetFileInfo("dist/notice.html");
+        return file.Exists && file.PhysicalPath is not null ? PhysicalFile(file.PhysicalPath, "text/html; charset=utf-8") :
+            StatusCode(503, new { error = "The notice page is temporarily unavailable." });
+    }
+
+    /// <summary>Reads one canonical-authorized frozen page. No recipient or plan query parameter is accepted as authority.</summary>
+    /// <param name="search">One global word-prefix search across this frozen notice.</param>
+    /// <param name="cursor">The protected continuation, bound to this token and search.</param>
+    /// <param name="pageSize">The bounded page size, default ten.</param>
+    /// <param name="ct">Cancellation requested by the client.</param>
+    /// <returns>The authorized page or a generic invalid/expired response.</returns>
+    [HttpGet("items")]
+    public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default) =>
+        Ok(await notices.PageAsync(Bearer(), search, cursor, pageSize, ct));
+
+    /// <summary>Clears an opened page on invalidation; every data read separately performs authoritative authorization.</summary>
+    /// <param name="ct">The client connection lifetime.</param>
+    /// <returns>An SSE UX connection without any private item content or secret values.</returns>
+    [HttpGet("watch")]
+    [EnableRateLimiting("notice-watch")]
+    public async Task<IActionResult> Watch(CancellationToken ct)
+    {
+        var token = Bearer();
+        var version = changes.Version;
+        var access = await notices.AccessAsync(token, ct);
+        if (access is null)
+        {
+            return NotFound(new { error = "This private notice link is invalid or has expired." });
+        }
+        Response.ContentType = "text/event-stream";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        await Response.StartAsync(ct);
+        try
+        {
+            await Response.WriteAsync("event: ready\ndata: {}\n\n", ct);
+            await Response.Body.FlushAsync(ct);
+            while (!ct.IsCancellationRequested)
+            {
+                // Periodic canonical reads also cover other instances, reconnects and a stale Waiting phase.
+                access = await notices.AccessAsync(token, ct);
+                if (access is null)
+                {
+                    await Response.WriteAsync("event: revoked\ndata: {}\n\n", ct);
+                    await Response.Body.FlushAsync(ct);
+                    break;
+                }
+                var current = changes.Version;
+                await Response.WriteAsync(current != version ? "event: refresh\ndata: {}\n\n" : ": check\n\n", ct);
+                await Response.Body.FlushAsync(ct);
+                version = current;
+                var untilDeadline = access.CapturedDeadline is { } deadline ? deadline - clock.GetUtcNow() : TimeSpan.FromSeconds(1);
+                var delay = untilDeadline <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(1) :
+                    untilDeadline < TimeSpan.FromSeconds(1) ? untilDeadline : TimeSpan.FromSeconds(1);
+                await Task.WhenAny(changes.ChangedAsync(version), Task.Delay(delay, clock, ct));
+            }
+        }
+        catch (OperationCanceledException exception) when (ct.IsCancellationRequested)
+        {
+            logger.LogDebug(ExceptionDiagnostics.WithoutMessages(exception), "Public notice watch closed. Trace {TraceId}.", HttpContext.TraceIdentifier);
+        }
+        return new EmptyResult();
+    }
+
+    private string Bearer()
+    {
+        var values = Request.Headers.Authorization;
+        if (values.Count != 1 || values[0] is not { } value || !value.StartsWith("Bearer ", StringComparison.Ordinal) || value.Length != 50)
+        {
+            return "";
+        }
+        return value[7..];
+    }
+}

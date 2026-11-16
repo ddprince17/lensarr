@@ -16,6 +16,10 @@ internal sealed class TestFixture : IAsyncDisposable
     internal string DatabasePath => Path.Combine(path, "tests.db");
     public SqliteDocumentListing Listings { get; }
     public SqliteReportingQueries Queries { get; }
+    public SqlitePublicNoticeQueries NoticeQueries { get; }
+    public INoticeProtection NoticeProtection { get; } = new NoticeProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), NullLogger<NoticeProtection>.Instance);
+    public PublicNoticeService PublicNotices { get; }
+    public NoticeChangeSignal NoticeChanges { get; } = new();
     public SqlitePersonDuplicateQueries DuplicateQueries { get; }
     public PersonDuplicateService Duplicates { get; }
     public SqliteReportingStore Store { get; }
@@ -53,17 +57,19 @@ internal sealed class TestFixture : IAsyncDisposable
     public FakeReportRenderer Renderer { get; } = new();
     public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
 
-    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null)
+    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null, int emailItemLimit = 10)
     {
         Clock = clock ?? TimeProvider.System;
         Now = Clock.GetUtcNow();
         Listings = new SqliteDocumentListing(Path.Combine(path, "tests.db"));
         Queries = new SqliteReportingQueries(Path.Combine(path, "tests.db"));
         DuplicateQueries = new SqlitePersonDuplicateQueries(Path.Combine(path, "tests.db"));
-        Store = new SqliteReportingStore(Path.Combine(path, "tests.db"));
+        Store = new SqliteReportingStore(Path.Combine(path, "tests.db"), noticeChanges: NoticeChanges);
+        NoticeQueries = new SqlitePublicNoticeQueries(Path.Combine(path, "tests.db"));
+        PublicNotices = new PublicNoticeService(NoticeQueries, NoticeProtection, Clock);
         Catalog = new CatalogService(Store);
         Duplicates = new PersonDuplicateService(Store, Gate);
-        var runtime = new ReportingRuntime(false, retentionDays, applicationUrl);
+        var runtime = new ReportingRuntime(false, retentionDays, applicationUrl, emailItemLimit);
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
@@ -71,7 +77,7 @@ internal sealed class TestFixture : IAsyncDisposable
         Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
         Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Sender, runtime, Clock, NullLogger<CleanupLifecycleService>.Instance, Diagnostics);
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries, PublicNotices);
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
     }

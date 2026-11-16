@@ -26,6 +26,6 @@
     }
     @if (Model.Items.Length == 0)
     {
-        <li>No items in this section.</li>
+        <li>@Model.EmptyMessage</li>
     }
 </ul>

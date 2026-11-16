@@ -28,7 +28,14 @@ public sealed class RazorReportRenderer(
     private readonly IServiceProvider _services = services ?? throw new ArgumentNullException(nameof(services));
 
     /// <inheritdoc />
-    public async Task<string> RenderAsync(RecipientReport report, string applicationUrl, CancellationToken cancellationToken)
+    public Task<string> RenderAsync(RecipientReport report, string applicationUrl, CancellationToken cancellationToken) =>
+        RenderViewAsync(report, applicationUrl, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<string> RenderEmailAsync(EmailNotice email, string applicationUrl, CancellationToken cancellationToken) =>
+        RenderViewAsync(email.Report, applicationUrl, email, cancellationToken);
+
+    private async Task<string> RenderViewAsync(RecipientReport report, string applicationUrl, EmailNotice? email, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
         cancellationToken.ThrowIfCancellationRequested();
@@ -41,7 +48,7 @@ public sealed class RazorReportRenderer(
         var keepUrl = Uri.TryCreate(applicationUrl, UriKind.Absolute, out var uri) &&
             uri.Scheme is "https" or "http" && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
             ? applicationUrl.TrimEnd('/') + "/#reports?batch=" + Uri.EscapeDataString(report.BatchId) : null;
-        var model = new RemovalNoticeViewModel(report, keepUrl);
+        var model = new RemovalNoticeViewModel(report, keepUrl, email);
         var httpContext = new DefaultHttpContext { RequestServices = _services, RequestAborted = cancellationToken };
         var actionContext = new ActionContext(httpContext, new RouteData(), new ActionDescriptor());
         var data = new ViewDataDictionary<RemovalNoticeViewModel>(_metadata, new ModelStateDictionary()) { Model = model };

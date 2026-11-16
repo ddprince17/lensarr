@@ -61,7 +61,7 @@ internal static class ReportingReports
         return ReportService.UnverifiedIdentities(batch, snapshot).Count == 0;
     }
 
-    private static async Task<LibrarySnapshot> InventoryAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch, CancellationToken ct)
+    internal static async Task<LibrarySnapshot> InventoryAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch, CancellationToken ct)
     {
         var titleKeys = JsonSerializer.Serialize(batch.Targets.Select(target => target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey)));
         var sourceKeys = JsonSerializer.Serialize(batch.Targets.SelectMany(target => target.SourceItemIds).Distinct());

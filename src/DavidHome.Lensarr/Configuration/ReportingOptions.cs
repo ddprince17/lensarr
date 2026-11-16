@@ -26,6 +26,10 @@ public sealed class ReportingOptions : IValidatableObject
     [Range(1, 3650)]
     public int SyncHistoryRetentionDays { get; set; } = 30;
 
+    /// <summary>Total planned items displayed per email; Reporting__EmailItemLimit overrides the default ten.</summary>
+    [Range(1, 100, ErrorMessage = "Reporting:EmailItemLimit must be between 1 and 100.")]
+    public int EmailItemLimit { get; set; } = 10;
+
     /// <summary>Rejects unsupported public URL overrides before starting the application.</summary>
     /// <param name="validationContext">The host options validation context.</param>
     /// <returns>Validation failures for a nonempty override with an unsupported URL shape.</returns>
