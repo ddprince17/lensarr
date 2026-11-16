@@ -30,6 +30,7 @@ try {
     'Private notice tab storage is unavailable; keep the email link to reopen this page.',
   );
 }
+let submittedSearch = '';
 let currentCursor: string | null = null;
 let nextCursor: string | null = null;
 let previousCursors: (string | null)[] = [];
@@ -65,6 +66,7 @@ function revoke(): void {
   clearContent();
   form.hidden = true;
   search.value = '';
+  submittedSearch = '';
   retry.hidden = true;
   status.textContent = 'This private notice link is invalid or has expired.';
   token = '';
@@ -145,7 +147,7 @@ async function loadPage(cursor: string | null): Promise<void> {
   currentCursor = cursor;
   const started = performance.now();
   const url = new URL('items', location.href);
-  if (search.value.trim()) url.searchParams.set('search', search.value.trim());
+  if (submittedSearch) url.searchParams.set('search', submittedSearch);
   if (cursor) url.searchParams.set('cursor', cursor);
   try {
     const response = await fetch(url, {
@@ -219,6 +221,7 @@ async function watch(): Promise<void> {
 }
 form.addEventListener('submit', (event) => {
   event.preventDefault();
+  submittedSearch = search.value.trim();
   previousCursors = [];
   void loadPage(null);
 });

@@ -42,6 +42,7 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         expect((await context.cookies()).length).toBe(0);
         await expect(page.locator('lensarr-app')).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.getByLabel('Search planned items').fill('unsubmitted draft');
         let requestStart = requests.length;
         started = performance.now();
         await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -58,6 +59,13 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         await expect(page.locator('[data-notice-item]')).toHaveCount(matches);
         await expect(page.getByRole('status')).toContainText('of ' + matches + ' matching');
         await metrics('global-search', run, started, requestStart);
+        await page.getByLabel('Search planned items').fill('Feature');
+        await page.getByRole('button', { name: 'Search', exact: true }).click();
+        await expect(page.getByRole('status')).toContainText('Showing 1–10 of ' + total);
+        await page.getByRole('button', { name: 'Next', exact: true }).click();
+        await expect(page.getByRole('status')).toContainText('Showing 11');
+        await page.getByRole('button', { name: 'Previous', exact: true }).click();
+        await expect(page.getByRole('status')).toContainText('Showing 1–10');
         await page.getByLabel('Search planned items').fill('');
         await page.getByRole('button', { name: 'Search', exact: true }).click();
         await expect(page.locator('[data-notice-item]')).toHaveCount(10);
@@ -76,9 +84,12 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
           expect(response.ok()).toBe(true);
         };
         const route = 'api/v1/cleanup/batches/' + process.env.LENSARR_PUBLIC_BATCH;
+        await page.getByLabel('Search planned items').fill('unsubmitted refresh draft');
         await post(route + '/notices', { confirmation: 'NOTICES SENT' });
         if (mode === 'waiting-cancel') {
           await expect(page.locator('#notice-expiry')).toContainText('Available until');
+          await expect(page.getByRole('status')).toContainText('Showing 1–10 of ' + total);
+          await expect(page.locator('[data-notice-item]')).toHaveCount(10);
           await page.getByRole('button', { name: 'Next', exact: true }).click();
           await expect(page.getByRole('status')).toContainText('Showing 11');
           await post(route + '/cancel', {});
