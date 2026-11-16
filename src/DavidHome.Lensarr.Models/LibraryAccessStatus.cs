@@ -8,5 +8,7 @@ public enum LibraryAccessStatus
     /// <summary>Complete evidence grants the listed libraries.</summary>
     Verified,
     /// <summary>Complete evidence explicitly grants no libraries.</summary>
-    Denied
+    Denied,
+    /// <summary>This provider supplies identity/history/request data, not library permission evidence.</summary>
+    NotApplicable,
 }

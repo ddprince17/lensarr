@@ -28,10 +28,10 @@ public sealed class SqliteLibraryAccessQueries(string path) : ILibraryAccessQuer
             return null;
         }
         var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction,
-            "SELECT json_set(u.json,'$.personId',$person) FROM reporting_accounts a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account WHERE a.person=$person",
+            "SELECT json_set(u.json,'$.personId',$person) FROM (SELECT DISTINCT account FROM reporting_accounts WHERE person=$person) a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account",
             ct, ("$person", personId)).ConfigureAwait(false);
         var evidence = await ReportingDb.ReadAsync<AccountLibraryAccess>(connection, transaction,
-            "SELECT e.json FROM reporting_accounts a JOIN documents e ON e.type='AccountLibraryAccess' AND e.id=a.account WHERE a.person=$person",
+            "SELECT e.json FROM (SELECT DISTINCT account FROM reporting_accounts WHERE person=$person) a JOIN documents e ON e.type='AccountLibraryAccess' AND e.id=a.account",
             ct, ("$person", personId)).ConfigureAwait(false);
         var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction,
             "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);

@@ -10,14 +10,27 @@ export class LibraryAccessPicker extends ControllerView<PeopleController> {
   private expanded = false;
   private reason(value: string | null): string {
     const labels: Record<string, string> = {
-      incompletePolicy: 'Incomplete permissions',
+      notObserved: 'Permissions have not been read yet; check connection sync details',
+      notApplicable: 'Does not provide library permissions',
+      incompletePolicy: 'Permission response incomplete; check connection sync details',
       accountDisabled: 'Account disabled',
       contentRestricted: 'Content restricted',
       noLibraries: 'No libraries',
-      stale: 'Access is out of date',
+      stale: 'Permission verification is out of date; check normal connection sync',
       unavailable: 'Provider unavailable',
     };
     return value ? (labels[value] ?? 'Access needs review') : '';
+  }
+  private providerLabel(value: string): string {
+    const labels: Record<string, string> = {
+      plex: 'Plex',
+      jellyfin: 'Jellyfin',
+      tautulli: 'Tautulli',
+      seerr: 'Seerr',
+      radarr: 'Radarr',
+      sonarr: 'Sonarr',
+    };
+    return labels[value] ?? 'Other provider';
   }
   private toggle(library: AccessLibrary, checked: boolean): void {
     const c = this.controller;
@@ -53,7 +66,22 @@ export class LibraryAccessPicker extends ControllerView<PeopleController> {
     return html`<section class="library-access" aria-labelledby="library-access-title">
       <h3 id="library-access-title">Library access</h3>
       ${c.accessLoading ? html`<p role="status">Loading library access…</p>` : nothing}
-      ${c.accessError ? html`<p role="alert">${c.accessError} Close and reopen this profile to try again.</p>` : nothing}
+      ${
+        c.accessError
+          ? html`<p role="alert">
+                ${c.accessError} Contact details and notice inclusion can still be saved without
+                changing library access.
+              </p>
+              <button
+                type="button"
+                class="button small"
+                ?disabled=${c.accessLoading || c.accessDirty}
+                @click=${() => void c.retryLibraryAccess()}
+              >
+                Retry library access
+              </button>`
+          : nothing
+      }
       ${
         access
           ? html`
@@ -62,9 +90,9 @@ export class LibraryAccessPicker extends ControllerView<PeopleController> {
                 ${access.reviewRequired ? ' · Review needed' : ''}
               </p>
               <p class="field-help">
-                ${c.accessDirty && c.accessMode === 'automatic' ? 'Save to refresh synced access.' : access.status === 'unknown' ? 'Some access is unknown or out of date. Verified access from other accounts is retained.' : access.status === 'denied' ? 'No libraries are currently available.' : 'Access is verified.'}
+                ${c.accessDirty && c.accessMode === 'automatic' ? 'Save to refresh synced access.' : access.status === 'unknown' ? 'No verified library access is available yet. Review the permission sources or choose libraries manually.' : access.status === 'denied' ? 'No libraries are currently available.' : access.sources.some((source) => source.status === 'unknown') ? 'Verified access is retained. Some media-server permissions still need verification.' : 'Library access is verified.'}
               </p>
-              ${access.sources.map((source) => html`<p class="field-help">${source.connectionName} (${source.provider === 'plex' ? 'Plex' : 'Jellyfin'}) · ${source.accountName}: ${source.status}${source.reason && source.reason !== 'none' ? ` (${this.reason(source.reason)})` : ''}${source.verifiedAt ? ` · verified ${new Date(source.verifiedAt).toLocaleString()}` : ''}</p>`)}
+              ${access.sources.map((source) => html`<p class="field-help">${source.connectionName} (${this.providerLabel(source.provider)}) · ${source.accountName}: ${source.status === 'notApplicable' ? 'Does not provide library permissions' : `${source.status}${source.reason && source.reason !== 'none' ? ` (${this.reason(source.reason)})` : ''}`}${source.verifiedAt ? ` · verified ${new Date(source.verifiedAt).toLocaleString()}` : ''}</p>`)}
               ${
                 access.legacyAllLibraries && !c.accessDirty
                   ? html`<p>All libraries (legacy manual setting)</p>

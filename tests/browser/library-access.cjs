@@ -90,6 +90,10 @@ const {
       return dialog;
     };
     let dialog = await open();
+    await expect(dialog.getByText(/Seerr \(Seerr\).*Does not provide library permissions/)).toBeVisible();
+    await expect(dialog.getByText(/Tautulli \(Tautulli\).*Does not provide library permissions/)).toBeVisible();
+    await expect(dialog.getByText('Library access is verified.', { exact: true })).toBeVisible();
+
     await expect(
       dialog.getByText("Home Plex (Plex)", { exact: true }),
     ).toBeVisible();
@@ -200,8 +204,15 @@ const {
     await expect(conflictPlex).not.toBeChecked();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    const mobileTimings = [];
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
+      const mobileNavigationStart = Date.now();
+      await page.reload();
+      await expect(card).toHaveCount(1);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const reloadMs = Date.now() - mobileNavigationStart;
+      expect(reloadMs).toBeLessThan(1000);
       await page.evaluate(
         (theme) => {
           document.documentElement.dataset.theme = theme;
@@ -215,7 +226,14 @@ const {
       const mobileSearch = dialog.getByLabel("Search libraries", {
         exact: true,
       });
+      const filterStart = Date.now();
+      const libraryResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/people/libraries') && new URL(response.url()).searchParams.get('search') === 'Movies');
       await mobileSearch.fill("Movies");
+      await libraryResponse;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const filterMs = Date.now() - filterStart;
+      expect(filterMs).toBeLessThan(1000);
+      mobileTimings.push({ width, reloadMs, filterMs, conditions: 'warm authenticated mobile reload; filtered picker response and paint awaited' });
       await expect(mobileSearch).toBeFocused();
       await expect(
         dialog.getByRole("group", { name: "Home Plex (Plex)", exact: true }),
@@ -283,6 +301,7 @@ const {
       .click();
     dialog = page.getByRole("dialog");
     await expect(dialog.getByText(/Home Plex.*unknown/i)).toBeVisible();
+    await expect(dialog.getByText("Verified access is retained. Some media-server permissions still need verification.", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("Family Jellyfin (Jellyfin)", { exact: true }),
     ).toBeVisible();
@@ -297,12 +316,45 @@ const {
       dialog.getByText("No libraries", { exact: true }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
+
+    let failAccess = true;
+    await page.route('**/api/v1/people/person/library-access', async route => {
+      if (failAccess) await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic permission read unavailable.', traceId: 'synthetic-access-error' }) });
+      else await route.continue();
+    });
+    await card.getByRole('button', { name: 'Manage profile', exact: true }).click();
+    dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('alert')).toContainText('Synthetic permission read unavailable');
+    await expect(dialog.getByRole('button', { name: 'Save profile', exact: true })).toBeEnabled();
+    await dialog.getByLabel('Display name', { exact: true }).fill('Edited while unavailable');
+    failAccess = false;
+    await dialog.getByRole('button', { name: 'Retry library access', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await expect(dialog.getByLabel('Display name', { exact: true })).toHaveValue('Edited while unavailable');
+    await page.keyboard.press('Escape');
+    failAccess = true;
+    await card.getByRole('button', { name: 'Manage profile', exact: true }).click();
+    dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await dialog.getByLabel('Display name', { exact: true }).fill('Independent profile edit');
+    await dialog.getByLabel('Include this person in removal notices', { exact: true }).uncheck();
+    const profileRequest = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/people/person'));
+    await dialog.getByRole('button', { name: 'Save profile', exact: true }).click();
+    const savedPayload = (await profileRequest).postDataJSON();
+    expect(savedPayload.libraryAccess).toBeUndefined();
+    expect(savedPayload.reportEnabled).toBe(false);
+    await expect(dialog).toHaveCount(0);
+    const retained = await (await context.request.get(`${origin}/api/v1/people/person/library-access`)).json();
+    expect(retained.libraryIds).toHaveLength(2);
+    expect(retained.mode).toBe('automatic');
+    await page.unroute('**/api/v1/people/person/library-access');
     expect(errors).toEqual([]);
     console.log(
       JSON.stringify({
         navigationMs,
         repeatNavigationMs,
         timings,
+        mobileTimings,
         serverSerialization: "not separately exposed in this fixture",
         conditions:
           "Release Kestrel, small synthetic catalog, normal Identity, no debugger",

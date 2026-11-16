@@ -16,5 +16,9 @@ public enum LibraryAccessReason
     /// <summary>The last verified permissions exceeded the configured freshness window.</summary>
     Stale,
     /// <summary>The source is unavailable or not an authoritative permissions provider.</summary>
-    Unavailable
+    Unavailable,
+    /// <summary>This source does not provide media-library permission information.</summary>
+    NotApplicable,
+    /// <summary>No permission observation has been recorded for this media-server account.</summary>
+    NotObserved,
 }
