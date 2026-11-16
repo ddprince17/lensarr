@@ -10,6 +10,36 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class LibraryAccessHttpTests
 {
     [TestMethod]
+    public async Task OwnerNativeAndCloudAliasesReturnValidAccessAndCatalogDtos()
+    {
+        await using var app = new StartupApplicationFixture { RunBackgroundOperations = false };
+        await app.SeedAsync(async store =>
+        {
+            await SeedAsync(store);
+            var owner = (await store.ReadAsync<ExternalUser>("plex-account"))!;
+            await store.WriteAsync(owner with { ExternalId = "1", ProviderAccountId = "42" });
+        });
+        await MediaHistoryHttpTests.StartAsync(app);
+        await MediaHistoryHttpTests.SignInAsync(app, "alias-admin", null, true);
+        foreach (var route in new[] { "/api/v1/people/person/library-access", "/api/v1/people/libraries?personId=person" })
+        {
+            using var response = await app.Client.GetAsync(route);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            if (route.Contains("/person/library-access", StringComparison.Ordinal))
+            {
+                Assert.AreEqual("verified", body.GetProperty("status").GetString());
+                Assert.AreEqual(2, body.GetProperty("sources").GetArrayLength());
+                Assert.AreEqual(2, body.GetProperty("libraries").GetArrayLength());
+            }
+            else
+            {
+                Assert.AreEqual(2, body.GetProperty("items").GetArrayLength());
+            }
+        }
+    }
+
+    [TestMethod]
     public async Task KnownCatalogRevisionSaveAndBulkSyncedUseActualAdminCsrfRoutes()
     {
         await using var app = new StartupApplicationFixture { RunBackgroundOperations = false };

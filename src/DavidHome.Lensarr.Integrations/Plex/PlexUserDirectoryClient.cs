@@ -62,7 +62,7 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
         var ownerId = owner.Id.ToString(CultureInfo.InvariantCulture);
         var identity = new PlexDirectoryUser(ownerId, Name(ownerId, owner.FriendlyName, owner.Title, owner.Username), Email(owner.Email), false, owner.Thumb);
         var users = new Dictionary<string, PlexDirectoryUser> { [ownerId] = identity };
-        var permissionUsers = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        var permissionUsers = new Dictionary<string, List<XElement>>(StringComparer.Ordinal);
         foreach (var path in new[] { "api/users", "api/home/users" })
         {
             var document = await ReadXmlAsync(connection, path, token, ct).ConfigureAwait(false);
@@ -73,11 +73,12 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
                 {
                     continue;
                 }
-                // Prefer the unrestricted directory policy only when both views agree.
-                if (!permissionUsers.ContainsKey(id) || row.Attributes().Any(attribute => attribute.Name.LocalName.StartsWith("filter", StringComparison.Ordinal) && attribute.Value.Length > 0))
+                if (!permissionUsers.TryGetValue(id, out var policies))
                 {
-                    permissionUsers[id] = row;
+                    policies = [];
+                    permissionUsers[id] = policies;
                 }
+                policies.Add(row);
                 var previous = users.GetValueOrDefault(id);
                 users[id] = new PlexDirectoryUser(id,
                     Name(id, row.Attribute("friendlyName")?.Value, row.Attribute("title")?.Value, row.Attribute("username")?.Value, previous?.Name),
@@ -94,7 +95,8 @@ public sealed class PlexUserDirectoryClient(HttpClient client, ISecretProtector 
             var userId = share.Attribute("userID")?.Value;
             if (userId is not null && users.TryGetValue(userId, out var user))
             {
-                users[userId] = user with { LibraryAccess = PlexLibraryAccess.Read(share, permissionUsers.GetValueOrDefault(userId), serverIdentity) };
+                var policies = permissionUsers.GetValueOrDefault(userId) ?? [];
+                users[userId] = user with { LibraryAccess = PlexLibraryAccess.Read(share, policies.FirstOrDefault(), serverIdentity, policies.Skip(1)) };
             }
         }
         foreach (var user in users.Values.Where(user => user.Id != ownerId && !user.IsManaged && !ids.Contains(user.Id)).ToArray())

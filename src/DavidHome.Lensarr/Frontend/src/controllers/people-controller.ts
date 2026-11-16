@@ -185,12 +185,21 @@ export class PeopleController extends FeatureController<PeopleState> {
       if (epoch === this.accessEpoch) this.accessLoading = false;
       return;
     }
+    await this.readLibraryAccess(person.id, epoch);
+  }
+  async retryLibraryAccess(): Promise<void> {
+    if (!this.state.formPerson || this.accessLoading || this.accessDirty) return;
+    this.libraryListing.reset();
+    await this.readLibraryAccess(this.state.formPerson.id, ++this.accessEpoch);
+  }
+  private async readLibraryAccess(personId: string, epoch: number): Promise<void> {
+    this.accessLoading = true;
+    this.accessError = '';
+    this.workspace.requestUpdate();
     try {
-      const catalog = this.libraryListing.load(
-        new URLSearchParams({ personId: person.id, search: '' }),
-      );
+      const catalog = this.libraryListing.load(new URLSearchParams({ personId, search: '' }));
       const access = await api<LibraryAccess>(
-        `/people/${encodeURIComponent(person.id)}/library-access`,
+        `/people/${encodeURIComponent(personId)}/library-access`,
       );
       if (epoch !== this.accessEpoch || this.workspace.modal !== 'person') return;
       this.access = access;
@@ -248,6 +257,8 @@ export class PeopleController extends FeatureController<PeopleState> {
   }
 
   async saveProfile(p: Person): Promise<void> {
+    if (this.accessDirty && (!this.access || this.accessLoading || this.accessError))
+      throw new Error('Reload and review library access before saving its changed selection.');
     const { allowedLibraryIds: _ids, libraryAccessConfirmed: _confirmed, ...profile } = p;
     await api(`/people/${encodeURIComponent(p.id)}`, 'PUT', {
       ...profile,

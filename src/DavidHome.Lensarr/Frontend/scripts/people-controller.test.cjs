@@ -426,3 +426,78 @@ test('a failed access save retains the manual draft and open profile', async (co
   assert.equal(people.accessDirty, true);
   assert.deepEqual([...people.selectedLibraryIds], ['server:library']);
 });
+
+test('failed access read can retry without discarding independent profile edits', async (context) => {
+  const people = controller();
+  let attempts = 0;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.includes('/library-access')) {
+      if (++attempts === 1)
+        return response({ error: 'Synthetic permission read unavailable.' }, false);
+      return response({
+        revision: 'retry-revision',
+        mode: 'automatic',
+        status: 'unknown',
+        libraryIds: [],
+        libraries: [],
+        sources: [],
+        reviewRequired: false,
+        legacyAllLibraries: false,
+        selectionEditable: true,
+        selectedCount: 0,
+      });
+    }
+    return response({ items: [], hasMore: false, nextCursor: null, pageSize: 50 });
+  });
+  await people.managePerson({
+    id: 'person',
+    name: 'Original',
+    email: 'original@example.test',
+    reportEnabled: true,
+  });
+  assert.match(people.accessError, /Synthetic permission read unavailable/);
+  people.state.formPerson.name = 'Edited name';
+  people.state.formPerson.email = 'edited@example.test';
+  people.state.formPerson.reportEnabled = false;
+  await people.retryLibraryAccess();
+  assert.equal(people.accessError, '');
+  assert.equal(people.access.revision, 'retry-revision');
+  assert.equal(people.state.formPerson.name, 'Edited name');
+  assert.equal(people.state.formPerson.email, 'edited@example.test');
+  assert.equal(people.state.formPerson.reportEnabled, false);
+});
+
+test('failed access read permits unchanged-access save but cannot submit a changed access draft', async (context) => {
+  const people = controller();
+  people.workspace.loadPage = async () => {};
+  const puts = [];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.method === 'PUT') {
+      puts.push(JSON.parse(options.body));
+      return response({});
+    }
+    if (url.includes('/library-access'))
+      return response({ error: 'Synthetic permission read unavailable.' }, false);
+    return response({ items: [], hasMore: false, nextCursor: null, pageSize: 50 });
+  });
+  await people.managePerson({
+    id: 'person',
+    name: 'Viewer',
+    reportEnabled: true,
+    allowedLibraryIds: ['existing'],
+    libraryAccessConfirmed: true,
+  });
+  people.state.formPerson.reportEnabled = false;
+  await people.saveProfile(people.state.formPerson);
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].reportEnabled, false);
+  assert.equal('libraryAccess' in puts[0], false);
+  assert.equal('allowedLibraryIds' in puts[0], false);
+  assert.equal('libraryAccessConfirmed' in puts[0], false);
+  people.accessDirty = true;
+  await assert.rejects(
+    people.saveProfile(people.state.formPerson),
+    /Reload and review library access/,
+  );
+  assert.equal(puts.length, 1);
+});

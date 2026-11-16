@@ -23,8 +23,9 @@ public sealed class LibraryAccessService(IReportingStore store, ILibraryAccessQu
             choice.Mode == LibraryAccessMode.Manual ? choice.LibraryIds : Current(person);
         var editable = selected.Length <= 2000;
         var sources = context.Accounts.Select(account => Source(context, account)).ToArray();
+        var permissionSources = sources.Where(source => source.Status != LibraryAccessStatus.NotApplicable).ToArray();
         var status = Current(person).Length > 0 ? LibraryAccessStatus.Verified :
-            choice.Mode == LibraryAccessMode.Manual && selected.Length == 0 || sources.Length > 0 && sources.All(source => source.Status == LibraryAccessStatus.Denied)
+            choice.Mode == LibraryAccessMode.Manual && selected.Length == 0 || permissionSources.Length > 0 && permissionSources.All(source => source.Status == LibraryAccessStatus.Denied)
                 ? LibraryAccessStatus.Denied : LibraryAccessStatus.Unknown;
         return new(Revision(person), choice.Mode, status, editable ? selected : [], choice.LegacyAllLibraries,
             editable ? selected.Select(key => Choice(context, key)).ToArray() : [], sources,
@@ -121,10 +122,15 @@ public sealed class LibraryAccessService(IReportingStore store, ILibraryAccessQu
     private LibraryAccessSource Source(LibraryAccessContext context, ExternalUser account)
     {
         var connection = context.Connections.Single(connection => connection.Id == account.ConnectionId);
+        if (connection.Kind is not (ProviderKind.Plex or ProviderKind.Jellyfin))
+        {
+            return new(connection.Id, connection.Name, connection.Kind, account.Name, LibraryAccessStatus.NotApplicable,
+                LibraryAccessReason.NotApplicable, null, null);
+        }
         var evidence = context.Evidence.SingleOrDefault(access => access.Id == account.Id);
         var status = evidence?.Status ?? LibraryAccessStatus.Unknown;
-        var reason = evidence?.Reason ?? LibraryAccessReason.Unavailable;
-        if (!connection.Enabled || evidence?.ServerIdentity != connection.ServerIdentity)
+        var reason = evidence?.Reason ?? LibraryAccessReason.NotObserved;
+        if (!connection.Enabled || evidence is not null && evidence.ServerIdentity != connection.ServerIdentity)
         {
             status = LibraryAccessStatus.Unknown;
             reason = LibraryAccessReason.Unavailable;
@@ -134,7 +140,7 @@ public sealed class LibraryAccessService(IReportingStore store, ILibraryAccessQu
             status = LibraryAccessStatus.Unknown;
             reason = LibraryAccessReason.Unavailable;
         }
-        if (evidence?.VerifiedAt is { } verified && verified.AddHours(runtime.PermissionFreshnessHours) <= clock.GetUtcNow() && status != LibraryAccessStatus.Denied)
+        if (evidence?.VerifiedAt is { } verified && verified.AddHours(runtime.PermissionFreshnessHours) <= clock.GetUtcNow() && status != LibraryAccessStatus.Denied && reason != LibraryAccessReason.ContentRestricted)
         {
             status = LibraryAccessStatus.Unknown;
             reason = LibraryAccessReason.Stale;

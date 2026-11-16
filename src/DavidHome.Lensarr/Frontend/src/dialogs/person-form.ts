@@ -48,7 +48,7 @@ export class PersonForm extends ControllerView<PeopleController> {
         </div>
         <button
           class="button primary"
-          ?disabled=${this.workspace.busy || this.controller.accessLoading || Boolean(this.controller.accessError)}
+          ?disabled=${this.workspace.busy || (this.controller.accessDirty && (this.controller.accessLoading || Boolean(this.controller.accessError) || !this.controller.access))}
         >
           Save profile
         </button>

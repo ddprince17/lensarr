@@ -20,6 +20,17 @@ public sealed class LibraryAccessBrowserTests
         await app.SeedAsync(async store =>
         {
             await LibraryAccessHttpTests.SeedAsync(store);
+            var owner = (await store.ReadAsync<ExternalUser>("plex-account"))!;
+            await store.WriteAsync(owner with { ExternalId = "1", ProviderAccountId = "42" });
+            var ownerAccess = (await store.ReadAsync<AccountLibraryAccess>("plex-account"))!;
+            await store.WriteAsync(ownerAccess with { ExternalId = "1" });
+            foreach (var kind in new[] { ProviderKind.Seerr, ProviderKind.Tautulli })
+            {
+                var id = kind.ToString();
+                await store.WriteAsync(new Connection { Id = id, Name = id, Kind = kind, Enabled = true });
+                await store.WriteAsync(new ExternalUser { Id = id + "-account", ConnectionId = id, ExternalId = "7", PersonId = "person", Name = "Viewer" });
+            }
+
             var now = DateTimeOffset.UtcNow;
             await store.WriteAsync(new Connection { Id = "blocked", Name = "Restricted Plex", Kind = ProviderKind.Plex, ServerIdentity = "blocked", Enabled = true });
             await store.WriteAsync(new LibraryCatalog { Id = "blocked", ServerIdentity = "blocked", Libraries = [new("movies", "Restricted Movies", "movie")] });
