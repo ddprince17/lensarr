@@ -16,6 +16,37 @@ export class PeoplePage extends ControllerView<PeopleController> {
     return html`${heading(this.workspace.admin ? 'The people behind the plays' : 'Your viewing story', 'Watch time, favourite titles, and activity across linked platforms.', periodPicker(this.workspace))}
       ${this.workspace.admin ? html`<people-duplicates .controller=${this.controller.duplicates} .revision=${this.revision}></people-duplicates>` : ''}
       <people-toolbar .controller=${this.controller} .revision=${this.revision}></people-toolbar>
+      ${
+        this.workspace.admin
+          ? html`<div class="person-actions">
+              <label
+                ><input
+                  type="checkbox"
+                  aria-label="Select people on this page"
+                  .checked=${listing.items.length > 0 && listing.items.every((p) => this.controller.selected.has(p.id))}
+                  .indeterminate=${listing.items.some((p) => this.controller.selected.has(p.id)) && !listing.items.every((p) => this.controller.selected.has(p.id))}
+                  @change=${(e: Event) => this.controller.selectPage((e.target as HTMLInputElement).checked)}
+                />
+                Select people on this page</label
+              >
+              ${
+                this.controller.selected.size
+                  ? html`<span
+                        >${this.controller.selected.size} selected
+                        (${this.controller.selected.size - listing.items.filter((p) => this.controller.selected.has(p.id)).length}
+                        not on this page)</span
+                      >
+                      <button class="button small" @click=${() => void this.controller.openBulk()}>
+                        Edit selected
+                      </button>
+                      <button class="button small" @click=${() => this.controller.clearSelection()}>
+                        Clear
+                      </button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
       <section class="people-results" aria-label="People" aria-busy=${listing.loading}>
         ${
           listing.loading

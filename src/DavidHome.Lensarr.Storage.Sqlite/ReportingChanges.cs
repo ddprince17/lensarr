@@ -14,6 +14,7 @@ internal sealed class ReportingChanges
     internal bool People { get; private set; }
     internal bool Items { get; private set; }
     internal HashSet<(string Server, string Item)> TvItems { get; } = [];
+    internal HashSet<string> PersonIds { get; } = [];
     internal HashSet<string> CounterIds { get; } = [];
     internal HashSet<string> SourceIds { get; } = [];
     internal HashSet<string> TitleIds { get; } = [];
@@ -84,7 +85,15 @@ internal sealed class ReportingChanges
                 Usage = true;
             }
         }
-        if (change.Type is nameof(Person) or nameof(ExternalUser))
+        if (change.Type == nameof(Person) && old is not null && updated is not null &&
+            old.RootElement.EnumerateObject().Select(property => property.Name)
+                .Union(updated.RootElement.EnumerateObject().Select(property => property.Name))
+                .Where(name => name is not "libraryAccessConfirmed" and not "reportEnabled")
+                .All(name => !Changed(name)))
+        {
+            PersonIds.Add(change.Id);
+        }
+        else if (change.Type is nameof(Person) or nameof(ExternalUser))
         {
             Accounts = Usage = People = true;
         }

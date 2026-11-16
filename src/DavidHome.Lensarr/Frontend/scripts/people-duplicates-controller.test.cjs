@@ -167,3 +167,45 @@ for (const exact of [true, false]) {
     assert.equal(duplicates.workspace.modal, null);
   });
 }
+
+test('explicit opening loads suggestions and closing cancels without accepting a late result', async (context) => {
+  const { duplicates } = controller();
+  const requests = [];
+  context.mock.method(
+    globalThis,
+    'fetch',
+    (url, options) => new Promise((resolve) => requests.push({ resolve, signal: options.signal })),
+  );
+  assert.equal(requests.length, 0);
+  const old = duplicates.setOpen(true);
+  assert.equal(duplicates.state.open, true);
+  assert.equal(duplicates.listing.state.loading, true);
+  await duplicates.setOpen(false);
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(duplicates.state.checked, false);
+  const current = duplicates.setOpen(true);
+  requests[1].resolve(response(page));
+  await current;
+  requests[0].resolve(response({ ...page, items: [] }));
+  await old;
+  assert.deepEqual(duplicates.listing.state.items, [match]);
+  assert.equal(duplicates.state.checked, true);
+  assert.equal(duplicates.state.open, true);
+});
+
+test('failed explicit checks stay unknown and reopening retries rather than showing a false zero', async (context) => {
+  const { duplicates } = controller();
+  let failed = true;
+  context.mock.method(globalThis, 'fetch', async () =>
+    failed ? response({ error: 'Unavailable' }, 503) : response({ ...page, items: [] }),
+  );
+  await duplicates.setOpen(true);
+  assert.equal(duplicates.state.checked, false);
+  assert.equal(duplicates.listing.state.error, 'Unavailable');
+  await duplicates.setOpen(false);
+  failed = false;
+  await duplicates.setOpen(true);
+  assert.equal(duplicates.state.checked, true);
+  assert.equal(duplicates.listing.state.error, '');
+  assert.deepEqual(duplicates.listing.state.items, []);
+});
