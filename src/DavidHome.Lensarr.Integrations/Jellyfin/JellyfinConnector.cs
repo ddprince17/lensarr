@@ -71,6 +71,11 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
             await foreach (var row in _items.ReadAsync(c, library.Id, null, JellyfinMediaTypes.Catalog(library.Type), ct,
                 count => progress?.Report(new ProviderReadProgress(c.Id, CatalogRows: count, Pages: 1))).ConfigureAwait(false))
             {
+                if (JellyfinMediaTypes.IsBoxSet(row.Text("Type")))
+                {
+                    // The provider may ignore its type filter; never turn a virtual collection into a movie/file.
+                    continue;
+                }
                 if (row.Text("Type") == "Season")
                 {
                     var seasonId = row.GuidText("Id");
@@ -263,6 +268,10 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     /// <returns>Normalizes one provider catalog row while preserving source dates and unknown file sizes.</returns>
     public static SourceItem ParseItem(Connection c, LibraryInfo library, JsonElement row)
     {
+        if (JellyfinMediaTypes.IsBoxSet(row.Text("Type")))
+        {
+            throw new ReportingException("Jellyfin box sets are virtual collections, not catalog media items.", 502);
+        }
         var id = row.GuidText("Id");
         var providerIds = row.Get("ProviderIds");
         var files = row.Array("MediaSources").Where(x => x.Text("Path").Length > 0)
