@@ -1841,7 +1841,22 @@ person-card {
   gap: 8px 12px;
   margin-bottom: 12px;
 }
+.person-selection-extra {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.person-selection-extra[inert] {
+  visibility: hidden;
+}
+.person-selection-count {
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .person-selection-control {
+  margin: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3219,4 +3234,18 @@ sync-activity {
 .library-access :focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 2px;
+}
+
+@media (max-width: 1000px) {
+  .person-selection-extra {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 12px;
+  }
+  .person-selection-count {
+    min-block-size: 2.8em;
+    display: flex;
+    align-items: center;
+  }
 }
