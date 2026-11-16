@@ -16,7 +16,7 @@ export class PersonCard extends ControllerView<PeopleController> {
     return html`<article class="card person-card" aria-label=${p.name}>
       ${
         this.workspace.admin
-          ? html`<label
+          ? html`<label class="person-selection-control"
               ><input
                 type="checkbox"
                 aria-label=${`Select ${p.name}`}

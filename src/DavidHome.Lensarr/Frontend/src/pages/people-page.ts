@@ -18,8 +18,8 @@ export class PeoplePage extends ControllerView<PeopleController> {
       <people-toolbar .controller=${this.controller} .revision=${this.revision}></people-toolbar>
       ${
         this.workspace.admin
-          ? html`<div class="person-actions">
-              <label
+          ? html`<div class="person-selection-actions">
+              <label class="person-selection-control"
                 ><input
                   type="checkbox"
                   aria-label="Select people on this page"

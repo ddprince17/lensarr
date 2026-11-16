@@ -1834,6 +1834,23 @@ person-card {
 .people-controls .search-field {
   max-width: none;
 }
+.person-selection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.person-selection-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.person-selection-control input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin: 0;
+}
 .people-result-count {
   margin-left: auto;
   white-space: nowrap;
