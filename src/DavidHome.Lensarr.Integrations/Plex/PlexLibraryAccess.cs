@@ -19,6 +19,10 @@ public static class PlexLibraryAccess
         {
             return result;
         }
+        if (share.Attribute("pending")?.Value is "1" or "true")
+        {
+            return result with { Status = LibraryAccessStatus.Denied, Reason = LibraryAccessReason.NoLibraries };
+        }
         var filterNames = new[] { "filterAll", "filterMovies", "filterTelevision", "filterMusic", "filterPhotos" };
         if (filterNames.Any(name => !string.IsNullOrEmpty(user?.Attribute(name)?.Value) ||
             !string.IsNullOrEmpty(share.Attribute(name)?.Value)))

@@ -30,6 +30,14 @@ public sealed class ProviderLibraryAccessTests
         Assert.AreEqual(LibraryAccessStatus.Denied, ReadJellyfin(Policy.Replace("\"EnableAllFolders\":true", "\"EnableAllFolders\":false")).Status);
     }
 
+    [TestMethod]
+    public void JellyfinMalformedOptionalPoliciesAreUnknownWithoutThrowingOrInventingGrants()
+    {
+        var folders = Policy.Replace("\"EnableAllFolders\":true", "\"EnableAllFolders\":false").Replace("\"EnabledFolders\":[]", "\"EnabledFolders\":[7]");
+        Assert.AreEqual(LibraryAccessStatus.Unknown, ReadJellyfin(folders).Status);
+        Assert.AreEqual(LibraryAccessStatus.Unknown, ReadJellyfin(Policy.Replace("\"EnabledFolders\":[]", "\"EnabledFolders\":[],\"MaxParentalRating\":\"unsupported\"")).Status);
+    }
+
     [DataTestMethod]
     [DataRow("\"BlockedTags\":[]", "\"BlockedTags\":[\"private\"]")]
     [DataRow("\"AllowedTags\":[]", "\"AllowedTags\":[\"children\"]")]
@@ -58,6 +66,9 @@ public sealed class ProviderLibraryAccessTests
         Assert.AreEqual(LibraryAccessStatus.Unknown, PlexLibraryAccess.Read(share, user, "different-server").Status);
         share.RemoveNodes();
         Assert.AreEqual(LibraryAccessStatus.Unknown, PlexLibraryAccess.Read(share, user, "server").Status);
+        share.SetAttributeValue("pending", "1");
+        Assert.AreEqual(LibraryAccessStatus.Denied, PlexLibraryAccess.Read(share, user, "server").Status);
+        share.SetAttributeValue("pending", "0");
         share.SetAttributeValue("allLibraries", "1");
         CollectionAssert.AreEqual(new[] { "*" }, PlexLibraryAccess.Read(share, user, "server").LibraryIds);
         user.SetAttributeValue("filterMovies", "contentRating=G");

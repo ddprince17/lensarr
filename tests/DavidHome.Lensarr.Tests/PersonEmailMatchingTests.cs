@@ -73,6 +73,8 @@ public sealed class PersonEmailMatchingTests
         Assert.AreNotEqual(plexId, tautulliId);
         await fixture.Store.WriteAsync((await fixture.Store.ReadAsync<Person>(plexId))! with
         {
+            // The legacy profile API clears the explicit source before interpreting these saved legacy fields.
+            LibraryAccess = null,
             Name = "Reviewed Alex",
             NameOverridden = true,
             Email = "notices@example.test",

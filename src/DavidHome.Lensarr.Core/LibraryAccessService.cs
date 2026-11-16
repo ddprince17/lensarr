@@ -158,7 +158,7 @@ public sealed class LibraryAccessService(IReportingStore store, ILibraryAccessQu
         candidate = LibraryAccessRules.Reconcile(candidate, context.Accounts, context.Evidence.ToDictionary(access => access.Id),
             context.Connections.ToDictionary(source => source.Id), context.Catalogs, clock.GetUtcNow(), TimeSpan.FromHours(runtime.PermissionFreshnessHours));
         var permitted = candidate.LibraryGrants!.Any(grant => grant.LibraryId == key);
-        var reason = context.Evidence.Any(access => access.ConnectionId == connectionId && access.Reason == LibraryAccessReason.ContentRestricted)
+        var reason = context.Evidence.Any(access => access.ConnectionId == connectionId && LibraryAccessRules.KnownReason(access) == LibraryAccessReason.ContentRestricted)
             ? LibraryAccessReason.ContentRestricted : LibraryAccessReason.NoLibraries;
         return new(key, connectionId, connection.Name, connection.Kind, library.Name, permitted, permitted ? null : reason);
     }

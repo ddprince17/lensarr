@@ -40,7 +40,10 @@ public static class JellyfinLibraryAccess
         {
             return result with { Reason = LibraryAccessReason.ContentRestricted };
         }
-        if (Flag("IsDisabled") != false || Flag("EnableMediaPlayback") != true || Flag("EnableAllFolders") is null ||
+        if (string.IsNullOrWhiteSpace(id) ||
+            policy.Get("MaxParentalRating").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Number) ||
+            policy.Get("MaxParentalSubRating").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Number) ||
+            Flag("IsDisabled") != false || Flag("EnableMediaPlayback") != true || Flag("EnableAllFolders") is null ||
             Flag("EnableAllDevices") != true || Flag("EnableRemoteAccess") != true ||
             arrays.Any(name => policy.Get(name).ValueKind != JsonValueKind.Array))
         {
@@ -53,7 +56,8 @@ public static class JellyfinLibraryAccess
         }
         else
         {
-            if (policy.Get("EnabledFolders").ValueKind != JsonValueKind.Array)
+            if (policy.Get("EnabledFolders").ValueKind != JsonValueKind.Array ||
+                policy.Get("EnabledFolders").EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String))
             {
                 return result;
             }

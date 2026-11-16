@@ -168,8 +168,8 @@ public sealed class RemovalNoticeProjectionTests
         Assert.AreEqual("Selected", mixed.Requested.Single().Title);
         Assert.AreEqual("Valid movie", mixed.Other.Single().Title);
         var directMixed = ReportService.Build(batch, person, await fixture.Catalog.ReadAsync());
-        CollectionAssert.AreEqual(directMixed.Requested, mixed.Requested);
-        CollectionAssert.AreEqual(directMixed.Other, mixed.Other);
+        Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(directMixed.Requested, ModelJson.Options), System.Text.Json.JsonSerializer.Serialize(mixed.Requested, ModelJson.Options));
+        Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(directMixed.Other, ModelJson.Options), System.Text.Json.JsonSerializer.Serialize(mixed.Other, ModelJson.Options));
         await using var rendering = new RazorRenderingFixture();
         var html = await rendering.Renderer.RenderAsync(mixed, "https://local.test", default);
         var csv = ReportService.RenderCsv(mixed);

@@ -164,6 +164,8 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
         new ImportedPersonMatching(connections, users, people, [], decisions).Reconcile(users, people, decisions, changes, actor);
         if (changes.Count > 0)
         {
+            await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? DateTimeOffset.UtcNow,
+                TimeSpan.FromHours(_runtime.PermissionFreshnessHours), ct).ConfigureAwait(false);
             await _store.CommitAsync(changes, ct).ConfigureAwait(false);
         }
     }
@@ -587,7 +589,7 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
                         Name = "Account " + observed.ExternalUserId,
                         IdentityResolved = false
                     }));
-                    changes.Add(ModelJson.Change(new Person { Id = personId, Name = "Account " + observed.ExternalUserId }));
+                    changes.Add(ModelJson.Change(new Person { Id = personId, Name = "Account " + observed.ExternalUserId, LibraryAccess = new() }));
                 }
                 var sampleId = Identity.For(c.Id, observed.SessionId, observed.ExternalItemId, observed.ExternalUserId);
                 current.Add(sampleId);

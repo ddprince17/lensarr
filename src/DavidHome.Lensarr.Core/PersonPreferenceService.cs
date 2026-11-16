@@ -74,7 +74,7 @@ public sealed class PersonPreferenceService(IReportingStore store, OperationGate
                 At = DateTimeOffset.UtcNow,
                 Actor = actor,
                 Action = "people.bulk_updated",
-                Detail = $"Changed {changed.Length} people; unchanged {people.Count - changed.Length}; library confirmation {libraryAccessConfirmed?.ToString() ?? "unchanged"}; notice inclusion {reportEnabled?.ToString() ?? "unchanged"}."
+                Detail = $"Changed {changed.Length} people; unchanged {people.Count - changed.Length}; library confirmation {libraryAccessConfirmed?.ToString() ?? "unchanged"}; notice inclusion {reportEnabled?.ToString() ?? "unchanged"}; access action {accessAction?.ToString() ?? "unchanged"}."
             }));
             await LibraryAccessReconciliation.AppendAsync(_store, changes, clock?.GetUtcNow() ?? DateTimeOffset.UtcNow,
                 TimeSpan.FromHours(runtime?.PermissionFreshnessHours ?? 24), ct).ConfigureAwait(false);

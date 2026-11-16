@@ -101,7 +101,7 @@ public sealed class PersonAccountService(IReportingStore store, OperationGate ga
         {
             throw new ReportingException("A profile must keep at least one linked account. Link another account before unlinking this one.", 409);
         }
-        var separate = new Person { Name = string.IsNullOrWhiteSpace(user.Name) ? "Account " + user.ExternalId : user.Name, Email = user.Email };
+        var separate = new Person { LibraryAccess = new(), Name = string.IsNullOrWhiteSpace(user.Name) ? "Account " + user.ExternalId : user.Name, Email = user.Email };
         var changes = new List<StoredChange>
         {
             ModelJson.Change(separate), ModelJson.Change(user with { PersonId = separate.Id, PersonLinkOverridden = true }),
