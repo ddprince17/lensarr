@@ -23,6 +23,14 @@ public record ReportDelivery : Entity
     public string? PublicNoticeGrantId { get; set; }
     /// <summary>The persisted workflow or provider-request state.</summary>
     public DeliveryStatus Status { get; set; }
+    /// <summary>Durable SMTP claims; zero proves a newly prepared outbox has never been attempted, while null is unknown.</summary>
+    public int? SmtpAttemptCount { get; set; }
+    /// <summary>The durable first SMTP claim, persisted before any provider action and never cleared on retry.</summary>
+    public DateTimeOffset? SmtpAttemptedAt { get; set; }
+    /// <summary>The explicit no-send reason, distinct from accepted delivery.</summary>
+    public NoticeExclusionReason ExclusionReason { get; set; }
+    /// <summary>The administrator-requested no-send decision time, never an SMTP acceptance time.</summary>
+    public DateTimeOffset? ExcludedAt { get; set; }
     /// <summary>The timestamp when this document or plan was created.</summary>
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>When the SMTP server accepted this notice; this does not prove inbox delivery.</summary>

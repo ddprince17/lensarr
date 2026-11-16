@@ -46,7 +46,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                     @click=${() =>
                       this.workspace.confirm(
                         'Send these notices?',
-                        'This queues a personalized email for every recipient captured when notices were prepared. SMTP acceptance starts the notice period when all recipients are confirmed.',
+                        'This queues eligible captured recipients. Proven provider system profiles and recipients without a usable email are excluded before any send and recorded in Activity Logs. If everyone is excluded, the plan stays in Notices for review. Sending does not authorize deletion.',
                         'SEND NOTICES',
                         () => this.controller.sendNotices(),
                       )}
@@ -57,6 +57,30 @@ export class ReportsPage extends ControllerView<ReportsController> {
             }`
         : nothing,
     )}
+    ${
+      this.workspace.admin && this.controller.state.queueSummary
+        ? html`<div class="notice" role="status" aria-label="Notice preparation summary">
+            <p>
+              ${this.controller.state.queueSummary.queued} notices queued for SMTP.
+              ${this.controller.state.queueSummary.excludedSystem} provider system profiles
+              excluded; ${this.controller.state.queueSummary.excludedMissingEmail} recipients
+              without a usable email excluded. ${this.controller.state.queueSummary.alreadyPrepared}
+              notices were already prepared and were not resent.
+            </p>
+            ${this.controller.state.queueSummary.reviewRequired ? html`<p>Everyone was excluded. The plan remains in Notices. Review recipients or explicitly confirm external notices from the plan; no waiting period or deletion was authorized.</p>` : html`<p>Excluded does not mean delivered. The waiting period starts only after the required human notices are accepted.</p>`}
+            <a href="#settings">Open Settings for the Activity log</a>
+            <button
+              class="button small ml-3"
+              type="button"
+              @click=${() => {
+                this.controller.state.queueSummary = null;
+              }}
+            >
+              Dismiss notice summary
+            </button>
+          </div>`
+        : nothing
+    }
     ${
       this.workspace.admin
         ? html`${

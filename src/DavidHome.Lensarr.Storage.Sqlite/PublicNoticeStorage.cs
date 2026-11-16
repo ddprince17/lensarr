@@ -58,6 +58,12 @@ internal static class PublicNoticeStorage
                     """, ct, ("$id", change.Id), ("$json", change.Json)).ConfigureAwait(false);
             }
         }
+        else if (change.Type == nameof(ReportDelivery) && change.Json is not null &&
+            JsonSerializer.Deserialize<ReportDelivery>(change.Json, ModelJson.Options) is { Status: DeliveryStatus.Excluded, PublicNoticeGrantId: { } excludedGrant })
+        {
+            await ReportingDb.ExecuteAsync(connection, transaction,
+                "UPDATE public_notice_grants SET revoked=1 WHERE id=$grant", ct, ("$grant", excludedGrant)).ConfigureAwait(false);
+        }
         else if (change.Type == nameof(CleanupBatch))
         {
             if (change.Json is null)

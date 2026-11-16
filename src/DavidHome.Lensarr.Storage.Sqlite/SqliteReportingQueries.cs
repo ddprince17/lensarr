@@ -25,6 +25,17 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
     }
 
     /// <inheritdoc />
+    public async Task<ReportDelivery[]> NoticeDeliveriesAsync(string batchId, int revision, CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction,
+            "SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision",
+            cancellationToken, ("$batch", batchId), ("$revision", revision)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<CursorPage<TitleMetrics>> TitlesAsync(ListingRequest request, CancellationToken cancellationToken = default)
     {
         var order = TitleOrder(request.Sort);

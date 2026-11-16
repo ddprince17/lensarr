@@ -3,7 +3,9 @@ import type { Delivery } from './delivery';
 import type { KeepItem } from './keep-item';
 import type { KeepRequest } from './keep-request';
 import type { Report } from './report';
+import type { NoticeQueueResult } from './notice-queue-result';
 export interface ReportsState {
+  queueSummary: NoticeQueueResult | null;
   reports: Report[];
   smtpConfigured: boolean;
   batches: Batch[];

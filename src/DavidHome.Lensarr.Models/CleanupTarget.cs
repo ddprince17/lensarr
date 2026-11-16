@@ -27,6 +27,8 @@ public record CleanupTarget
     public string[] SourceItemIds { get; set; } = [];
     /// <summary>Normalized physical file identities; verified shared assets are counted once.</summary>
     public string[] AssetKeys { get; set; } = [];
+    /// <summary>Domain-separated opaque frozen asset-set proof captured only for a newly issued private notice; never a deletion authorization.</summary>
+    public string NoticeAssetFingerprint { get; set; } = "";
     /// <summary>Estimated unique physical bytes; null preserves unknown size information.</summary>
     public long? EstimatedBytes { get; set; }
     /// <summary>The reviewed removal or preservation justification.</summary>

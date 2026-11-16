@@ -25,6 +25,7 @@ export interface Batch {
   finishedAt: string | null;
   workflowMessage: string | null;
   noticeAccepted: number;
+  noticeExcluded: number;
   noticePending: number;
   noticeFailed: number;
   noticeUncertain: number;

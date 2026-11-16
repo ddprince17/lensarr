@@ -8,4 +8,25 @@ export interface LibraryAccessSource {
   reason: LibraryAccessReason;
   observedAt: string | null;
   verifiedAt: string | null;
+  syncSucceeded?: boolean;
+  syncFailed?: boolean;
+  lastSuccessfulSync?: string | null;
+  diagnostic?: {
+    stage: 'plexShare' | 'plexCatalog' | 'plexDirectory' | 'permissionRefresh';
+    code:
+      | 'pendingInvitation'
+      | 'missingPolicy'
+      | 'missingFields'
+      | 'invalidValue'
+      | 'conflictingValue'
+      | 'serverMismatch'
+      | 'contentRestriction'
+      | 'unsupportedManagedPolicy'
+      | 'invalidSection'
+      | 'missingSections'
+      | 'sectionsOutsideCatalog'
+      | 'missingDirectoryAccount'
+      | 'providerUnavailable';
+    fields: string[];
+  } | null;
 }

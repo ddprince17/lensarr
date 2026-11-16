@@ -169,7 +169,8 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
                 ExternalId = localId,
                 LibraryIds = ids.Where(known.Contains).ToArray(),
                 Status = ids.Any(id => !known.Contains(id)) ? LibraryAccessStatus.Unknown : evidence.Status,
-                Reason = ids.Any(id => !known.Contains(id)) ? LibraryAccessReason.IncompletePolicy : evidence.Reason
+                Reason = ids.Any(id => !known.Contains(id)) ? LibraryAccessReason.IncompletePolicy : evidence.Reason,
+                Diagnostic = ids.Any(id => !known.Contains(id)) ? new("plexCatalog", LibraryAccessDiagnosticCode.SectionsOutsideCatalog, ["Section.key"]) : evidence.Diagnostic
             });
             users[localId] = new ExternalUser
             {
@@ -202,7 +203,8 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
                 ExternalId = user.ExternalId,
                 ServerIdentity = probe.ServerIdentity,
                 Status = stillShared ? LibraryAccessStatus.Unknown : LibraryAccessStatus.Denied,
-                Reason = stillShared ? LibraryAccessReason.IncompletePolicy : LibraryAccessReason.NoLibraries
+                Reason = stillShared ? LibraryAccessReason.IncompletePolicy : LibraryAccessReason.NoLibraries,
+                Diagnostic = stillShared ? new("plexDirectory", LibraryAccessDiagnosticCode.MissingDirectoryAccount, ["User.id"]) : null
             });
         }
         return true;

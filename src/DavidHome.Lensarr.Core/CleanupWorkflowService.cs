@@ -53,7 +53,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
             batch.RequireNotices = settings.RequireNotices;
             batch.NoticesStartedAt = clock.GetUtcNow();
             batch.NoticesStartedBy = actor;
-            batch.NoticeRecipientIds = [.. (await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false)).Values
+            batch.NoticeRecipientIds = [.. (await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false)).People.Values
                 .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled && LibraryAccessRules.Available(person, clock.GetUtcNow())).Select(person => person.Id)];
             await store.WriteAsync(batch, ct).ConfigureAwait(false);
         }

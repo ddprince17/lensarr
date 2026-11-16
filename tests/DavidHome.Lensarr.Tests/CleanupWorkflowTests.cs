@@ -434,7 +434,8 @@ public sealed class CleanupWorkflowTests
         {
             new ReportDelivery { Id = "old", BatchId = "revision", BatchRevision = 1, PersonId = "two", Status = DeliveryStatus.Accepted, SentAt = clock.Now.AddDays(20) },
             new ReportDelivery { Id = "one", BatchId = "revision", BatchRevision = 2, PersonId = "one", Status = DeliveryStatus.Accepted, SentAt = clock.Now },
-            new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", NoticePreferenceFingerprint = NoticeTokens.Preferences(recipient), Status = DeliveryStatus.Queued }
+            new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", NoticePreferenceFingerprint = NoticeTokens.Preferences(recipient), Status = DeliveryStatus.Queued,
+                SmtpAttemptCount = 0, NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("Prepared notice", "Prepared notice", null)) }
         });
         fixture.Sender.Fail = true;
         await fixture.Reports.SendQueuedAsync(default);

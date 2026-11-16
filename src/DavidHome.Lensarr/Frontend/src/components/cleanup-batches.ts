@@ -175,8 +175,9 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           <div>
             <dt>Removal notices</dt>
             <dd>
-              ${batch.noticeAccepted} accepted · ${batch.noticePending} pending ·
-              ${batch.noticeFailed} failed · ${batch.noticeUncertain} need verification
+              ${batch.noticeAccepted} accepted · ${batch.noticeExcluded ?? 0} excluded ·
+              ${batch.noticePending} pending · ${batch.noticeFailed} failed ·
+              ${batch.noticeUncertain} need verification
             </dd>
           </div>
         </dl>
@@ -204,9 +205,10 @@ export class CleanupBatches extends ControllerView<CleanupController> {
       case 'notices':
         return html`<strong>Waiting period has not started.</strong>
           <p>
-            ${batch.noticeAccepted} of ${batch.noticeRecipientIds.length} required notices accepted.
-            The ${batch.noticeDays}-day wait starts after every required notice is accepted, or
-            external delivery is explicitly confirmed.
+            ${batch.noticeAccepted} accepted · ${batch.noticeExcluded ?? 0} explicitly excluded of
+            ${batch.noticeRecipientIds.length} captured recipients. The ${batch.noticeDays}-day wait
+            starts after every required notice is accepted, or external delivery is explicitly
+            confirmed.
           </p>
           ${!batch.noticeRecipientIds.length ? html`<p>No recipients were captured. Review report preferences and library access in <a href="#people">People</a>, or deliver notices externally and confirm them.</p>` : nothing}
           ${!this.controller.state.summary?.smtpConfigured ? html`<p>Email is not configured. <a href="#settings">Configure email in Settings</a>, or export notices and send them yourself.</p>` : nothing}

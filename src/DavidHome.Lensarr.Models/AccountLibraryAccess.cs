@@ -13,6 +13,8 @@ public record AccountLibraryAccess : Entity
     public LibraryAccessStatus Status { get; set; }
     /// <summary>The structured completeness or restriction explanation.</summary>
     public LibraryAccessReason Reason { get; set; } = LibraryAccessReason.IncompletePolicy;
+    /// <summary>The latest sanitized account-specific parsing or catalog-validation explanation.</summary>
+    public LibraryAccessDiagnostic? Diagnostic { get; set; }
     /// <summary>The last authoritative decision, retained across a transient unknown observation.</summary>
     public LibraryAccessStatus? LastVerifiedStatus { get; set; }
     /// <summary>The last authoritative restriction reason, never erased by a temporary API failure.</summary>
