@@ -43,7 +43,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
   let markInitialActiveReadStarted;
   const initialActiveRead = new Promise(resolve => { releaseInitialActiveRead = resolve; });
   const initialActiveReadStarted = new Promise(resolve => { markInitialActiveReadStarted = resolve; });
-  let failNextActiveRead = false;
+  let failActiveReads = false;
   page.on('pageerror', error => errors.push(error.message));
 
   await page.route('**/api/v1/cleanup/batches?*', async route => {
@@ -58,8 +58,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
       markInitialActiveReadStarted();
       await initialActiveRead;
     }
-    if (failNextActiveRead) {
-      failNextActiveRead = false;
+    if (failActiveReads) {
       await route.fulfill({ status: 503, json: { error: 'Synthetic active-plan read failure.' } });
       return;
     }
@@ -390,8 +389,14 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await expect(emptyCta).toBeFocused();
     expect(await emptyCta.getAttribute('href')).toBe('#cleanup');
 
-    failNextActiveRead = true;
+    const activeResponse = (status) => page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/cleanup/batches' && url.searchParams.get('activity') === 'active' && response.status() === status;
+    }, { timeout: 12000 });
+    failActiveReads = true;
+    const failedRead = activeResponse(503);
     await gate('active-plan poll', page.evaluate(async () => await document.querySelector('lensarr-app').poll()));
+    await failedRead;
     await expect(page.getByRole('alert')).toContainText('Active plans could not be loaded.');
     await expect(emptyState).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'View cleanup plans', exact: true })).toHaveCount(0);
@@ -400,8 +405,23 @@ module.exports = async function verifyReportsRecipientUi(page) {
     expect(previewQueries.length).toBe(beforeNoPlans.previews);
     expect(auxiliaryQueries.filter(query => query === 'deliveries').length).toBe(beforeNoPlans.deliveries);
     expect(auxiliaryQueries.filter(query => query === 'keep-requests').length).toBe(beforeNoPlans.keepRequests);
+    const retryRead = activeResponse(200);
+    failActiveReads = false;
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await retryRead;
     await expect(emptyState.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+
+    failActiveReads = true;
+    const automaticFailure = activeResponse(503);
+    await gate('automatic-recovery outage', page.evaluate(async () => await document.querySelector('lensarr-app').poll()));
+    await automaticFailure;
+    await expect(page.getByRole('alert')).toContainText('Active plans could not be loaded.');
+    const automaticRecovery = activeResponse(200);
+    failActiveReads = false;
+    await automaticRecovery;
+    await expect(emptyState.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(previewQueries.every(query => query.pageSize === 6)).toBe(true);
     console.log(JSON.stringify({ activePlans: 101, surroundingTerminalPlans: 280, recipientsPerPlan: 13, previewRequests: previewQueries.length, planRequests: activeQueries.length, timings: timing, browserErrors: errors }));
