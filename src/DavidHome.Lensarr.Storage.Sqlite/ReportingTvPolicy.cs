@@ -27,13 +27,27 @@ internal static class ReportingTvPolicy
     // Parent decisions deliberately ignore display days, person and selected-copy filters.
     internal static string Cte => ForRoots("root IN (SELECT value FROM json_each($policyRoots))");
 
-    internal static string ForRoots(string predicate, bool preparedAncestors = false)
+    internal static string ForRoots(string predicate, bool preparedAncestors = false, bool useUnfilteredCatalogFacts = false)
     {
         var ancestors = preparedAncestors
             ? "(SELECT id,own_flags FROM policy_decisions UNION ALL SELECT id,own_flags FROM " + PreparedCleanupReadiness.Table +
                 " WHERE id NOT IN (SELECT id FROM policy_decisions))"
             : "policy_decisions";
-        return "policy_catalog AS MATERIALIZED (SELECT rowid,* FROM reporting_tv_discovery WHERE " + predicate + ")," + """
+        // Without a library restriction these facts already describe the complete catalog
+        // scope. Provider/resume and season-child decisions still require current sources.
+        var sourceFacts = useUnfilteredCatalogFacts
+            ? "SELECT node,sum(provider) provider,max(resume) resume"
+            : "SELECT node,sum(recorded) recorded,max(last) last,sum(provider) provider,max(resume) resume,\n" +
+                "    max(julianday(coalesce(json_extract(json,'$.sourceAddedAt'),json_extract(json,'$.firstObservedAt')))) added";
+        var added = useUnfilteredCatalogFacts ? "n.added" : "CASE WHEN $libraries='[]' THEN n.added ELSE coalesce(s.added,n.added) END";
+        var last = useUnfilteredCatalogFacts ? "n.last" :
+            "CASE WHEN $libraries='[]' THEN n.last WHEN n.level=0 THEN max(coalesce(h.last,-1e100),coalesce(c.last,-1e100))\n" +
+                "      ELSE coalesce(s.last,-1e100) END";
+        var recorded = useUnfilteredCatalogFacts ? "n.recorded" : "CASE WHEN $libraries='[]' THEN n.recorded ELSE coalesce(s.recorded,0) END";
+        var size = useUnfilteredCatalogFacts ? "n.size" : "CASE WHEN $libraries='[]' THEN n.size ELSE z.size END";
+        var sizesJoin = useUnfilteredCatalogFacts ? "" : " LEFT JOIN policy_sizes z ON z.node=n.id";
+        var historyJoin = useUnfilteredCatalogFacts ? "" : " LEFT JOIN policy_root_history h ON h.node=n.id";
+        return "policy_catalog AS MATERIALIZED (SELECT rowid,* FROM reporting_tv_discovery WHERE " + predicate + ")," + $$"""
         policy_source_keys AS (
           SELECT id,root,connection,external,library FROM reporting_tv_sources WHERE root IN (SELECT root FROM policy_catalog)
           UNION SELECT * FROM reporting_tv_root_sources WHERE root IN (SELECT root FROM policy_catalog)
@@ -46,8 +60,7 @@ internal static class ReportingTvPolicy
           SELECT n.id node,n.kind,s.* FROM policy_catalog n CROSS JOIN reporting_tv_sources s
           WHERE n.level=0 AND s.root=n.root AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
         ), policy_sources AS (
-          SELECT node,sum(recorded) recorded,max(last) last,sum(provider) provider,max(resume) resume,
-            max(julianday(coalesce(json_extract(json,'$.sourceAddedAt'),json_extract(json,'$.firstObservedAt')))) added
+          {{sourceFacts}}
           FROM policy_members GROUP BY node
         ), policy_assets AS (
           SELECT m.node,f.asset,max(f.size) size FROM policy_members m JOIN reporting_tv_files f ON f.source=m.id GROUP BY m.node,f.asset
@@ -81,15 +94,14 @@ internal static class ReportingTvPolicy
           FROM policy_catalog n
         ), policy_facts AS MATERIALIZED (
           SELECT n.rowid rowid,n.*,b.safety_flags,tv_policy(n.kind,
-            CASE WHEN $libraries='[]' THEN n.added ELSE coalesce(s.added,n.added) END,
-            CASE WHEN $libraries='[]' THEN n.last WHEN n.level=0 THEN max(coalesce(h.last,-1e100),coalesce(c.last,-1e100))
-              ELSE coalesce(s.last,-1e100) END,
-            CASE WHEN $libraries='[]' THEN n.recorded ELSE coalesce(s.recorded,0) END,
+            {{added}},
+            {{last}},
+            {{recorded}},
             CASE WHEN n.level=0 THEN c.provider ELSE s.provider END,
             CASE WHEN n.level=0 THEN c.resume ELSE s.resume END,
-            CASE WHEN $libraries='[]' THEN n.size ELSE z.size END) aggregate_flags
-          FROM policy_catalog n JOIN policy_safeguards b ON b.id=n.id LEFT JOIN policy_sources s ON s.node=n.id LEFT JOIN policy_sizes z ON z.node=n.id
-          LEFT JOIN policy_root_counters c ON c.node=n.id LEFT JOIN policy_root_history h ON h.node=n.id
+            {{size}}) aggregate_flags
+          FROM policy_catalog n JOIN policy_safeguards b ON b.id=n.id LEFT JOIN policy_sources s ON s.node=n.id{{sizesJoin}}
+          LEFT JOIN policy_root_counters c ON c.node=n.id{{historyJoin}}
         ), policy_episode_assets AS (
           SELECT m.node,m.member,f.asset,max(f.size) size FROM policy_members m JOIN reporting_tv_files f ON f.source=m.id
           WHERE m.kind='season' GROUP BY m.node,m.member,f.asset
