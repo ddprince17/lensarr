@@ -7,20 +7,23 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
 {
     internal const string Table = "temp.prepared_cleanup_rows";
 
-    internal async Task PrepareAsync(string candidates, Action<SqliteCommand> configure, CancellationToken ct)
+    internal async Task PrepareAsync(string candidates, Action<SqliteCommand> configure, CancellationToken ct,
+        bool useUnfilteredCatalogFacts = false)
     {
         // Scope/search candidates precede eligibility and paging. Ancestors supply policy
         // context only; they do not become operation candidates or acquire inventory proofs.
         var contexts = "id IN (SELECT id FROM visible UNION SELECT root FROM visible UNION SELECT parent FROM visible WHERE parent IS NOT NULL)";
-        await using var command = ReportingDb.Command(connection, transaction,
-            "CREATE TEMP TABLE prepared_cleanup_rows AS " +
+        await using var command = ReportingDb.Command(connection, transaction, "");
+        configure(command);
+        // The opt-in cannot replace scoped facts when the actual bound query is filtered.
+        var unfiltered = useUnfilteredCatalogFacts && command.Parameters["$libraries"].Value is string libraries && libraries == "[]";
+        command.CommandText = "CREATE TEMP TABLE prepared_cleanup_rows AS " +
             candidates.Replace(", visible AS (", ", visible AS MATERIALIZED (", StringComparison.Ordinal) + "," +
-            ReportingTvPolicy.ForRoots(contexts) + "," +
+            ReportingTvPolicy.ForRoots(contexts, useUnfilteredCatalogFacts: unfiltered) + "," +
             ReportingCleanupReadiness.ForNodes("n.id IN (SELECT id FROM visible)") +
             " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies," +
             " CASE WHEN p.id IN (SELECT id FROM visible) THEN 1 ELSE 0 END candidate" +
-            " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id");
-        configure(command);
+            " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
