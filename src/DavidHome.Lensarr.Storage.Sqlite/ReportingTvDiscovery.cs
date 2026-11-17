@@ -44,7 +44,8 @@ internal static class ReportingTvDiscovery
             ReportingTvPolicy.Configure(connection, policy!, cursor.AsOf);
             using var preparationActivity = ReportingActivity.Source.StartActivity("reporting.tv-discovery.readiness");
             await readiness.PrepareAsync(ScopeCte("reporting_tv_discovery", view, request, parsed, false, keysOnly: true),
-                command => Parameters(command, request, policy, parsed, selectedSeason, search), ct).ConfigureAwait(false);
+                command => Parameters(command, request, policy, parsed, selectedSeason, search), ct,
+                useUnfilteredCatalogFacts: policy!.LibraryIds.Length == 0).ConfigureAwait(false);
         }
         var source = policy is null ? "reporting_tv_discovery" : PreparedCleanupReadiness.Table;
         var cte = ScopeCte(source, view, request, parsed, policy is not null, policy is not null);

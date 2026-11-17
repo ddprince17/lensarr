@@ -285,3 +285,83 @@ test('A newer handoff aborts the previous verified preview and ignores its late 
   assert.equal(previews().length, 2);
   assert.equal(calls.filter((call) => call.path.endsWith('/cleanup/batches')).length, 2);
 });
+
+test('Confirmed empty view survives a pending background refresh but a failed read invalidates it', async (context) => {
+  let response;
+  const { controller } = setup(context, async () =>
+    response ? response.promise : Response.json(page([])),
+  );
+  assert.equal(
+    controller.hasConfirmedNoActivePlans,
+    false,
+    'Initial unknown is never an empty result',
+  );
+  await controller.load();
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+  response = deferred();
+  const refresh = controller.refreshActiveBatches();
+  assert.equal(controller.batchListing.state.loading, true);
+  assert.equal(
+    controller.hasConfirmedNoActivePlans,
+    true,
+    'Keep the confirmed empty DOM while refreshing',
+  );
+  assert.equal(
+    controller.batchOptionsVerified,
+    false,
+    'Cached visual context is not fresh verification',
+  );
+  assert.equal(
+    controller.hasActivePlanSelection,
+    false,
+    'An empty visual cannot authorize plan actions',
+  );
+  response.resolve(Response.json({ error: 'Synthetic outage' }, { status: 503 }));
+  await refresh;
+  assert.equal(
+    controller.hasConfirmedNoActivePlans,
+    false,
+    'A failed refresh is unknown, never a fresh empty result',
+  );
+  assert.match(controller.batchListing.state.error, /Synthetic outage/);
+  response = null;
+  await controller.refreshActiveBatches();
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+});
+
+test('A background refresh replaces the confirmed empty visual when real active options arrive', async (context) => {
+  let response;
+  const { controller } = setup(context, async () =>
+    response ? response.promise : Response.json(page([])),
+  );
+  await controller.load();
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+  response = deferred();
+  const refresh = controller.refreshActiveBatches();
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+  response.resolve(Response.json(page([plan('new-plan')])));
+  await refresh;
+  assert.equal(controller.hasConfirmedNoActivePlans, false);
+  assert.equal(controller.state.batches[0].id, 'new-plan');
+});
+
+test('Explicit clear and fresh page loading reset the last empty visual context', async (context) => {
+  let response;
+  const { controller } = setup(context, async () =>
+    response ? response.promise : Response.json(page([])),
+  );
+  await controller.load();
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+  controller.selectBatch('');
+  assert.equal(controller.hasConfirmedNoActivePlans, false);
+  response = deferred();
+  const loading = controller.load();
+  assert.equal(
+    controller.hasConfirmedNoActivePlans,
+    false,
+    'A new page intent must wait for its own verification',
+  );
+  response.resolve(Response.json(page([])));
+  await loading;
+  assert.equal(controller.hasConfirmedNoActivePlans, true);
+});

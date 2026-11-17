@@ -194,7 +194,13 @@ const {
     };
     await page.route("**/api/v1/cleanup/batches?*", emptyPlans);
     await page.route("**/api/v1/reports/*/preview?*", preview);
-    await page.goto(new URL("/#reports", process.env.LENSARR_TEST_URL).href);
+    const reportChunks = [];
+    const isChunk = url => /\/dist\/\d+\.[a-f0-9]+\.js$/.test(new URL(url).pathname);
+    const collectChunk = request => { if (isChunk(request.url())) reportChunks.push(request.url()); };
+    page.on("request", collectChunk);
+    const reportsNavigationStart = await page.evaluate(() => ({ timeOrigin: performance.timeOrigin, absolute: performance.timeOrigin + performance.now(), url: location.href }));
+    const coldResponse = await page.goto(new URL("/?reports-cold-test=1#reports", process.env.LENSARR_TEST_URL).href);
+    expect(coldResponse.status()).toBe(200);
     await expect(
       page.getByRole("heading", { name: "No active cleanup plans", exact: true }),
     ).toBeVisible();
@@ -210,6 +216,67 @@ const {
       page.getByRole("button", { name: "Send notices", exact: true }),
     ).toHaveCount(0);
     expect(unexpectedPreview).toBe(false);
+    expect(reportChunks).toHaveLength(1);
+    const reportsChunk = reportChunks[0];
+    const coldReports = await page.evaluate(async startedAt => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { ms: performance.timeOrigin + performance.now() - startedAt.absolute,
+        previousTimeOrigin: startedAt.timeOrigin, timeOrigin: performance.timeOrigin,
+        viewRegistered: !!customElements.get("reports-page"), url: location.href,
+        resources: performance.getEntriesByType("resource").filter(entry => /\/dist\/.*\.js$/.test(new URL(entry.name).pathname) || new URL(entry.name).pathname.startsWith("/api/"))
+          .map(entry => ({ path: new URL(entry.name).pathname, start: entry.startTime, ms: entry.duration,
+            wait: entry.responseStart - entry.requestStart, transfer: entry.responseEnd - entry.responseStart,
+            bytes: entry.encodedBodySize, serverTiming: entry.serverTiming.map(timing => ({ name: timing.name, ms: timing.duration })) })) };
+    }, reportsNavigationStart);
+    expect(coldReports.timeOrigin).not.toBe(coldReports.previousTimeOrigin);
+    expect(coldReports.viewRegistered).toBe(true);
+    console.log("Cold Reports navigation including lazy chunk: " + JSON.stringify({ ...coldReports, chunkRequests: reportChunks.length }));
+    if (process.env.LENSARR_CLEANUP_STRICT_LATENCY === "1") expect(coldReports.ms).toBeLessThan(1000);
+    await page.evaluate(() => { location.hash = "people"; });
+    await expect(page.getByRole("heading", { name: "The people behind the plays", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "No active cleanup plans", exact: true })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole("heading", { name: "The people behind the plays", exact: true })).toBeVisible();
+    await page.evaluate(() => { location.hash = "reports"; });
+    await expect(page.getByRole("heading", { name: "No active cleanup plans", exact: true })).toBeVisible();
+    expect(reportChunks).toHaveLength(1);
+    page.off("request", collectChunk);
+
+    // A cold view import may finish after navigation cancelled its original intent.
+    const leaving = await context.newPage();
+    let releaseChunk;
+    const heldChunk = new Promise(resolve => { releaseChunk = resolve; });
+    let chunkEntered = false;
+    const stalePlanReads = [];
+    await leaving.route(reportsChunk, async route => {
+      chunkEntered = true;
+      await heldChunk;
+      await route.continue();
+    });
+    await leaving.route("**/api/v1/cleanup/batches?*", async route => {
+      stalePlanReads.push(route.request().url());
+      await emptyPlans(route);
+    });
+    try {
+      await leaving.goto(new URL("/#people", process.env.LENSARR_TEST_URL).href);
+      await expect(leaving.getByRole("heading", { name: "The people behind the plays", exact: true })).toBeVisible();
+      await leaving.evaluate(() => { location.hash = "reports"; });
+      await expect.poll(() => chunkEntered).toBe(true);
+      await leaving.evaluate(() => { location.hash = "people"; });
+      await expect(leaving.getByRole("heading", { name: "The people behind the plays", exact: true })).toBeVisible();
+      expect(stalePlanReads).toHaveLength(0);
+      releaseChunk();
+      await leaving.waitForFunction(() => !!customElements.get("reports-page"));
+      await leaving.evaluate(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+      expect(stalePlanReads).toHaveLength(0);
+      await leaving.evaluate(() => { location.hash = "reports"; });
+      await expect(leaving.getByRole("heading", { name: "No active cleanup plans", exact: true })).toBeVisible();
+      expect(stalePlanReads).toHaveLength(1);
+    } finally {
+      releaseChunk();
+      await leaving.close();
+    }
     await page.unroute("**/api/v1/cleanup/batches?*", emptyPlans);
     await page.unroute("**/api/v1/reports/*/preview?*", preview);
     await page.goto(new URL("/#people", process.env.LENSARR_TEST_URL).href);
