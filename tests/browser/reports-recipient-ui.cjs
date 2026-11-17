@@ -44,6 +44,11 @@ module.exports = async function verifyReportsRecipientUi(page) {
   const initialActiveRead = new Promise(resolve => { releaseInitialActiveRead = resolve; });
   const initialActiveReadStarted = new Promise(resolve => { markInitialActiveReadStarted = resolve; });
   let failActiveReads = false;
+  let holdEmptyRefresh = false;
+  let emptyRefreshStarted;
+  let releaseEmptyRefresh;
+  const emptyRefreshEntered = new Promise(resolve => { emptyRefreshStarted = resolve; });
+  const emptyRefresh = new Promise(resolve => { releaseEmptyRefresh = resolve; });
   page.on('pageerror', error => errors.push(error.message));
 
   await page.route('**/api/v1/cleanup/batches?*', async route => {
@@ -57,6 +62,11 @@ module.exports = async function verifyReportsRecipientUi(page) {
       holdInitialActiveRead = false;
       markInitialActiveReadStarted();
       await initialActiveRead;
+    }
+    if (holdEmptyRefresh) {
+      holdEmptyRefresh = false;
+      emptyRefreshStarted();
+      await emptyRefresh;
     }
     if (failActiveReads) {
       await route.fulfill({ status: 503, json: { error: 'Synthetic active-plan read failure.' } });
@@ -331,6 +341,40 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await expect(emptyState.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toBeVisible();
     await expect(emptyState.getByText('Create or prepare a cleanup plan to review recipients and notices.', { exact: true })).toBeVisible();
     await expect(emptyState.getByRole('link', { name: 'View cleanup plans', exact: true })).toHaveAttribute('href', '#cleanup');
+    const emptyBeforeRefresh = await emptyState.elementHandle();
+    await emptyState.getByRole('link', { name: 'View cleanup plans', exact: true }).focus();
+    holdEmptyRefresh = true;
+    const refreshingEmpty = page.evaluate(() => document.querySelector('lensarr-app').poll());
+    try {
+      await gate('held empty-plan background refresh', emptyRefreshEntered);
+      await page.evaluate(async () => {
+        const app = document.querySelector('lensarr-app');
+        await app.updateComplete;
+        await app.querySelector('reports-page').updateComplete;
+      });
+      const snapshot = await emptyBeforeRefresh.evaluate(element => {
+        const app = document.querySelector('lensarr-app');
+        const style = getComputedStyle(element);
+        return { connected: element.isConnected, paddingLeft: style.paddingLeft, paddingTop: style.paddingTop,
+          loading: app.reports.batchListing.state.loading, verified: app.reports.batchOptionsVerified,
+          confirmedEmpty: app.reports.hasConfirmedNoActivePlans, generation: app.reports.batchLoadEpoch,
+          atMs: performance.now(), focusInEmpty: element.contains(document.activeElement) };
+      });
+      console.log('Held empty-plan refresh state', JSON.stringify(snapshot));
+      expect(snapshot.connected).toBe(true);
+      expect(snapshot.verified).toBe(false);
+      expect(snapshot.confirmedEmpty).toBe(true);
+      expect(snapshot.paddingLeft).toBe('24px');
+      expect(snapshot.paddingTop).toBe('24px');
+      await expect(emptyState).toHaveAttribute('aria-busy', 'true');
+      await expect(emptyState).toBeVisible();
+      await expect(emptyState.getByRole('link', { name: 'View cleanup plans', exact: true })).toBeFocused();
+    } finally {
+      releaseEmptyRefresh();
+      await refreshingEmpty;
+    }
+    await expect(emptyState).toBeVisible();
+
     await expect(page.getByLabel('Report batch', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
@@ -359,6 +403,10 @@ module.exports = async function verifyReportsRecipientUi(page) {
           const link = element.querySelector('a').getBoundingClientRect();
           const style = getComputedStyle(element);
           return {
+            connected: element.isConnected,
+            loading: document.querySelector('lensarr-app').reports.batchListing.state.loading,
+            paddingLeftCss: style.paddingLeft,
+            paddingTopCss: style.paddingTop,
             paddingLeft: parseFloat(style.paddingLeft),
             paddingTop: parseFloat(style.paddingTop),
             headingLeft: heading.left - rect.left,
@@ -368,6 +416,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
             overflow: document.documentElement.scrollWidth > innerWidth,
           };
         });
+        if (!Number.isFinite(geometry.paddingLeft) || !Number.isFinite(geometry.paddingTop)) console.error('Empty reports geometry state', JSON.stringify(geometry));
         expect(geometry.paddingLeft).toBe(24);
         expect(geometry.paddingTop).toBe(24);
         expect(geometry.headingLeft).toBeGreaterThanOrEqual(24);

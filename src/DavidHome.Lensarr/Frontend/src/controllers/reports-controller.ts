@@ -26,6 +26,7 @@ export class ReportsController extends FeatureController<ReportsState> {
   private batchSelectionInitialized = false;
   private pendingBatchId = '';
   private batchOptionsVerified = false;
+  private confirmedEmptyVisual = false;
   private selectionEpoch = 0;
   constructor(
     workspace: WorkspaceHost,
@@ -144,9 +145,8 @@ export class ReportsController extends FeatureController<ReportsState> {
     return (
       this.workspace.admin &&
       this.batchSelectionInitialized &&
-      this.batchOptionsVerified &&
+      this.confirmedEmptyVisual &&
       !this.pendingBatchId &&
-      !this.batchListing.state.loading &&
       !this.batchListing.state.error &&
       !this.state.batches.length &&
       !this.state.selectedBatch
@@ -183,14 +183,21 @@ export class ReportsController extends FeatureController<ReportsState> {
       return;
     }
     const previousSelection = this.state.selectedBatch;
-    const current = await this.loadBatchOptions();
+    const current = await this.loadBatchOptions(true);
     if (current && this.hasActivePlanSelection && this.state.selectedBatch !== previousSelection) {
       await this.loadSelectedPlanData();
     }
   }
-  private async loadBatchOptions(): Promise<boolean> {
+  private async loadBatchOptions(preserveEmptyVisual = false): Promise<boolean> {
+    const keepEmptyVisual =
+      preserveEmptyVisual &&
+      this.batchOptionsVerified &&
+      this.confirmedEmptyVisual &&
+      !this.pendingBatchId &&
+      !this.state.selectedBatch;
     const epoch = ++this.batchLoadEpoch;
     this.batchOptionsVerified = false;
+    this.confirmedEmptyVisual = keepEmptyVisual;
     this.batchLoadItems = [];
     this.batchListing.reset();
     this.batchListing.state.pageSize = 100;
@@ -206,6 +213,8 @@ export class ReportsController extends FeatureController<ReportsState> {
       return false;
     }
     if (this.batchListing.state.error) {
+      this.batchOptionsVerified = false;
+      this.confirmedEmptyVisual = false;
       this.state.batches = [];
       this.clearBatchSelection('');
       return true;
@@ -214,6 +223,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.state.batches = this.batchLoadItems.filter(
       (batch) => batch.status !== 'cancelled' && batch.status !== 'completed',
     );
+    this.confirmedEmptyVisual = this.state.batches.length === 0;
     if (this.pendingBatchId) {
       const requested = this.state.batches.find((batch) => batch.id === this.pendingBatchId);
       this.pendingBatchId = '';
@@ -277,6 +287,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     await this.reportListing.load(parameters, 1);
   }
   selectBatch(id: string, name?: string, status?: string) {
+    this.confirmedEmptyVisual = false;
     ++this.selectionEpoch;
     ++this.batchLoadEpoch;
     this.batchListing.cancel();
