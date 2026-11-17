@@ -5,6 +5,12 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
 public interface IReportingQueries
 {
+    /// <summary>Captures one coherent bounded notice preparation snapshot without playback history.</summary>
+    /// <param name="batchId">The captured plan identifier.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Exact plan/configuration/delivery baselines plus scoped recipient and target facts.</returns>
+    Task<NoticeQueueCapture> CaptureNoticeQueueAsync(string batchId, CancellationToken cancellationToken = default);
+
     /// <summary>Reads only the indexed outbox evidence for one captured notice revision.</summary>
     /// <param name="batchId">The exact captured plan.</param>
     /// <param name="revision">The exact captured notice revision.</param>

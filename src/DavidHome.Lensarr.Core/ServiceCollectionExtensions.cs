@@ -26,7 +26,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SmtpDispatchLease>();
         services.AddScoped<SmtpDispatchSession>();
         services.AddScoped<ReadinessDeliveryService>();
-        services.AddScoped<ReadinessDeliveryService>();
         services.AddSingleton<IExceptionDiagnostics, ExceptionDiagnostics>();
         services.AddSingleton<SyncHistoryService>();
         services.AddSingleton<CatalogService>();

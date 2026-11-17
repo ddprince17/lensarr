@@ -304,15 +304,15 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         return json is null ? null : JsonSerializer.Deserialize<T>(json, ModelJson.Options);
     }
 
-    private static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
-        StoredChange change, CancellationToken cancellationToken)
+    internal static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
+        StoredChange change, CancellationToken cancellationToken, bool insertOnly = false)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = change.Json is null
             ? "DELETE FROM documents WHERE type=$type AND id=$id"
             : "INSERT INTO documents(type,id,json,updated_at) VALUES($type,$id,$json,$at) " +
-              "ON CONFLICT(type,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at";
+              (insertOnly ? "" : "ON CONFLICT(type,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at");
         command.Parameters.AddWithValue("$type", change.Type);
         command.Parameters.AddWithValue("$id", change.Id);
         if (change.Json is not null)

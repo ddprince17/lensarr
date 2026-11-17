@@ -5,6 +5,9 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Bounded indexed notice outbox reads, independent of playback and media inventory.</summary>
 public interface INoticeOutbox
 {
+    /// <summary>Commits prepared notice envelopes, capabilities, exclusions and audit only if the exact captured plan/configuration/outbox snapshot is still current.</summary>
+    Task QueuePreparedAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct);
+
     /// <summary>Reads one explicit batch of at most one hundred failed envelopes and the remaining count in a coherent snapshot.</summary>
     Task<(ReportDelivery[] Items, int Remaining)> FailedBatchAsync(string batchId, int revision, string? afterId, CancellationToken ct);
 

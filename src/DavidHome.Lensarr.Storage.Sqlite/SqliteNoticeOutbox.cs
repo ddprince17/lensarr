@@ -9,8 +9,13 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 /// <summary>Reads only bounded, due notice documents through the outbox status/time index.</summary>
 /// <param name="path">The configured reporting database.</param>
 /// <param name="clock">The authoritative transaction-time clock, or the system clock.</param>
-public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null) : INoticeOutbox
+/// <param name="signal">Optional notification after a committed prepared queue.</param>
+public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, NoticeChangeSignal? signal = null) : INoticeOutbox
 {
+    /// <inheritdoc />
+    public Task QueuePreparedAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct) =>
+        new SqliteNoticeQueueWriter(path, clock ?? TimeProvider.System, signal).CommitAsync(expectedBatch, expectedSettings, expectedDeliveries, changes, ct);
+
     /// <inheritdoc />
     public async Task<(ReportDelivery[] Items, int Remaining)> FailedBatchAsync(string batchId, int revision, string? afterId, CancellationToken ct)
     {
