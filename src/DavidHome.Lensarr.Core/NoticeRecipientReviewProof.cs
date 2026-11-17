@@ -26,8 +26,12 @@ public static class NoticeRecipientReviewProof
             var available = snapshot.Sources.Where(source => source.Available &&
                 snapshot.Connections.Any(connection => connection.Id == source.ConnectionId && connection.Enabled)).ToDictionary(source => source.Id);
             var roots = title.Sources.Where(source => available.ContainsKey(source.Id)).Select(source => available[source.Id]).ToArray();
-            var selected = roots.Where(source => target.SourceItemIds.Contains(source.Id)).ToArray();
-            if (selected.Length != target.SourceItemIds.Distinct(StringComparer.Ordinal).Count() ||
+            var selected = target.ScopeKind == CleanupScopeKind.WholeTitle
+                ? roots.Where(source => target.SourceItemIds.Contains(source.Id)).ToArray()
+                : roots.Where(source => snapshot.Sources.Any(leaf => target.SourceItemIds.Contains(leaf.Id) && leaf.Kind == MediaKind.Episode &&
+                    leaf.ConnectionId == source.ConnectionId && leaf.SeriesExternalId == source.ExternalId && leaf.LibraryId == source.LibraryId)).ToArray();
+            if (selected.Length == 0 || target.ScopeKind == CleanupScopeKind.WholeTitle &&
+                selected.Length != target.SourceItemIds.Distinct(StringComparer.Ordinal).Count() ||
                 !selected.Select(source => source.ConnectionId + ":" + source.LibraryId).ToHashSet(StringComparer.Ordinal).SetEquals(target.LibraryIds))
             {
                 return false;
@@ -38,7 +42,8 @@ public static class NoticeRecipientReviewProof
                 selected.Any(root => root.ConnectionId == leaf.ConnectionId && root.ExternalId == leaf.SeriesExternalId && root.LibraryId == leaf.LibraryId) &&
                 (target.ScopeKind == CleanupScopeKind.WholeTitle || leaf.SeasonNumber == target.SeasonNumber &&
                     (target.ScopeKind == CleanupScopeKind.Season || leaf.EpisodeNumber == target.EpisodeNumber))).ToArray();
-            if (title.Kind == MediaKind.Series && !selectedLeaves.Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal).SetEquals(target.EpisodeSourceItemIds))
+            if (title.Kind == MediaKind.Series && (!selectedLeaves.Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal).SetEquals(target.EpisodeSourceItemIds) ||
+                target.ScopeKind != CleanupScopeKind.WholeTitle && !selectedLeaves.Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal).SetEquals(target.SourceItemIds)))
             {
                 return false;
             }
