@@ -11,6 +11,38 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class SmtpReportSenderTests
 {
+    [TestMethod]
+    public async Task ExplicitSmtpAcceptanceRemainsSuccessfulWhenQuitFailsAfterSubmission()
+    {
+        await using var fixture = new TestFixture();
+        using var certificate = SmtpTestCertificates.Create();
+        await using var server = new SmtpTlsFixture(certificate, "ssl", NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics)
+        {
+            FailQuitAfterAcceptance = true
+        };
+        var logger = new RecordingLogger<SmtpReportSender>();
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, logger);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await sender.SendAsync(new ReportDelivery
+        {
+            Id = "accepted-before-quit",
+            Recipient = "recipient@example.test",
+            Subject = "Synthetic acceptance test",
+            Html = "<p>Already accepted</p>"
+        }, new SmtpSettings
+        {
+            Host = "localhost",
+            Port = server.Port,
+            Security = "ssl",
+            AllowSelfSignedCertificates = true,
+            FromAddress = "sender@example.test"
+        }, timeout.Token);
+        await server.Completion;
+        Assert.IsTrue(server.Submitted);
+        Assert.IsTrue(server.QuitReceived);
+        Assert.IsNull(server.Failure, "The fixture rejected QUIT only after its positive final DATA response.");
+    }
+
     [DataTestMethod]
     [DataRow("starttls", false)]
     [DataRow("starttls", true)]

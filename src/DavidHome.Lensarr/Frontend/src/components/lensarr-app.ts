@@ -91,6 +91,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.page = navigation.some((item) => item.id === requested && (!item.admin || this.admin))
       ? requested
       : 'dashboard';
+    if (this.page !== 'reports') this.reports.deliveryListing.cancel();
     this.mobileNav = false;
     this.error = '';
     this.modal = null;
@@ -233,6 +234,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       }
       if (this.page === 'reports' && this.admin) {
         await this.reports.refreshActiveBatches();
+        await this.reports.refreshDeliveries();
       }
     } catch (error) {
       if (this.session?.authenticated) this.error = (error as Error).message;
@@ -264,6 +266,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           await this.preservation.load();
           break;
         case 'reports':
+          await import('../pages/reports-page');
           await this.reports.load();
           break;
         case 'settings':

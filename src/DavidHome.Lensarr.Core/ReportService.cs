@@ -427,7 +427,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                             "This plan, notice revision or original waiting deadline is no longer active. No email was sent.", null, ct).ConfigureAwait(false);
                         continue;
                     }
-                    recipientPeople = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+                    var facts = await _queries.NoticeRecipientFactsAsync(delivery.PersonId, ct).ConfigureAwait(false);
+                    recipientPeople = NoticeRecipientSafety.Classify(facts.Connections, facts.Accounts, facts.People);
                     if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
                     {
                         await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,

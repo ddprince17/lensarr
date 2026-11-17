@@ -3,6 +3,9 @@ import type { NoticeRecipientReview } from '../models/notice-recipient-review';
 import type { CleanupSummary } from '../models/cleanup-summary';
 import type { Batch } from '../models/batch';
 import type { Delivery } from '../models/delivery';
+import type { NoticeDeliveryPage } from '../models/notice-delivery-page';
+import type { NoticeRetryReview } from '../models/notice-retry-review';
+import type { NoticeRetryQueueResult } from '../models/notice-retry-queue-result';
 import type { KeepRequest } from '../models/keep-request';
 import type { Report } from '../models/report';
 import type { ReportsState } from '../models/reports-state';
@@ -41,6 +44,11 @@ export class ReportsController extends FeatureController<ReportsState> {
       batchSelectionNotice: '',
       selectedReport: '',
       deliveries: [],
+      deliverySummary: null,
+      failedReview: null,
+      failedReviewAfter: null,
+      nextFailedAfter: null,
+      remainingFailedCount: 0,
       keepRequests: [],
       keepItem: null,
       keepReason: '',
@@ -60,10 +68,13 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.batchListing.state.pageSize = 100;
     this.deliveryListing = new PagedListing(
       workspace,
-      (query, signal) =>
-        api<CursorPage<Delivery>>(`/reports/deliveries?${query}`, 'GET', undefined, signal),
+      (query, signal) => {
+        query.set('batch', this.state.selectedBatch);
+        return api<NoticeDeliveryPage>(`/reports/deliveries?${query}`, 'GET', undefined, signal);
+      },
       (page) => {
         this.state.deliveries = page.items;
+        this.state.deliverySummary = (page as NoticeDeliveryPage).summary ?? null;
       },
     );
     this.keepListing = new PagedListing(
@@ -309,6 +320,11 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.keepListing.reset();
     this.keepListing.state.error = '';
     this.state.deliveries = [];
+    this.state.deliverySummary = null;
+    this.state.failedReview = null;
+    this.state.failedReviewAfter = null;
+    this.state.nextFailedAfter = null;
+    this.state.remainingFailedCount = 0;
     this.state.keepRequests = [];
     this.state.queueSummary = null;
     this.state.recipientReview = null;
@@ -366,7 +382,7 @@ export class ReportsController extends FeatureController<ReportsState> {
       throw error;
     }
     this.workspace.modal = null;
-    await this.workspace.loadPage();
+    await this.deliveryListing.load();
     this.state.queueSummary = result;
     this.workspace.notify(
       result.reviewRequired
@@ -375,15 +391,70 @@ export class ReportsController extends FeatureController<ReportsState> {
     );
   }
 
-  retryDelivery(id: string) {
+  private requireActivePlanForAction(): void {
+    if (!this.hasActivePlanSelection) throw new Error('Select a current active plan first.');
+  }
+
+  async refreshDeliveries(): Promise<void> {
+    if (
+      this.workspace.page !== 'reports' ||
+      !this.workspace.admin ||
+      !this.hasActivePlanSelection ||
+      this.workspace.busy ||
+      this.workspace.modal ||
+      this.deliveryListing.state.loading
+    )
+      return;
+    await this.deliveryListing.load();
+  }
+
+  async reviewFailed(afterId: string | null = null): Promise<void> {
+    this.requireActivePlanForAction();
+    const id = this.state.selectedBatch;
+    const epoch = this.selectionEpoch;
+    const query = afterId ? `?afterId=${encodeURIComponent(afterId)}` : '';
+    const review = await api<NoticeRetryReview>(`/reports/${id}/failed-retry${query}`);
+    if (
+      id !== this.state.selectedBatch ||
+      epoch !== this.selectionEpoch ||
+      this.workspace.page !== 'reports'
+    )
+      return;
+    this.state.failedReviewAfter = afterId;
+    this.state.failedReview = review;
+  }
+
+  confirmFailedRetry(): void {
+    const review = this.state.failedReview;
+    if (!review?.eligibleCount) return;
+    const afterId = this.state.failedReviewAfter;
     this.workspace.confirm(
-      'Retry this notice?',
-      'Check delivery before retrying an unconfirmed send. It may already have arrived, so another attempt can send a duplicate. Accepted notices will not be resent.',
-      'RESEND NOTICE',
+      'Retry these failed notices?',
+      `Queue the ${review.eligibleCount} eligible recipients shown in this review. ${review.blockedCount} blocked failures stay unchanged. Original messages and notice deadlines are retained. Accepted, excluded, sending and uncertain messages will not be resent. Each explicit retry starts a bounded automatic retry cycle and respects the existing SMTP cooldown.`,
+      'RETRY FAILED NOTICES',
       async () => {
-        await api(`/reports/deliveries/${id}/retry`, 'POST', { confirmation: 'RESEND NOTICE' });
+        this.requireActivePlanForAction();
+        if (this.state.selectedBatch !== review.batchId || this.state.failedReview !== review) {
+          throw new Error('The reviewed plan changed. Review its current failed notices again.');
+        }
+        const result = await api<NoticeRetryQueueResult>(
+          `/reports/${review.batchId}/failed-retry`,
+          'POST',
+          {
+            expectedRevision: review.revision,
+            fingerprint: review.fingerprint,
+            afterId,
+            confirmation: 'RETRY FAILED NOTICES',
+          },
+        );
         this.workspace.modal = null;
-        await this.load();
+        this.state.failedReview = null;
+        this.state.nextFailedAfter = result.nextAfterId;
+        this.state.remainingFailedCount = result.remainingFailedCount;
+        await this.deliveryListing.load();
+        this.workspace.notify(
+          `${result.queued} failed notices queued; ${result.blocked} blocked notices unchanged.`,
+        );
       },
     );
   }

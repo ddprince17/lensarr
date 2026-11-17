@@ -291,7 +291,9 @@ public sealed class CleanupAndReportsTests
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
         await fixture.SeedAsync(fixture.Movie("plex"));
-        var title = (await fixture.Catalog.ReadAsync()).Titles.Single();
+        var snapshot = await fixture.Catalog.ReadAsync();
+        var title = snapshot.Titles.Single();
+        var frozen = CleanupScopes.Build(title, title.Sources, title.Leaves, snapshot.Connections, CleanupScopeKind.WholeTitle, null, null);
         await fixture.Store.WriteManyAsync(new[] { "first", "second" }.Select(id => new Person
         {
             Id = id,
@@ -309,7 +311,11 @@ public sealed class CleanupAndReportsTests
             NoticesStartedAt = fixture.Clock.GetUtcNow(),
             Revision = 1,
             NoticeRecipientIds = ["first", "second"],
-            Targets = [new CleanupTarget { ItemKey = title.Key, Title = title.Title }]
+            Targets = [new CleanupTarget
+            {
+                ItemKey = frozen.Key, Title = frozen.Title, ScopeKind = frozen.ScopeKind, LibraryIds = frozen.LibraryIds,
+                Fingerprint = frozen.Fingerprint, SourceItemIds = [.. frozen.Sources.Select(source => source.Id)], AssetKeys = frozen.AssetKeys
+            }]
         });
         fixture.Renderer.FailureCall = failSecondNotice ? 2 : null;
 

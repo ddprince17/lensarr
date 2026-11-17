@@ -190,3 +190,117 @@ test('A newer handoff aborts the previous verified preview and ignores its late 
   assert.equal(previews().length, 2);
   assert.equal(calls.filter((call) => call.path.endsWith('/cleanup/batches')).length, 2);
 });
+
+test('Delivery progress stays on the selected plan and polling skips busy, modal, pending and inactive views', async (context) => {
+  const { controller, calls } = setup(context, async () => Response.json(page([plan('A')])));
+  const workspace = controller.workspace;
+  workspace.page = 'reports';
+  workspace.busy = false;
+  workspace.modal = null;
+  await controller.load();
+  await controller.deliveryListing.load(new URLSearchParams({ search: 'Sophie' }));
+  const before = calls.length;
+  await controller.refreshDeliveries();
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).path, '/api/v1/reports/deliveries');
+  assert.equal(calls.at(-1).query.get('batch'), 'A');
+  assert.equal(calls.at(-1).query.get('search'), 'Sophie');
+  assert.equal(controller.deliveryListing.searchTerm, 'Sophie');
+  workspace.busy = true;
+  await controller.refreshDeliveries();
+  workspace.busy = false;
+  workspace.modal = 'confirmation';
+  await controller.refreshDeliveries();
+  workspace.modal = null;
+  controller.deliveryListing.state.loading = true;
+  await controller.refreshDeliveries();
+  controller.deliveryListing.state.loading = false;
+  workspace.page = 'library';
+  await controller.refreshDeliveries();
+  assert.equal(
+    calls.length,
+    before + 1,
+    'No hidden request, global reload or mutation from paused polling',
+  );
+});
+
+test('Failed-only retry sends the reviewed fingerprint and explicit continuation, refreshes only deliveries and retains a failed review', async (context) => {
+  let action;
+  let posts = 0;
+  let conflict = true;
+  const review = {
+    batchId: 'A',
+    revision: 7,
+    fingerprint: 'f'.repeat(64),
+    items: [
+      {
+        id: 'failed',
+        recipientName: 'Named recipient',
+        recipient: 'person@example.test',
+        canRetry: true,
+      },
+    ],
+    eligibleCount: 1,
+    blockedCount: 1,
+    remainingFailedCount: 5,
+    nextAfterId: 'next-100',
+  };
+  const controller = new ReportsController(
+    {
+      admin: true,
+      page: 'reports',
+      addController() {},
+      requestUpdate() {},
+      notify() {},
+      confirm(title, description, required, callback) {
+        assert.equal(required, 'RETRY FAILED NOTICES');
+        assert.match(description, /Accepted, excluded, sending and uncertain/);
+        action = callback;
+      },
+      loadPage() {
+        assert.fail('Retry cannot reload the workspace');
+      },
+    },
+    {},
+  );
+  controller.state.batches = [plan('A')];
+  controller.state.selectedBatch = 'A';
+  controller.state.selectedBatchVerified = true;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    const address = new URL(url, 'http://local.test');
+    if (address.pathname.endsWith('/failed-retry')) {
+      if (options.method === 'GET') {
+        assert.equal(address.searchParams.get('afterId'), 'review-after');
+        return Response.json(review);
+      }
+      ++posts;
+      assert.deepEqual(JSON.parse(options.body), {
+        expectedRevision: 7,
+        fingerprint: review.fingerprint,
+        afterId: 'review-after',
+        confirmation: 'RETRY FAILED NOTICES',
+      });
+      return conflict
+        ? Response.json({ error: 'Reviewed set changed' }, { status: 409 })
+        : Response.json({
+            queued: 1,
+            blocked: 1,
+            remainingFailedCount: 5,
+            nextAfterId: 'next-100',
+          });
+    }
+    assert.equal(address.pathname, '/api/v1/reports/deliveries');
+    assert.equal(options.method, 'GET');
+    return Response.json(page([]));
+  });
+  await controller.reviewFailed('review-after');
+  controller.confirmFailedRetry();
+  await assert.rejects(action, /Reviewed set changed/);
+  assert.equal(controller.state.failedReview.fingerprint, review.fingerprint);
+  conflict = false;
+  await action();
+  assert.equal(posts, 2);
+  assert.equal(controller.state.failedReview, null);
+  assert.equal(controller.state.nextFailedAfter, 'next-100');
+  assert.equal(controller.state.remainingFailedCount, 5);
+});

@@ -7,6 +7,15 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 /// <summary>Reads only captured canonical identities, their aliases and provider classification metadata in the caller's transaction.</summary>
 internal static class ReportingNoticeRecipients
 {
+    internal static async Task<NoticeRecipientFacts> ReadForPersonAsync(string connectionString, string personId, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var facts = await ReadAsync(connection, transaction, [personId], ct).ConfigureAwait(false);
+        return new(facts.People, facts.Accounts, facts.Connections);
+    }
+
     internal static async Task<(Person[] People, ExternalUser[] Accounts, Connection[] Connections)> ReadAsync(SqliteConnection connection,
         SqliteTransaction transaction, string[] capturedIds, CancellationToken ct)
     {

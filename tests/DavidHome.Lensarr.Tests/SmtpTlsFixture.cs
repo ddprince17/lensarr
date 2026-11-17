@@ -19,6 +19,8 @@ internal sealed class SmtpTlsFixture : IAsyncDisposable
     private readonly IExceptionDiagnostics diagnostics;
     internal int Port { get; }
     internal bool Submitted { get; private set; }
+    internal bool FailQuitAfterAcceptance { get; init; }
+    internal bool QuitReceived { get; private set; }
     internal string Message { get; private set; } = "";
     internal Exception? Failure { get; private set; }
     internal Task Completion { get; }
@@ -76,6 +78,12 @@ internal sealed class SmtpTlsFixture : IAsyncDisposable
                 }
                 else if (line == "QUIT")
                 {
+                    QuitReceived = true;
+                    if (FailQuitAfterAcceptance)
+                    {
+                        await ReplyAsync(writer, "421 Synthetic disconnect after acceptance", ct);
+                        return;
+                    }
                     await ReplyAsync(writer, "221 Goodbye", ct);
                     return;
                 }

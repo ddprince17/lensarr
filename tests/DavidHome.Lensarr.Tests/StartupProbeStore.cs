@@ -8,6 +8,7 @@ internal sealed class StartupProbeStore(SqliteReportingStore inner) : IReporting
 {
     private int reads;
     private int writes;
+    internal Action<Entity?>? AfterMutation { get; set; }
     public int Reads => Volatile.Read(ref reads);
     public int Writes => Volatile.Read(ref writes);
     public Task InitializeAsync(CancellationToken cancellationToken = default) => inner.InitializeAsync(cancellationToken);
@@ -36,10 +37,12 @@ internal sealed class StartupProbeStore(SqliteReportingStore inner) : IReporting
         Interlocked.Increment(ref writes);
         return inner.DeleteAsync<T>(id, cancellationToken);
     }
-    public Task<T?> MutateAsync<T>(string id, Func<T?, T?> mutation, CancellationToken cancellationToken = default) where T : Entity
+    public async Task<T?> MutateAsync<T>(string id, Func<T?, T?> mutation, CancellationToken cancellationToken = default) where T : Entity
     {
         Interlocked.Increment(ref writes);
-        return inner.MutateAsync(id, mutation, cancellationToken);
+        var result = await inner.MutateAsync(id, mutation, cancellationToken);
+        AfterMutation?.Invoke(result);
+        return result;
     }
     public Task CommitAsync(IEnumerable<StoredChange> changes, CancellationToken cancellationToken = default)
     {

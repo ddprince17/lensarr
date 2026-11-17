@@ -116,7 +116,9 @@ public sealed class ApplicationUrlTests
         await fixture.Store.WriteAsync(new AppSettings { ApplicationUrl = "https://saved.example.test", Smtp = new() { Host = "smtp.example.test" } });
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         await fixture.SeedAsync(fixture.Movie("plex"));
-        var title = (await fixture.Catalog.ReadAsync()).Titles.Single();
+        var snapshot = await fixture.Catalog.ReadAsync();
+        var title = snapshot.Titles.Single();
+        var frozen = CleanupScopes.Build(title, title.Sources, title.Leaves, snapshot.Connections, CleanupScopeKind.WholeTitle, null, null);
         await fixture.Store.WriteAsync(new Person
         {
             Id = "recipient",
@@ -133,7 +135,11 @@ public sealed class ApplicationUrlTests
             NoticesStartedAt = fixture.Clock.GetUtcNow(),
             Revision = 1,
             NoticeRecipientIds = ["recipient"],
-            Targets = [new() { ItemKey = title.Key, Title = title.Title }]
+            Targets = [new CleanupTarget
+            {
+                ItemKey = frozen.Key, Title = frozen.Title, ScopeKind = frozen.ScopeKind, LibraryIds = frozen.LibraryIds,
+                Fingerprint = frozen.Fingerprint, SourceItemIds = [.. frozen.Sources.Select(source => source.Id)], AssetKeys = frozen.AssetKeys
+            }]
         });
         var report = new RecipientReport("batch", "recipient", "Recipient", null, null, [], [], []);
 
