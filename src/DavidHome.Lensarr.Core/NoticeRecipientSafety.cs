@@ -4,8 +4,15 @@ using DavidHome.Lensarr.Models;
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Preserves captured obligations except explicit audited no-send decisions for never-attempted recipients.</summary>
-internal static class NoticeRecipientSafety
+public static class NoticeRecipientSafety
 {
+    /// <summary>Verifies current captured obligations for a readiness claim inside the caller's coherent snapshot.</summary>
+    public static bool ReadinessAllowed(CleanupBatch batch, Connection[] connections, ExternalUser[] accounts, Person[] people, DateTimeOffset now)
+    {
+        var evidence = Classify(connections, accounts, people);
+        return !RequiresReview(batch, evidence) && !batch.NoticeRecipientIds.Any(id => TemporarilyUnavailable(id, evidence, now, batch));
+    }
+
     internal static async Task<NoticeRecipientEvidence> PeopleAsync(IReportingStore store, CancellationToken ct)
     {
         var people = await store.ReadAllAsync<Person>(ct).ConfigureAwait(false);

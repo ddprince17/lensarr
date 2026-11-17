@@ -14,6 +14,16 @@ public sealed class SmtpDispatchLease(IReportingStore store, TimeProvider clock,
     /// <summary>The renewed claim lifetime, longer than the bounded SMTP submission deadline.</summary>
     public static readonly TimeSpan Duration = TimeSpan.FromMinutes(2);
 
+    /// <summary>Returns a finite global cooldown after a known temporary rejection; invalid hints use the configured fallback.</summary>
+    /// <param name="hint">A reliable structured hint between zero and one day, never response text.</param>
+    public DateTimeOffset CooldownUntil(TimeSpan? hint)
+    {
+        var seconds = Math.Max(options.RetryDelaySeconds, hint >= TimeSpan.Zero && hint <= TimeSpan.FromDays(1) ? hint.Value.TotalSeconds : 0);
+        var now = clock.GetUtcNow();
+        return now > DateTimeOffset.MaxValue.AddSeconds(-seconds) ? DateTimeOffset.MaxValue : now.AddSeconds(seconds);
+    }
+
+
     /// <summary>Atomically reserves the next global send opportunity or returns null without waiting.</summary>
     public async Task<string?> TryAcquireAsync(CancellationToken ct)
     {

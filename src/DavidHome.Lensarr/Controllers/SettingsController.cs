@@ -16,9 +16,11 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="secrets">Persistent application secret protection.</param>
 /// <param name="runtime">Validated host configuration and public URL precedence.</param>
 /// <param name="sender">The SMTP sender used to submit configuration test emails.</param>
+/// <param name="dispatch">Cross-process SMTP pacing shared with notices and readiness mail.</param>
+/// <param name="session">Supervised bounded transport and SMTP-only lease renewal.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/settings")]
-public sealed class SettingsController(OperationGate gate, IReportingStore store, CleanupService cleanup, ISecretProtector secrets, ReportingRuntime runtime, IReportSender sender) : ReportingControllerBase
+public sealed class SettingsController(OperationGate gate, IReportingStore store, CleanupService cleanup, ISecretProtector secrets, ReportingRuntime runtime, IReportSender sender, SmtpDispatchLease dispatch, SmtpDispatchSession session) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -125,13 +127,31 @@ public sealed class SettingsController(OperationGate gate, IReportingStore store
         }
         var saved = await _store.ReadAsync<AppSettings>("settings", ct) ?? new();
         var smtp = BuildSmtpSettings(input.Smtp, saved.Smtp.PasswordCiphertext);
-        await _sender.SendAsync(new ReportDelivery
+        var owner = await dispatch.TryAcquireAsync(ct);
+        if (owner is null)
         {
-            Recipient = input.Recipient.Trim(),
-            Subject = "Lensarr SMTP test",
-            Html = "<p>This is a test email from Lensarr.</p><p>If you received this message, your SMTP configuration is working.</p>",
-            CreatedAt = DateTimeOffset.UtcNow
-        }, smtp, ct);
+            throw new ReportingException("SMTP is busy or observing its configured send interval. Try this test again shortly; no message was submitted.", 429);
+        }
+        DateTimeOffset? deferUntil = null;
+        try
+        {
+            await session.SubmitAsync(owner, token => _sender.SendAsync(new ReportDelivery
+            {
+                Recipient = input.Recipient.Trim(),
+                Subject = "Lensarr SMTP test",
+                Html = "<p>This is a test email from Lensarr.</p><p>If you received this message, your SMTP configuration is working.</p>",
+                CreatedAt = DateTimeOffset.UtcNow
+            }, smtp, token), ct);
+        }
+        catch (SmtpSubmissionException exception) when (exception.Temporary)
+        {
+            deferUntil = dispatch.CooldownUntil(exception.RetryAfter);
+            throw;
+        }
+        finally
+        {
+            await dispatch.ReleaseAsync(owner, deferUntil, CancellationToken.None);
+        }
         return Ok(new { message = "The SMTP server accepted the test email. Check the recipient's inbox." });
     }
 

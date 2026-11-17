@@ -496,9 +496,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                         : " A safe automatic retry is scheduled; SMTP did not accept this attempt.");
                     if (exception.Temporary)
                     {
-                        var delay = Math.Max(_runtime.SmtpDelivery.RetryDelaySeconds,
-                            exception.RetryAfter is { TotalSeconds: > 0 and <= 86400 } hint ? hint.TotalSeconds : 0);
-                        deferUntil = now <= DateTimeOffset.MaxValue.AddSeconds(-delay) ? now.AddSeconds(delay) : DateTimeOffset.MaxValue;
+                        deferUntil = smtpLease.CooldownUntil(exception.RetryAfter);
                         if (next > deferUntil)
                         {
                             deferUntil = next;

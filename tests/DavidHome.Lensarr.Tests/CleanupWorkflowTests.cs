@@ -2,6 +2,8 @@ using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Notifications.Email;
 using DavidHome.Lensarr.Operations;
+using DavidHome.Lensarr.Storage.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -191,14 +193,28 @@ public sealed class CleanupWorkflowTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
-        await fixture.Store.WriteAsync(new CleanupBatch { Id = "mail", Revision = 2, Status = BatchStatus.Notices, NoticeRecipientIds = ["one", "two"] });
-        await fixture.Store.WriteManyAsync(new[] { "one", "two" }.Select(id => new ReportDelivery
+        var recipients = new[] { "one", "two" }.Select(id => new Person
         {
             Id = id,
+            Name = id,
+            Email = id + "@example.test",
+            ReportEnabled = true,
+            LibraryAccessConfirmed = true,
+            AllowedLibraryIds = ["*"]
+        }).ToArray();
+        await fixture.Store.WriteManyAsync(recipients);
+        await fixture.Store.WriteAsync(new CleanupBatch { Id = "mail", Revision = 2, Status = BatchStatus.Notices, NoticesStartedAt = fixture.Now, NoticeRecipientIds = ["one", "two"] });
+        await fixture.Store.WriteManyAsync(recipients.Select(person => new ReportDelivery
+        {
+            Id = person.Id,
             BatchId = "mail",
             BatchRevision = 2,
-            PersonId = id,
-            Status = DeliveryStatus.Queued
+            PersonId = person.Id,
+            Recipient = person.Email!,
+            NoticePreferenceFingerprint = NoticeTokens.Preferences(person),
+            Status = DeliveryStatus.Queued,
+            SmtpAttemptCount = 0,
+            NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("Prepared notice", "Prepared notice", null))
         }));
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -429,11 +445,13 @@ public sealed class CleanupWorkflowTests
         await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
         var recipient = new Person { Id = "two", Name = "Two", Email = "two@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] };
         await fixture.Store.WriteAsync(recipient);
+        var firstRecipient = recipient with { Id = "one", Name = "One", Email = "one@example.test" };
+        await fixture.Store.WriteAsync(firstRecipient);
         await fixture.Store.WriteAsync(new CleanupBatch { Id = "revision", Revision = 2, Status = BatchStatus.Notices, NoticeDays = 3, NoticeRecipientIds = ["one", "two"] });
         await fixture.Store.WriteManyAsync(new[]
         {
             new ReportDelivery { Id = "old", BatchId = "revision", BatchRevision = 1, PersonId = "two", Status = DeliveryStatus.Accepted, SentAt = clock.Now.AddDays(20) },
-            new ReportDelivery { Id = "one", BatchId = "revision", BatchRevision = 2, PersonId = "one", Status = DeliveryStatus.Accepted, SentAt = clock.Now },
+            new ReportDelivery { Id = "one", BatchId = "revision", BatchRevision = 2, PersonId = "one", Recipient = firstRecipient.Email!, NoticePreferenceFingerprint = NoticeTokens.Preferences(firstRecipient), Status = DeliveryStatus.Accepted, SmtpAttemptCount = 1, SentAt = clock.Now },
             new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", NoticePreferenceFingerprint = NoticeTokens.Preferences(recipient), Status = DeliveryStatus.Queued,
                 SmtpAttemptCount = 0, NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("Prepared notice", "Prepared notice", null)) }
         });
@@ -499,9 +517,13 @@ public sealed class CleanupWorkflowTests
         });
         await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default, 0, "administrator@example.test", notifyByEmail: true);
         await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
-        var lifecycle = new CleanupLifecycleService(fixture.Store, fixture.Gate, fixture.Coordinator, fixture.Cleanup,
-            new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance), new ReportingRuntime(false), fixture.Clock,
-            NullLogger<CleanupLifecycleService>.Instance, fixture.Diagnostics);
+        var runtime = new ReportingRuntime(false) { SmtpDelivery = new() { MinimumIntervalSeconds = 0 } };
+        var dispatch = new SmtpDispatchLease(fixture.Store, fixture.Clock, runtime.SmtpDelivery);
+        var readiness = new ReadinessDeliveryService(fixture.Store, new SqliteReadinessOutbox(fixture.DatabasePath), fixture.Gate, fixture.Coordinator,
+            new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance), runtime, fixture.Clock, dispatch,
+            new SmtpDispatchSession(dispatch, fixture.Clock, NullLogger<SmtpDispatchSession>.Instance, fixture.Diagnostics),
+            NullLogger<ReadinessDeliveryService>.Instance, fixture.Diagnostics);
+        var lifecycle = new CleanupLifecycleService(fixture.Store, fixture.Gate, fixture.Coordinator, fixture.Cleanup, fixture.Clock, readiness);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await lifecycle.ProcessAsync(timeout.Token);
         await lifecycle.ProcessAsync(timeout.Token);
