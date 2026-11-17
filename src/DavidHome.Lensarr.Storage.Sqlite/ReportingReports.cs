@@ -29,9 +29,30 @@ internal static class ReportingReports
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
         var people = await SqliteReportingQueries.PageAsync(command, request, cursor,
             reader => JsonSerializer.Deserialize<Person>((string)reader["json"], ModelJson.Options)!, ct).ConfigureAwait(false);
+        return new(await BuildAsync(connection, transaction, batch, people.Items, ct).ConfigureAwait(false), people.HasMore, people.NextCursor, request.PageSize);
+    }
+
+    internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var batch = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
+            "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
+            ?? throw new ReportingException("Cleanup batch not found.", 404);
+        var people = await ReportingDb.ReadAsync<Person>(connection, transaction,
+            "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds))).ConfigureAwait(false);
+        return await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<RecipientReport[]> BuildAsync(SqliteConnection connection, SqliteTransaction transaction,
+        CleanupBatch batch, Person[] people, CancellationToken ct)
+    {
         var inventory = await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
         var resolvedTitleKeys = JsonSerializer.Serialize(inventory.Titles.Select(title => title.Key));
-        var personKeys = JsonSerializer.Serialize(people.Items.Select(person => person.Id));
+        var personKeys = JsonSerializer.Serialize(people.Select(person => person.Id));
         var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction, """
             SELECT DISTINCT json_set(u.json,'$.personId',a.person) FROM reporting_accounts a JOIN documents u ON u.type='ExternalUser' AND u.id=a.account
             WHERE a.person IN (SELECT value FROM json_each($keys))
@@ -45,12 +66,12 @@ internal static class ReportingReports
             GROUP BY a.connection,json_extract(r.json,'$.externalUserId'),json_extract(r.json,'$.kind'),json_extract(r.json,'$.tmdbId'),json_extract(r.json,'$.tvdbId'),
               json_extract(r.json,'$.is4K'),json_extract(r.json,'$.seasons')
             """, ct, ("$people", personKeys), ("$titles", resolvedTitleKeys)).ConfigureAwait(false);
-        var snapshot = inventory with { Users = accounts, People = people.Items, Requests = requests };
+        var snapshot = inventory with { Users = accounts, People = people, Requests = requests };
         var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
         var impacts = ReportService.SharedImpacts(batch, snapshot);
-        return new([.. people.Items.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], people.HasMore, people.NextCursor, request.PageSize);
+        return [.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))];
     }
-    internal static async Task<bool> IdentitiesVerifiedAsync(string connectionString, string batchId, CancellationToken ct)
+    internal static async Task<bool> IdentitiesVerifiedAsync(string connectionString, string batchId, CancellationToken ct, bool recipientReview = false)
     {
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -59,11 +80,11 @@ internal static class ReportingReports
         var batch = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
             "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Cleanup batch not found.", 404);
-        var snapshot = await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
-        return ReportService.UnverifiedIdentities(batch, snapshot).Count == 0;
+        var snapshot = await InventoryAsync(connection, transaction, batch, ct, recipientReview).ConfigureAwait(false);
+        return recipientReview ? NoticeRecipientReviewProof.Matches(batch, snapshot) : ReportService.UnverifiedIdentities(batch, snapshot).Count == 0;
     }
 
-    internal static async Task<LibrarySnapshot> InventoryAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch, CancellationToken ct)
+    internal static async Task<LibrarySnapshot> InventoryAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch, CancellationToken ct, bool includeReviewEpisodes = false)
     {
         var titleKeys = JsonSerializer.Serialize(batch.Targets.Select(target => target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey)));
         var sourceKeys = JsonSerializer.Serialize(batch.Targets.SelectMany(target => target.SourceItemIds).Distinct());
@@ -78,6 +99,17 @@ internal static class ReportingReports
             SELECT json FROM documents WHERE type='SourceItem' AND id IN (SELECT value FROM json_each($sources)
               UNION SELECT id FROM reporting_items WHERE title IN (SELECT value FROM json_each($titles)))
             """, ct, ("$sources", sourceKeys), ("$titles", movieKeys)).ConfigureAwait(false);
+        if (includeReviewEpisodes)
+        {
+            var parents = sources.Where(source => source.Kind == MediaKind.Series).Select(source => new { source.ConnectionId, source.ExternalId }).ToArray();
+            var episodes = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
+                """
+                SELECT json FROM documents WHERE type='SourceItem' AND
+                  (json_extract(json,'$.connectionId'),json_extract(json,'$.seriesExternalId')) IN
+                  (SELECT json_extract(value,'$.ConnectionId'),json_extract(value,'$.ExternalId') FROM json_each($parents))
+                """, ct, ("$parents", JsonSerializer.Serialize(parents))).ConfigureAwait(false);
+            sources = sources.Concat(episodes).DistinctBy(source => source.Id).ToArray();
+        }
         var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction, "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);
         return new LibrarySnapshot(connections, sources, titles, [], [], [], [], [], [], []);
     }

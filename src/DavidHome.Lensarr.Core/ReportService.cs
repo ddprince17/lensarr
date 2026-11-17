@@ -21,7 +21,7 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="clock">The controllable notice clock.</param>
 /// <param name="queries">Bounded current inventory identity checks.</param>
 /// <param name="notices">Private full-list capabilities and protected mail content.</param>
-public sealed class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
+public sealed partial class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
     IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock, IReportingQueries queries, PublicNoticeService notices)
 {
     private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));

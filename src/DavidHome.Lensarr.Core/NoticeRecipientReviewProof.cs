@@ -1,0 +1,55 @@
+using DavidHome.Lensarr.Models;
+
+namespace DavidHome.Lensarr.Core;
+
+/// <summary>Verifies unchanged frozen notice selections without granting cleanup authorization.</summary>
+public static class NoticeRecipientReviewProof
+{
+    /// <summary>Checks selected source membership, canonical aliases and physical inventory for every frozen target.</summary>
+    /// <param name="batch">The unchanged captured plan.</param>
+    /// <param name="snapshot">Current inventory limited to that plan.</param>
+    /// <returns>True only when rebuilding the original finite selection yields the exact captured proof.</returns>
+    public static bool Matches(CleanupBatch batch, LibrarySnapshot snapshot)
+    {
+        foreach (var target in batch.Targets)
+        {
+            var key = target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey);
+            var title = snapshot.Titles.SingleOrDefault(title => title.Key == key || title.Aliases.Contains(key));
+            if (title is null || target.SourceItemIds.Length == 0 || string.IsNullOrWhiteSpace(target.Fingerprint))
+            {
+                return false;
+            }
+            if (title.Key != key && (title.Kind != MediaKind.Movie || target.ScopeKind != CleanupScopeKind.WholeTitle))
+            {
+                return false;
+            }
+            var available = snapshot.Sources.Where(source => source.Available &&
+                snapshot.Connections.Any(connection => connection.Id == source.ConnectionId && connection.Enabled)).ToDictionary(source => source.Id);
+            var roots = title.Sources.Where(source => available.ContainsKey(source.Id)).Select(source => available[source.Id]).ToArray();
+            var selected = roots.Where(source => target.SourceItemIds.Contains(source.Id)).ToArray();
+            if (selected.Length != target.SourceItemIds.Distinct(StringComparer.Ordinal).Count() ||
+                !selected.Select(source => source.ConnectionId + ":" + source.LibraryId).ToHashSet(StringComparer.Ordinal).SetEquals(target.LibraryIds))
+            {
+                return false;
+            }
+            var leaves = title.Kind == MediaKind.Movie ? roots : snapshot.Sources.Where(source => source.Available && source.Kind == MediaKind.Episode &&
+                roots.Any(root => root.ConnectionId == source.ConnectionId && root.ExternalId == source.SeriesExternalId && root.LibraryId == source.LibraryId)).ToArray();
+            var selectedLeaves = title.Kind == MediaKind.Movie ? selected : leaves.Where(leaf =>
+                selected.Any(root => root.ConnectionId == leaf.ConnectionId && root.ExternalId == leaf.SeriesExternalId && root.LibraryId == leaf.LibraryId) &&
+                (target.ScopeKind == CleanupScopeKind.WholeTitle || leaf.SeasonNumber == target.SeasonNumber &&
+                    (target.ScopeKind == CleanupScopeKind.Season || leaf.EpisodeNumber == target.EpisodeNumber))).ToArray();
+            if (title.Kind == MediaKind.Series && !selectedLeaves.Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal).SetEquals(target.EpisodeSourceItemIds))
+            {
+                return false;
+            }
+            var frozen = title with { Key = key, Sources = roots, Leaves = leaves };
+            var current = CleanupScopes.Build(frozen, selected, selectedLeaves, snapshot.Connections, target.ScopeKind, target.SeasonNumber, target.EpisodeNumber);
+            if (current.Fingerprint != target.Fingerprint || target.AssetKeys.Length == 0 ||
+                !current.AssetKeys.ToHashSet(StringComparer.Ordinal).SetEquals(target.AssetKeys))
+            {
+                return false;
+            }
+        }
+        return batch.Targets.Count > 0;
+    }
+}

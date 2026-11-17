@@ -102,6 +102,26 @@ public sealed class ReportsController(
         return Ok(await queries.ReportsAsync(id, request, cancellationToken: ct));
     }
 
+    /// <summary>Shows admin-only eligibility facts for an explicit unchanged-recipient review.</summary>
+    [HttpGet("{id}/recipient-review")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ReviewRecipientsAsync(string id, CancellationToken ct)
+    {
+        return Ok(await _reports.ReviewRecipientsAsync(id, ct));
+    }
+
+    /// <summary>Prepares a new notice revision without queuing mail or starting a wait.</summary>
+    [HttpPost("{id}/recipient-review")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> PrepareRecipientRevisionAsync(string id, [FromBody] DavidHome.Lensarr.Api.NoticeRecipientReviewInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.Fingerprint) || input.Fingerprint.Length != 64 || input.Revision < 0)
+        {
+            throw new ReportingException("Open Review recipients again before confirming.");
+        }
+        return Ok(await _reports.PrepareRecipientRevisionAsync(id, input.Revision, input.Fingerprint, Actor, ct));
+    }
+
     /// <summary>Queues notices for the notice-stage plan's captured recipients.</summary>
     /// <param name="id">The stable identifier of the account, connection, rule or cleanup plan.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>

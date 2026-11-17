@@ -14,6 +14,7 @@ internal static class PublicNoticeStorage
             notices_at TEXT NOT NULL,days INTEGER NOT NULL,preferences TEXT NOT NULL,
             revoked INTEGER NOT NULL DEFAULT 0,deadline TEXT,wait_started TEXT);
         CREATE INDEX IF NOT EXISTS public_notice_grant_batch ON public_notice_grants(batch) WHERE revoked=0;
+        CREATE INDEX IF NOT EXISTS public_notice_grant_history ON public_notice_grants(batch);
         CREATE INDEX IF NOT EXISTS public_notice_grant_person ON public_notice_grants(person) WHERE revoked=0;
         CREATE TABLE IF NOT EXISTS public_notice_items(id TEXT PRIMARY KEY,grant_key TEXT NOT NULL,position INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS public_notice_item_seek ON public_notice_items(grant_key,position,id);

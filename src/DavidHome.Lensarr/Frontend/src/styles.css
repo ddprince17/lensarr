@@ -3252,3 +3252,23 @@ sync-activity {
     align-items: center;
   }
 }
+
+notice-recipient-review {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+notice-recipient-review .button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+reports-page .page-heading > .flex {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+reports-page .page-heading select {
+  min-width: 0;
+  max-width: 100%;
+}

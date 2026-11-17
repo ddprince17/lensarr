@@ -11,6 +11,21 @@ public interface IReportingQueries
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
     /// <returns>Current-revision deliveries including durable attempt evidence.</returns>
     Task<ReportDelivery[]> NoticeDeliveriesAsync(string batchId, int revision, CancellationToken cancellationToken = default);
+    /// <summary>Builds current reports for the existing captured set with one shared bounded inventory read.</summary>
+    /// <param name="batchId">The unchanged plan.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Reports for retained captured profiles only.</returns>
+    Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default);
+    /// <summary>Checks the complete frozen selection proof before explicit recipient recapture.</summary>
+    /// <param name="batchId">The unchanged plan.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Whether current physical/source inventory exactly matches the captured selection.</returns>
+    Task<bool> NoticeReviewSelectionVerifiedAsync(string batchId, CancellationToken cancellationToken = default);
+    /// <summary>Checks all revisions, including revoked capabilities, before an explicit notice recapture.</summary>
+    /// <param name="batchId">The unchanged captured plan.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Whether any delivery or capability has ever been recorded for the plan.</returns>
+    Task<bool> HasNoticeHistoryAsync(string batchId, CancellationToken cancellationToken = default);
     /// <summary>Returns overview aggregates and bounded details without materializing playback history.</summary>
     /// <param name="days">The rolling reporting window, or null for all retained history.</param>
     /// <param name="personId">The caller's linked person identifier, or null when unlinked.</param>
