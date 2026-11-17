@@ -9,6 +9,19 @@ internal static class ReportingReports
 {
     internal static async Task<CursorPage<RecipientReport>> ReadAsync(string connectionString, string batchId, ListingRequest request, string? personId, CancellationToken ct)
     {
+        var page = await ReadPageAsync(connectionString, batchId, request, personId, ct).ConfigureAwait(false);
+        return new(page.Reports, page.HasMore, page.NextCursor, request.PageSize);
+    }
+
+    internal static async Task<CursorPage<AdminReportPreview>> AdminReadAsync(string connectionString, string batchId, ListingRequest request, CancellationToken ct)
+    {
+        var page = await ReadPageAsync(connectionString, batchId, request, null, ct).ConfigureAwait(false);
+        return new([.. page.Reports.Select(report => new AdminReportPreview(report, Artwork(report, page.Batch, page.Snapshot, page.Impacts)))], page.HasMore, page.NextCursor, request.PageSize);
+    }
+
+    private static async Task<(RecipientReport[] Reports, CleanupBatch Batch, LibrarySnapshot Snapshot, IReadOnlyDictionary<string, string[]> Impacts, bool HasMore, string? NextCursor)> ReadPageAsync(
+        string connectionString, string batchId, ListingRequest request, string? personId, CancellationToken ct)
+    {
         var cursor = new ListingCursor(request, $"reports:{batchId}:{personId}", [new("name"), new("id")]);
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
@@ -29,7 +42,8 @@ internal static class ReportingReports
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
         var people = await SqliteReportingQueries.PageAsync(command, request, cursor,
             reader => JsonSerializer.Deserialize<Person>((string)reader["json"], ModelJson.Options)!, ct).ConfigureAwait(false);
-        return new(await BuildAsync(connection, transaction, batch, people.Items, ct).ConfigureAwait(false), people.HasMore, people.NextCursor, request.PageSize);
+        var built = await BuildAsync(connection, transaction, batch, people.Items, ct).ConfigureAwait(false);
+        return (built.Reports, batch, built.Snapshot, built.Impacts, people.HasMore, people.NextCursor);
     }
 
     internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct)
@@ -44,10 +58,10 @@ internal static class ReportingReports
         var people = await ReportingDb.ReadAsync<Person>(connection, transaction,
             "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids))", ct,
             ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds))).ConfigureAwait(false);
-        return await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false);
+        return (await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false)).Reports;
     }
 
-    private static async Task<RecipientReport[]> BuildAsync(SqliteConnection connection, SqliteTransaction transaction,
+    private static async Task<(RecipientReport[] Reports, LibrarySnapshot Snapshot, IReadOnlyDictionary<string, string[]> Impacts)> BuildAsync(SqliteConnection connection, SqliteTransaction transaction,
         CleanupBatch batch, Person[] people, CancellationToken ct)
     {
         var inventory = await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
@@ -69,8 +83,36 @@ internal static class ReportingReports
         var snapshot = inventory with { Users = accounts, People = people, Requests = requests };
         var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
         var impacts = ReportService.SharedImpacts(batch, snapshot);
-        return [.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))];
+        return ([.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], snapshot, impacts);
     }
+    private static IReadOnlyDictionary<string, CachedImage[]> Artwork(RecipientReport report, CleanupBatch batch, LibrarySnapshot snapshot, IReadOnlyDictionary<string, string[]> impacts)
+    {
+        var result = new Dictionary<string, CachedImage[]>(StringComparer.Ordinal);
+        var enabled = snapshot.Connections.Where(connection => connection.Enabled).Select(connection => connection.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in report.Requested.Concat(report.Other))
+        {
+            var target = batch.Targets.Single(target => target.ItemKey == entry.ItemKey);
+            var key = target.ParentTitleKey ?? CleanupScopes.ParentKey(target.ItemKey);
+            var title = snapshot.Titles.SingleOrDefault(candidate => candidate.Key == key || candidate.Aliases.Contains(key));
+            if (title is null)
+            {
+                continue;
+            }
+            var selected = snapshot.Sources.Where(source => target.SourceItemIds.Contains(source.Id) && source.Available && enabled.Contains(source.ConnectionId)).ToArray();
+            var images = title.Sources.Where(source => source.Available && enabled.Contains(source.ConnectionId) &&
+                entry.AuthorizedLibraryIds.Contains(source.ConnectionId + ":" + source.LibraryId) &&
+                (target.SourceItemIds.Length == 0 || (impacts.GetValueOrDefault(target.ItemKey) ?? []).Contains(source.ConnectionId + ":" + source.LibraryId) ||
+                    selected.Any(item => item.Id == source.Id || item.Kind == MediaKind.Episode &&
+                    item.ConnectionId == source.ConnectionId && item.SeriesExternalId == source.ExternalId && item.LibraryId == source.LibraryId)))
+                .Select(source => source.PosterImage).OfType<CachedImage>().DistinctBy(image => image.Key).ToArray();
+            if (images.Length > 0)
+            {
+                result[entry.ItemKey] = images;
+            }
+        }
+        return result;
+    }
+
     internal static async Task<bool> IdentitiesVerifiedAsync(string connectionString, string batchId, CancellationToken ct, bool recipientReview = false)
     {
         await using var connection = new SqliteConnection(connectionString);

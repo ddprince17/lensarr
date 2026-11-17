@@ -234,6 +234,10 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
         ReportingReports.ReadAsync(connectionString, batchId, request, personId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<CursorPage<AdminReportPreview>> AdminReportPreviewsAsync(string batchId, ListingRequest request, CancellationToken cancellationToken = default) =>
+        ReportingReports.AdminReadAsync(connectionString, batchId, request, cancellationToken);
+
+    /// <inheritdoc />
     public Task<PreservationTitle[]> ResolveTitlesAsync(string[] keys, CancellationToken cancellationToken = default) =>
         ReportingTitleResolution.ReadAsync(connectionString, keys, cancellationToken);
 

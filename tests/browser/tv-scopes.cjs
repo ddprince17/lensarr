@@ -633,6 +633,7 @@ module.exports = async function verifyTvScopes(
     .getByRole("button", { name: "Review and export notices", exact: true })
     .click();
   const noticePage = await (await noticeResponse).json();
+  noticePage.items = noticePage.items.map((item) => item.report);
   expect(
     noticePage.items.every(
       (report) =>

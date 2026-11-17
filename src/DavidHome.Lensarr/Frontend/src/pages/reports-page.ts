@@ -1,7 +1,6 @@
 import '../components/listing-search';
 import '../components/listing-pagination';
 import { html, nothing } from 'lit';
-import { live } from 'lit/directives/live.js';
 import { ControllerView } from '../components/controller-view';
 import type { ReportsController } from '../controllers/reports-controller';
 import { avatar } from '../templates/avatar';
@@ -27,13 +26,14 @@ export class ReportsPage extends ControllerView<ReportsController> {
       this.workspace.admin
         ? html`<select
               aria-label="Report batch"
-              .value=${live(this.controller.state.selectedBatch)}
               @change=${(e: Event) => {
                 this.controller.selectBatch((e.target as HTMLSelectElement).value);
               }}
             >
-              <option value="">Select a cleanup batch</option>
-              ${this.controller.state.batches.map((b) => html`<option value=${b.id}>${b.name} · ${titleCase(b.status)}</option>`)}</select
+              <option value="" .selected=${!this.controller.state.selectedBatch}>
+                Select a cleanup batch
+              </option>
+              ${this.controller.state.batches.map((b) => html`<option value=${b.id} .selected=${b.id === this.controller.state.selectedBatch}>${b.name} · ${titleCase(b.status)}</option>`)}</select
             >${
               this.controller.state.selectedBatch &&
               this.controller.state.selectedBatchVerified &&
@@ -304,7 +304,11 @@ export class ReportsPage extends ControllerView<ReportsController> {
           ? items.map(
               (item) =>
                 html`<div class="report-item">
-                  <lens-poster title=${item.title} compact></lens-poster>
+                  <lens-poster
+                    title=${item.title}
+                    .sources=${(report.artwork?.[item.itemKey] ?? []).map((image) => `/api/v1/artwork/cached/${encodeURIComponent(image.key)}?v=${encodeURIComponent(image.hash)}`)}
+                    compact
+                  ></lens-poster>
                   <div class="flex-1">
                     <div class="text-xs font-medium">${item.title}</div>
                     ${

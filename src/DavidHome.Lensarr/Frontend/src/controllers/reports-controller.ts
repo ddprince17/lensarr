@@ -73,23 +73,27 @@ export class ReportsController extends FeatureController<ReportsState> {
     );
     this.reportListing = new PagedListing(
       workspace,
-      (query, signal) => {
+      async (query, signal) => {
         if (
           this.workspace.admin &&
           (!this.state.selectedBatch || !this.state.selectedBatchVerified)
         )
-          return Promise.resolve({
+          return {
             items: [],
             hasMore: false,
             nextCursor: null,
             pageSize: Number(query.get('pageSize')),
-          });
-        return api<CursorPage<Report>>(
-          `${this.workspace.admin ? `/reports/${this.state.selectedBatch}/preview` : '/reports'}?${query}`,
-          'GET',
-          undefined,
-          signal,
-        );
+          };
+        if (this.workspace.admin) {
+          const page = await api<
+            CursorPage<{ report: Report; artwork: NonNullable<Report['artwork']> }>
+          >(`/reports/${this.state.selectedBatch}/preview?${query}`, 'GET', undefined, signal);
+          return {
+            ...page,
+            items: page.items.map((item) => ({ ...item.report, artwork: item.artwork })),
+          };
+        }
+        return api<CursorPage<Report>>(`/reports?${query}`, 'GET', undefined, signal);
       },
       (page) => {
         this.state.reports = page.items;

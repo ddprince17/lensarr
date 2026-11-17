@@ -95,6 +95,33 @@ public sealed class ArtworkSyncTests
     }
 
     [TestMethod]
+    public async Task CachedOnlyArtworkServesHitsAndMissesWithoutProviderLoading()
+    {
+        await using var fixture = new TestFixture();
+        using var images = new ArtworkFixture();
+        await fixture.InitializeAsync();
+        await fixture.Store.WriteAsync(fixture.Connection("plex"));
+        var image = (await images.Cache.UpdateAsync(images.Key, images.Connection, new("poster"), default)).Image!;
+        var missing = new CachedImage(new string('c', 64), new string('d', 64));
+        await fixture.SeedAsync(fixture.Movie("plex", "1") with { PosterImage = image }, fixture.Movie("plex", "2") with { PosterImage = missing });
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "test")) };
+        var controller = new ArtworkController(fixture.Queries, fixture.CurrentPerson, images.Files, new SqliteArtworkOnDemand(fixture.DatabasePath, images.Cache))
+        {
+            ControllerContext = new() { HttpContext = context }
+        };
+        var before = images.Requests.Count;
+        var hit = (FileStreamResult)await controller.CachedAsync(image.Key, default);
+        await using (hit.FileStream)
+        {
+            using var buffer = new MemoryStream();
+            await hit.FileStream.CopyToAsync(buffer);
+            CollectionAssert.AreEqual(ArtworkFixture.Png, buffer.ToArray());
+        }
+        Assert.IsInstanceOfType<NotFoundResult>(await controller.CachedAsync(missing.Key, default));
+        Assert.AreEqual(before, images.Requests.Count, "Cache-only hit and miss must not call the provider.");
+    }
+
+    [TestMethod]
     public async Task OptionalImageFailureKeepsLibrarySyncSuccessfulAndPreservesOldCachedArtwork()
     {
         await using var fixture = new TestFixture();

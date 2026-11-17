@@ -752,6 +752,12 @@ public sealed class WebApplicationTests
         }, await CsrfAsync(viewer));
         Assert.AreEqual(HttpStatusCode.OK, login.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/settings")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/artwork/cached/" + new string('a', 64))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/v1/reports/not-a-batch/preview")).StatusCode);
+        using (var anonymous = Client())
+        {
+            Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/artwork/cached/" + new string('a', 64))).StatusCode);
+        }
         var discovery = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/tv/discover?view=grouped&pageSize=1");
         var scopeKey = discovery.GetProperty("items")[0].GetProperty("key").GetString();
         var scopeRoute = "/api/v1/tv/" + Uri.EscapeDataString(scopeKey!) + "/scopes/" + Uri.EscapeDataString(scopeKey!);
@@ -946,7 +952,7 @@ public sealed class WebApplicationTests
             await NoticeBrowserInventory.SeedAsync(Path.Combine(dataPath, "demo.db"));
         }
         var reportPage = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/reports/{batchId}/preview");
-        var report = reportPage.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("personId").GetString() == "demo-jordan");
+        var report = reportPage.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("report")).Single(item => item.GetProperty("personId").GetString() == "demo-jordan");
         var planned = report.GetProperty("requested").EnumerateArray().Concat(report.GetProperty("other").EnumerateArray()).ToArray();
         Assert.AreEqual(2, planned.Length);
         var html = await admin.GetStringAsync($"/api/v1/reports/{batchId}/demo-jordan/export");
