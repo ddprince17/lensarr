@@ -25,7 +25,7 @@ export interface WorkspaceHost extends ReactiveControllerHost {
   logout(): Promise<void>;
   run(action: () => Promise<void>, message?: string): Promise<void>;
   notify(message: string): void;
-  openModal(name: ModalName): Promise<void>;
+  openModal(name: ModalName, returnFocus?: HTMLElement): Promise<void>;
   closeModal(): void;
   confirm(title: string, description: string, text: string, action: () => Promise<void>): void;
   changePeriod(days: string): void;

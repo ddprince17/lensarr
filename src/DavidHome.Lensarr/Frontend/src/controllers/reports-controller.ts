@@ -1,3 +1,5 @@
+import { ApiRequestError } from '../models/api-request-error';
+import type { NoticeRecipientReview } from '../models/notice-recipient-review';
 import type { CleanupSummary } from '../models/cleanup-summary';
 import type { Batch } from '../models/batch';
 import type { Delivery } from '../models/delivery';
@@ -24,6 +26,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     readonly people: PeopleController,
   ) {
     super(workspace, {
+      recipientReview: null,
       queueSummary: null,
       reports: [],
       smtpConfigured: false,
@@ -255,11 +258,38 @@ export class ReportsController extends FeatureController<ReportsState> {
     );
   }
 
+  async reviewRecipients(returnFocus?: HTMLElement): Promise<void> {
+    this.state.recipientReview = null;
+    const id = this.state.selectedBatch;
+    const review = await api<NoticeRecipientReview>(`/reports/${id}/recipient-review`);
+    if (id !== this.state.selectedBatch) return;
+    this.state.recipientReview = review;
+    await this.workspace.openModal('recipientReview', returnFocus);
+  }
+
+  async prepareRecipientRevision(): Promise<void> {
+    const review = this.state.recipientReview;
+    if (!review?.canPrepare) return;
+    await api(`/reports/${this.state.selectedBatch}/recipient-review`, 'POST', {
+      revision: review.revision,
+      fingerprint: review.fingerprint,
+    });
+    this.workspace.modal = null;
+    this.state.recipientReview = null;
+    await this.workspace.loadPage();
+    this.workspace.notify('New notice revision prepared. No email was queued or waiting started.');
+  }
+
   async sendNotices(): Promise<void> {
-    const result = await api<NoticeQueueResult>(
-      `/reports/${this.state.selectedBatch}/send`,
-      'POST',
-    );
+    let result: NoticeQueueResult;
+    try {
+      result = await api<NoticeQueueResult>(`/reports/${this.state.selectedBatch}/send`, 'POST');
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 409) {
+        await this.reviewRecipients();
+      }
+      throw error;
+    }
     this.workspace.modal = null;
     await this.workspace.loadPage();
     this.state.queueSummary = result;

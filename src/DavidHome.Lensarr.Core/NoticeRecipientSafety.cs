@@ -136,7 +136,10 @@ internal static class NoticeRecipientSafety
         }
         if (RequiresReview(batch, evidence))
         {
-            throw new ReportingException("A captured recipient's identity or library access changed. Review recipients and prepare a new notice revision or plan.", 409);
+            var affected = batch.NoticeRecipientIds.Where(id => RequiresReview(batch, id, evidence)).ToArray();
+            var names = affected.Take(10).Select(id => evidence.People.GetValueOrDefault(id)?.Name ?? "Unavailable captured recipient");
+            var remaining = affected.Length > 10 ? $" and {affected.Length - 10} more" : "";
+            throw new ReportingException($"Access or identity changed since notice preparation for {string.Join(", ", names)}{remaining}. Open Review recipients to inspect current facts and available next steps. No delivery or waiting period was changed.", 409);
         }
         return evidence.People;
     }

@@ -35,6 +35,25 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     private readonly ReportingRuntime _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     private readonly IReportingQueries _queries = queries ?? throw new ArgumentNullException(nameof(queries));
     private readonly PublicNoticeService _notices = notices ?? throw new ArgumentNullException(nameof(notices));
+    private readonly NoticeRecipientReviewService _recipientReviews = new(store, cleanup, gate, coordinator, clock, queries);
+
+    /// <summary>Reviews the exact captured recipients without changing the plan or sending mail.</summary>
+    /// <param name="id">The unchanged notice-stage plan.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Current facts and a concurrency proof for explicit confirmation.</returns>
+    public Task<NoticeRecipientReview> ReviewRecipientsAsync(string id, CancellationToken ct) =>
+        _recipientReviews.ReviewRecipientsAsync(id, ct);
+
+    /// <summary>Explicitly prepares a new notice revision before any historical delivery or capability exists.</summary>
+    /// <param name="id">The unchanged plan.</param>
+    /// <param name="revision">The displayed revision.</param>
+    /// <param name="fingerprint">The displayed current-facts proof.</param>
+    /// <param name="actor">The authenticated administrator.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>The unchanged plan selection with its new notice capture.</returns>
+    public Task<CleanupBatch> PrepareRecipientRevisionAsync(string id, int revision, string fingerprint, string actor, CancellationToken ct) =>
+        _recipientReviews.PrepareRecipientRevisionAsync(id, revision, fingerprint, actor, ct);
+
     /// <summary>Separates an entitled recipient&apos;s requested and other planned titles using typed Seerr identities.</summary>
     /// <param name="batch">The active or previewed cleanup plan.</param>
     /// <param name="person">The reviewed canonical recipient and confirmed library entitlements.</param>

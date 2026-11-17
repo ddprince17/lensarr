@@ -25,6 +25,24 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
     }
 
     /// <inheritdoc />
+    public Task<bool> NoticeReviewSelectionVerifiedAsync(string batchId, CancellationToken cancellationToken = default) =>
+        ReportingReports.IdentitiesVerifiedAsync(connectionString, batchId, cancellationToken, true);
+
+    /// <inheritdoc />
+    public Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default) =>
+        ReportingReports.CapturedAsync(connectionString, batchId, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> HasNoticeHistoryAsync(string batchId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch) OR EXISTS(SELECT 1 FROM public_notice_grants WHERE batch=$batch) OR EXISTS(SELECT 1 FROM documents WHERE type='CleanupReadyNotification' AND json_extract(json,'$.batchId')=$batch)";
+        command.Parameters.AddWithValue("$batch", batchId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
+    /// <inheritdoc />
     public async Task<ReportDelivery[]> NoticeDeliveriesAsync(string batchId, int revision, CancellationToken cancellationToken = default)
     {
         await using var connection = new SqliteConnection(connectionString);

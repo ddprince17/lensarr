@@ -319,11 +319,12 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     }, 4500);
   }
 
-  async openModal(name: ModalName): Promise<void> {
+  async openModal(name: ModalName, returnFocus?: HTMLElement): Promise<void> {
     const epoch = ++this.modalEpoch;
-    const trigger = document.activeElement as HTMLElement | null;
+    const trigger = returnFocus ?? (document.activeElement as HTMLElement | null);
     if (name === 'media') await import('../dialogs/media-detail');
     if (name === 'person') await import('../dialogs/person-form');
+    if (name === 'recipientReview') await import('../dialogs/notice-recipient-review');
     if (name === 'cleanupNotices') await import('../dialogs/cleanup-notice-plan');
     if (name === 'cleanupReview') await import('../dialogs/cleanup-execution-review');
     if (name === 'cleanupCancel') await import('../dialogs/cleanup-cancel');
@@ -528,6 +529,13 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           .controller=${this.preservation}
           .revision=${revision}
         ></protection-form>`;
+        break;
+      case 'recipientReview':
+        heading = 'Review captured recipients';
+        content = html`<notice-recipient-review
+          .controller=${this.reports}
+          .revision=${revision}
+        ></notice-recipient-review>`;
         break;
       case 'cleanupNotices':
         heading = 'Prepare notices';

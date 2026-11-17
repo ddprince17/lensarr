@@ -57,6 +57,7 @@ public sealed class LibraryAccessBrowserTests
             await store.WriteAsync(new Person
             {
                 Id = "notice-human",
+                LibraryAccessInvalidatedAt = now.AddMinutes(-5),
                 Name = "Notice recipient",
                 Email = "notice@example.test",
                 ReportEnabled = true,
@@ -78,7 +79,7 @@ public sealed class LibraryAccessBrowserTests
                 Name = "Shared impact preview",
                 Revision = 1,
                 Status = BatchStatus.Notices,
-                NoticesStartedAt = now,
+                NoticesStartedAt = now.AddMinutes(-10),
                 NoticeDays = 7,
                 NoticeRecipientIds = ["mixed", "notice-human"],
                 Targets = [new() { ItemKey = title.Key, Title = title.Title, SourceItemIds = [selected.Id], LibraryIds = ["plex:movies"], Fingerprint = frozen.Fingerprint, AssetKeys = frozen.AssetKeys }]
