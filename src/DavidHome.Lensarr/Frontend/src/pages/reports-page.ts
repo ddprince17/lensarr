@@ -122,7 +122,11 @@ export class ReportsPage extends ControllerView<ReportsController> {
     }
     ${
       noActivePlans
-        ? html`<section class="card reports-empty-state" role="status">
+        ? html`<section
+            class="card reports-empty-state"
+            role="status"
+            aria-busy=${this.controller.batchListing.state.loading}
+          >
             <h2>No active cleanup plans</h2>
             <p>Create or prepare a cleanup plan to review recipients and notices.</p>
             <a href="#cleanup" class="button small">View cleanup plans</a>
