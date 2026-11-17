@@ -366,7 +366,9 @@ export class ReportsPage extends ControllerView<ReportsController> {
       .people=${this.controller.people.state.people}
       .admin=${this.workspace.admin}
       .busy=${this.workspace.busy}
-      .onDecision=${(id: string, decision: string) => this.controller.decideKeep(id, decision)}
+      .decisions=${this.controller.state.keepDecisions}
+      .onRefresh=${() => this.controller.refreshKeepRequests()}
+      .onDecision=${(id: string, decision: string, reason?: string) => this.controller.decideKeep(id, decision, reason)}
     ></keep-requests-table>`;
   }
 }

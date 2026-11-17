@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -8,6 +9,7 @@ using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
 
@@ -125,24 +127,41 @@ public sealed class CleanupLoadBrowserTests
             people = 9,
             events = 0
         });
+        TestContext.WriteLine("Cleanup browser conditions: " + start.Environment["LENSARR_LOAD_CONDITIONS"]);
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
+        var errorOutput = "";
         try
         {
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(5));
         }
         finally
         {
-            if (!process.HasExited)
+            try
             {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync();
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                var outputText = await stdout.WaitAsync(TimeSpan.FromSeconds(5));
+                errorOutput = await stderr.WaitAsync(TimeSpan.FromSeconds(5));
+                foreach (var line in (outputText + Environment.NewLine + errorOutput).Split(Environment.NewLine))
+                {
+                    TestContext.WriteLine(SyncDiagnosticFormatter.Sanitize(line, ["synthetic-history-password"], null));
+                }
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or TimeoutException or IOException)
+            {
+                var diagnostics = app.Services.GetRequiredService<IExceptionDiagnostics>();
+                var sanitized = diagnostics.Sanitize(exception, new Connection { Id = "synthetic-cleanup-load", BaseUrl = "http://synthetic.invalid" });
+                app.Services.GetRequiredService<ILogger<CleanupLoadBrowserTests>>().LogWarning(sanitized,
+                    "Could not finish cleanup browser diagnostics for process {ProcessId}.", process.Id);
+                TestContext.WriteLine(sanitized.ToString());
             }
         }
-        TestContext.WriteLine(await stdout);
-        TestContext.WriteLine(await stderr);
-        Assert.AreEqual(0, process.ExitCode, await stderr);
+        Assert.AreEqual(0, process.ExitCode, SyncDiagnosticFormatter.Sanitize(errorOutput, ["synthetic-history-password"], null));
         if (replay is not null)
         {
             await MeasureScopedImportReadsAsync(app, replay, output);

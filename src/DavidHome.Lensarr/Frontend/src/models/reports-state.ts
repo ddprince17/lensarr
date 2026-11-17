@@ -19,6 +19,7 @@ export interface ReportsState {
   selectedReport: string;
   deliveries: Delivery[];
   keepRequests: KeepRequest[];
+  keepDecisions: Record<string, { saving: boolean; error: string; feedback: string }>;
   keepItem: KeepItem | null;
   keepReason: string;
 }

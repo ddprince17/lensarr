@@ -119,6 +119,23 @@ public sealed class PublicNoticesController(PublicNoticeService notices, PublicN
     [EnableRateLimiting("notice-keep")]
     public async Task<IActionResult> RequestKeep([FromBody] DavidHome.Lensarr.Api.PublicKeepInput input, CancellationToken ct)
     {
+        await RequireKeepOriginAsync(ct);
+        return Ok(await keeps.CreateAsync(Bearer(), KeepProof(), input.Position, input.Reason, ct));
+    }
+
+    /// <summary>Creates only the explicitly reviewed frozen subset, atomically and with the same independent write proof.</summary>
+    [HttpPost("keep-requests/bulk")]
+    [Consumes("application/json")]
+    [RequestSizeLimit(8192)]
+    [EnableRateLimiting("notice-keep")]
+    public async Task<IActionResult> RequestKeeps([FromBody] DavidHome.Lensarr.Api.PublicKeepBulkInput input, CancellationToken ct)
+    {
+        await RequireKeepOriginAsync(ct);
+        return Ok(await keeps.CreateBulkAsync(Bearer(), KeepProof(), input.Positions, input.Reason, ct));
+    }
+
+    private async Task RequireKeepOriginAsync(CancellationToken ct)
+    {
         var origin = Request.Headers.Origin;
         var site = Request.Headers["Sec-Fetch-Site"];
         if (origin.Count != 1 || !Uri.TryCreate(origin[0], UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0 ||
@@ -136,7 +153,6 @@ public sealed class PublicNoticesController(PublicNoticeService notices, PublicN
         {
             throw new ReportingException("Open the original private notice link and submit your request from that page.", 403);
         }
-        return Ok(await keeps.CreateAsync(Bearer(), KeepProof(), input.Position, input.Reason, ct));
     }
 
     private string KeepProof()

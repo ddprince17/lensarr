@@ -8,6 +8,35 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class PublicNoticeKeepSafetyTests
 {
     [DataTestMethod]
+    [DataRow(CleanupScopeKind.WholeTitle)]
+    [DataRow(CleanupScopeKind.Season)]
+    [DataRow(CleanupScopeKind.Episode)]
+    public async Task BulkTvAnswerAndCorrectionPreserveExactScopeAndNeverProtectUnselectedSiblings(CleanupScopeKind kind)
+    {
+        await using var fixture = new TestFixture();
+        var (batch, issue, seed) = await PrepareTvAsync(fixture, kind);
+        var result = await fixture.PublicKeeps.CreateBulkAsync(issue.Token, issue.KeepProof!, [0, 0], null, default);
+        Assert.AreEqual(1, result.CreatedCount);
+        var keep = (await fixture.Store.ReadAllAsync<KeepRequest>()).Single();
+        Assert.AreEqual(batch.Targets.Single().ItemKey, keep.ItemKey);
+        await fixture.KeepDecisions.DecideAsync(keep.Id, new("accepted", 0, batch.Revision, null, "administrator"), default);
+        var rule = (await fixture.Store.ReadAllAsync<Protection>()).Single();
+        Assert.AreEqual(keep.ItemKey, rule.ItemKey);
+        Assert.AreEqual(keep.Id, rule.KeepRequestId);
+        var unrelated = (await fixture.Cleanup.PreviewSelectionsAsync(batch.Policy, [seed.Roots[1]], default)).Single();
+        Assert.IsFalse(unrelated.Reasons.Contains("Pending keep request"));
+        Assert.IsFalse(unrelated.Reasons.Contains("Protected"));
+        if (kind == CleanupScopeKind.Episode)
+        {
+            var sibling = (await fixture.Cleanup.PreviewSelectionsAsync(batch.Policy, [CleanupScopes.Key(seed.Roots[0], 0, 2)], default)).Single();
+            Assert.IsTrue(sibling.Eligible, string.Join(", ", sibling.Reasons));
+        }
+        await fixture.KeepDecisions.DecideAsync(keep.Id, new("declined", 1, batch.Revision, "Correct this exact selection", "administrator"), default);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<Protection>()).Length);
+        Assert.AreEqual(batch.Targets.Single().ItemKey, (await fixture.Store.ReadAsync<KeepRequest>(keep.Id))!.ItemKey);
+    }
+
+    [DataTestMethod]
     [DataRow("cancel")]
     [DataRow("revision")]
     [DataRow("ready")]

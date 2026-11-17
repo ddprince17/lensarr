@@ -20,6 +20,7 @@ public static class SqliteServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         services.AddSingleton<ILibraryAccessQueries>(_ => new SqliteLibraryAccessQueries(path));
         services.AddSingleton<IPublicNoticeQueries>(_ => new SqlitePublicNoticeQueries(path));
+        services.AddSingleton<IKeepRequestStore>(provider => new SqliteKeepRequestStore(path, provider.GetRequiredService<TimeProvider>(), provider.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton<ITvBrowseQueries>(_ => new SqliteTvBrowseQueries(path));
         services.AddSingleton<ITvDiscoveryQueries>(_ => new SqliteTvDiscoveryQueries(path));
         services.AddSingleton<IArtworkOnDemand>(provider => new SqliteArtworkOnDemand(path, provider.GetRequiredService<IArtworkCache>()));

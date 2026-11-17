@@ -4,6 +4,7 @@ import type { NoticeItemFilter } from './models/notice-item-filter';
 import type { RequestRelationship } from './models/request-relationship';
 import type { NoticeEntry } from './models/notice-entry';
 import type { NoticePage } from './models/notice-page';
+import type { PublicKeepBulkResult } from './models/public-keep-bulk-result';
 
 function element<T extends HTMLElement>(selector: string): T {
   const result = document.querySelector<T>(selector);
@@ -35,6 +36,25 @@ const keepCancel = element<HTMLButtonElement>('#notice-keep-cancel');
 const keepSubmit = element<HTMLButtonElement>('#notice-keep-submit');
 const keepHelp = element<HTMLParagraphElement>('#notice-keep-help');
 const keepFeedback = element<HTMLParagraphElement>('#notice-keep-feedback');
+const selection = element<HTMLElement>('#notice-selection');
+const selectPage = element<HTMLInputElement>('#notice-select-page');
+const selectedCount = element<HTMLElement>('#notice-selected-count');
+const clearSelection = element<HTMLButtonElement>('#notice-clear-selection');
+const reviewSelection = element<HTMLButtonElement>('#notice-review-selection');
+const bulkDialog = element<HTMLDialogElement>('#notice-bulk-dialog');
+const bulkForm = element<HTMLFormElement>('#notice-bulk-form');
+const bulkTitles = element<HTMLElement>('#notice-bulk-titles');
+const bulkReviewCount = element<HTMLElement>('#notice-bulk-review-count');
+const bulkReason = element<HTMLTextAreaElement>('#notice-bulk-reason');
+const bulkError = element<HTMLElement>('#notice-bulk-error');
+const bulkCancel = element<HTMLButtonElement>('#notice-bulk-cancel');
+const bulkSubmit = element<HTMLButtonElement>('#notice-bulk-submit');
+const bulkResult = element<HTMLElement>('#notice-bulk-result');
+const selected = new Map<number, string>();
+let visibleEligible: NoticeEntry[] = [];
+let bulkBusy = false;
+let bulkRequest: AbortController | undefined;
+
 let keepItem: NoticeEntry | null = null;
 let keepTrigger: HTMLElement | null = null;
 let keepRequest: AbortController | undefined;
@@ -85,6 +105,35 @@ let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let invalid = false;
 
+function updateSelection(): void {
+  selectedCount.textContent = `${selected.size} selected${selected.size === 100 ? ' (maximum 100)' : ''}`;
+  reviewSelection.disabled = selected.size === 0 || bulkBusy;
+  clearSelection.disabled = selected.size === 0 || bulkBusy;
+  const checked = visibleEligible.filter(
+    (item) => item.position !== null && selected.has(item.position),
+  ).length;
+  selectPage.checked = visibleEligible.length > 0 && checked === visibleEligible.length;
+  selectPage.indeterminate = checked > 0 && checked < visibleEligible.length;
+  selectPage.disabled = visibleEligible.length === 0 || bulkBusy;
+  for (const checkbox of list.querySelectorAll<HTMLInputElement>('[data-select-position]')) {
+    const position = Number(checkbox.dataset.selectPosition);
+    checkbox.checked = selected.has(position);
+    checkbox.disabled = bulkBusy || (!checkbox.checked && selected.size >= 100);
+  }
+}
+function clearBulk(): void {
+  bulkRequest?.abort();
+  if (bulkDialog.open) bulkDialog.close();
+  bulkBusy = false;
+  bulkSubmit.disabled = false;
+  bulkCancel.disabled = false;
+  bulkReason.value = '';
+  bulkError.textContent = '';
+  selected.clear();
+  visibleEligible = [];
+  selection.hidden = true;
+  bulkResult.replaceChildren();
+}
 function clearKeepForm(): void {
   keepRequest?.abort();
   if (keepDialog.open) keepDialog.close();
@@ -97,9 +146,14 @@ function clearKeepForm(): void {
   keepCancel.disabled = false;
 }
 function clearContent(preserveKeep = false): void {
-  if (!preserveKeep) clearKeepForm();
+  if (!preserveKeep) {
+    clearKeepForm();
+    clearBulk();
+  }
   keepHelp.textContent = '';
   list.replaceChildren();
+  visibleEligible = [];
+  updateSelection();
   table.hidden = true;
   plan.textContent = '';
   count.textContent = '';
@@ -119,6 +173,7 @@ function unavailable(): void {
 }
 function revoke(): void {
   keepFeedback.textContent = '';
+  clearBulk();
   invalid = true;
   clearTimeout(searchTimer);
   generation++;
@@ -158,6 +213,10 @@ function render(page: NoticePage, elapsed: number): void {
     : page.keepRequestsSupported
       ? 'This tab can read your notice. To request an item be kept, reopen the original link in your notice email; its separate request proof is not saved in browser storage.'
       : 'This older notice link is read-only. Linked application users can request an item be kept from Reports; this email link cannot submit a request.';
+  visibleEligible = page.canRequestKeep
+    ? page.items.filter((item) => item.position !== null && !item.keepStatus)
+    : [];
+  selection.hidden = !page.canRequestKeep;
   for (const item of page.items) {
     const row = document.createElement('tr');
     const details = document.createElement('td');
@@ -174,6 +233,18 @@ function render(page: NoticePage, elapsed: number): void {
     const reason = document.createElement('p');
     reason.className = 'notice-reason';
     reason.textContent = item.reason;
+    if (page.canRequestKeep && item.position !== null && !item.keepStatus) {
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.dataset.selectPosition = String(item.position);
+      checkbox.setAttribute('aria-label', `Select ${item.title}`);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked && selected.size < 100) selected.set(item.position!, item.title);
+        else selected.delete(item.position!);
+        updateSelection();
+      });
+      details.append(checkbox);
+    }
     details.append(section, title, reason);
     if (item.requestContext) {
       const context = document.createElement('p');
@@ -223,6 +294,7 @@ function render(page: NoticePage, elapsed: number): void {
     row.append(details, relationship);
     list.append(row);
   }
+  updateSelection();
   table.hidden = false;
   form.hidden = false;
   pagination.hidden = false;
@@ -326,7 +398,7 @@ async function watch(): Promise<void> {
           return;
         }
         if (event.includes('event: refresh')) {
-          if (keepBusy) refreshAfterKeep = true;
+          if (keepBusy || bulkBusy) refreshAfterKeep = true;
           else void loadPage(currentCursor);
         }
       }
@@ -393,7 +465,8 @@ keepForm.addEventListener('submit', (event) => {
       });
       if (version !== generation || invalid || document.hidden) return;
       if (response.status === 404) {
-        revoke();
+        keepError.textContent = 'This item could not be requested. Checking your notice access.';
+        refreshAfterKeep = true;
         return;
       }
       if (!response.ok) {
@@ -436,12 +509,154 @@ keepForm.addEventListener('submit', (event) => {
     }
   })();
 });
+selectPage.addEventListener('change', () => {
+  for (const item of visibleEligible) {
+    if (item.position === null) continue;
+    if (selectPage.checked && selected.size < 100) selected.set(item.position, item.title);
+    else if (!selectPage.checked) selected.delete(item.position);
+  }
+  updateSelection();
+});
+clearSelection.addEventListener('click', () => {
+  selected.clear();
+  updateSelection();
+});
+reviewSelection.addEventListener('click', () => {
+  if (!selected.size || bulkBusy) return;
+  bulkTitles.replaceChildren();
+  bulkReviewCount.textContent = `Review ${selected.size} selected items before sending your request.`;
+  for (const title of selected.values()) {
+    const item = document.createElement('li');
+    item.textContent = title;
+    bulkTitles.append(item);
+  }
+  bulkError.textContent = '';
+  bulkDialog.showModal();
+  bulkReason.focus();
+});
+bulkCancel.addEventListener('click', () => {
+  if (bulkBusy) return;
+  bulkDialog.close();
+  reviewSelection.focus();
+});
+bulkDialog.addEventListener('cancel', (event) => {
+  if (bulkBusy) event.preventDefault();
+  else reviewSelection.focus();
+});
+bulkDialog.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const controls = [
+    ...bulkDialog.querySelectorAll<HTMLElement>('textarea:not(:disabled), button:not(:disabled)'),
+  ];
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+});
+bulkForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (bulkBusy || invalid || !keepProof || selected.size === 0) return;
+  const reason = bulkReason.value.trim();
+  if (reason.length > 0 && reason.length < 3) {
+    bulkError.textContent = 'Enter at least 3 characters, or leave the reason empty.';
+    bulkError.focus();
+    return;
+  }
+  const positions = [...selected.keys()];
+  bulkBusy = true;
+  bulkSubmit.disabled = true;
+  bulkCancel.disabled = true;
+  bulkError.textContent = '';
+  bulkRequest = new AbortController();
+  void (async () => {
+    try {
+      const response = await fetch(new URL('keep-requests/bulk', location.href), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Notice-Keep-Proof': keepProof,
+          'Content-Type': 'application/json',
+        },
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: bulkRequest!.signal,
+        body: JSON.stringify({ positions, reason }),
+      });
+      if (invalid || document.hidden) return;
+      if (response.status === 404) {
+        bulkError.textContent =
+          'The selected items could not be requested. Checking your notice access.';
+        bulkError.focus();
+        refreshAfterKeep = true;
+        return;
+      }
+      if (!response.ok) {
+        bulkError.textContent =
+          'The requests could not be sent. Review your selection and try again.';
+        bulkError.focus();
+        return;
+      }
+      const result = (await response.json()) as PublicKeepBulkResult;
+      if (invalid || document.hidden) return;
+      const returned = new Set(result.items.map((item) => item.position));
+      if (
+        result.requestedCount !== positions.length ||
+        returned.size !== positions.length ||
+        result.items.length !== positions.length ||
+        positions.some((position) => !returned.has(position)) ||
+        result.createdCount + result.unchangedCount !== positions.length
+      ) {
+        bulkError.textContent = 'The response could not be confirmed. Your selection was kept.';
+        bulkError.focus();
+        return;
+      }
+      bulkResult.replaceChildren();
+      const summary = document.createElement('p');
+      summary.textContent = `${result.createdCount} requests created; ${result.unchangedCount} already requested.`;
+      const outcomes = document.createElement('ul');
+      for (const item of result.items) {
+        const row = document.createElement('li');
+        row.textContent = `${selected.get(item.position) ?? 'Selected item'}: ${item.status}${item.alreadySubmitted ? ' (already requested)' : ''}`;
+        outcomes.append(row);
+        selected.delete(item.position);
+      }
+      bulkResult.append(summary, outcomes);
+      bulkDialog.close();
+      bulkReason.value = '';
+      refreshAfterKeep = false;
+      await loadPage(currentCursor);
+      bulkResult.focus();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError') && !invalid) {
+        bulkError.textContent =
+          'The requests could not be confirmed. Try again; existing requests are not reset.';
+        bulkError.focus();
+      }
+    } finally {
+      bulkBusy = false;
+      bulkSubmit.disabled = false;
+      bulkCancel.disabled = false;
+      updateSelection();
+      if (refreshAfterKeep && !invalid) {
+        refreshAfterKeep = false;
+        void loadPage(currentCursor);
+      }
+    }
+  })();
+});
 window.addEventListener('hashchange', () => {
   const parts = location.hash.slice(1).split('.');
   history.replaceState(null, '', location.pathname);
   if (!/^[A-Za-z0-9_-]{43}$/.test(parts[0] ?? '')) return;
   pageRequest?.abort();
   watchRequest?.abort();
+  clearBulk();
   token = parts[0]!;
   keepProof = parts.length === 2 && /^[A-Za-z0-9_-]{43}$/.test(parts[1] ?? '') ? parts[1]! : '';
   invalid = false;
@@ -511,6 +726,7 @@ window.addEventListener('pageshow', (event) => {
   }
 });
 window.addEventListener('pagehide', () => {
+  clearBulk();
   clearTimeout(searchTimer);
   keepProof = '';
   pageRequest?.abort();

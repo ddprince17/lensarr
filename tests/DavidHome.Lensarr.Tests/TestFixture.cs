@@ -19,7 +19,9 @@ internal sealed class TestFixture : IAsyncDisposable
     public SqlitePublicNoticeQueries NoticeQueries { get; }
     public INoticeProtection NoticeProtection { get; }
     public PublicNoticeService PublicNotices { get; }
-    public PublicNoticeKeepService PublicKeeps => new(Store, NoticeQueries, Gate, Coordinator, Cleanup, Clock);
+    public IKeepRequestStore KeepRequests => new SqliteKeepRequestStore(DatabasePath, Clock, NoticeChanges);
+    public KeepDecisionService KeepDecisions => new(Store, KeepRequests, Gate, Coordinator);
+    public PublicNoticeKeepService PublicKeeps => new(Store, NoticeQueries, Gate, Coordinator, Clock, KeepRequests);
     public NoticeChangeSignal NoticeChanges { get; } = new();
     public SqlitePersonDuplicateQueries DuplicateQueries { get; }
     public PersonDuplicateService Duplicates { get; }
