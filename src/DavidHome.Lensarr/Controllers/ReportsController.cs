@@ -17,6 +17,8 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="reports">Entitled notice generation and queued delivery.</param>
 /// <param name="listings">Bounded indexed document history queries.</param>
 /// <param name="queries">Indexed recipient previews without playback-history reads.</param>
+/// <param name="deliveries">Compact acceptance pages and current-plan progress.</param>
+/// <param name="clock">The authoritative progress and retry deadline clock.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/reports")]
 public sealed class ReportsController(
@@ -24,7 +26,7 @@ public sealed class ReportsController(
     CurrentPersonService accounts,
     ReportingRuntime runtime,
     CleanupService cleanup,
-    ReportService reports, IDocumentListing listings, IReportingQueries queries) : ReportingControllerBase
+    ReportService reports, IDocumentListing listings, IReportingQueries queries, INoticeDeliveryQueries deliveries, TimeProvider clock) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
@@ -140,21 +142,15 @@ public sealed class ReportsController(
     /// <summary>Lists notice acceptance and uncertain SMTP outcomes.</summary>
     /// <param name="request">The bounded page size, optional search and cursor.</param>
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
+    /// <param name="batch">Optional exact current-plan status scope.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpGet("deliveries")]
     [Authorize(Policy = "admin")]
-    public async Task<IActionResult> DeliveriesAsync([FromQuery] ListingRequest request, CancellationToken ct)
+    public async Task<IActionResult> DeliveriesAsync([FromQuery] ListingRequest request, CancellationToken ct, [FromQuery] string? batch = null)
     {
-        var page = await listings.ReadAsync<ReportDelivery>(request, cancellationToken: ct);
-        return Ok(new
-        {
-            items = page.Items.Select(item => new { item.Id, item.BatchId, item.PersonId, item.Recipient, item.Status, item.CreatedAt, item.SentAt, item.Error, item.ExclusionReason, item.ExcludedAt }),
-            page.HasMore,
-            page.NextCursor,
-            page.PageSize
-        });
+        return Ok(await deliveries.ReadAsync(batch, request, _runtime.SmtpDelivery.MaximumAttempts, clock.GetUtcNow(), ct));
     }
-    /// <summary>Retries one failed or independently verified uncertain removal notice.</summary>
+    /// <summary>Requeues one known failed removal notice without changing its original message or waiting deadline.</summary>
     [HttpPost("deliveries/{id}/retry")]
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> RetryDeliveryAsync(string id, [FromBody] DavidHome.Lensarr.Api.ConfirmationInput input, CancellationToken ct)
@@ -166,6 +162,30 @@ public sealed class ReportsController(
         }
         await _reports.RetryAsync(id, Actor, ct);
         return Accepted();
+    }
+
+    /// <summary>Reviews one exact bounded failed-only batch without sending mail.</summary>
+    /// <param name="id">The current captured plan.</param>
+    /// <param name="afterId">An optional explicit review continuation.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Eligible and blocked recipients plus the current snapshot fingerprint.</returns>
+    [HttpGet("{id}/failed-retry")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ReviewFailedAsync(string id, [FromQuery] string? afterId, CancellationToken ct) =>
+        Ok(await _reports.ReviewFailedAsync(id, afterId, ct));
+
+    /// <summary>Atomically queues only eligible envelopes from the exact explicitly confirmed failed review.</summary>
+    /// <param name="id">The unchanged captured plan.</param>
+    /// <param name="input">The displayed revision, snapshot and explicit confirmation.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>A durable queue summary, never SMTP acceptance.</returns>
+    [HttpPost("{id}/failed-retry")]
+    [RequestSizeLimit(4096)]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> RetryFailedAsync(string id, [FromBody] DavidHome.Lensarr.Api.NoticeFailedRetryInput input, CancellationToken ct)
+    {
+        DavidHome.Lensarr.Api.ApiValidation.Confirm(new(input.Confirmation), "RETRY FAILED NOTICES");
+        return Accepted(await _reports.RetryFailedBatchAsync(id, input.ExpectedRevision, input.Fingerprint, input.AfterId, Actor, ct));
     }
 
 }

@@ -35,6 +35,8 @@ public record ReportDelivery : Entity
     public DeliveryStatus Status { get; set; }
     /// <summary>Durable SMTP claims; zero proves a newly prepared outbox has never been attempted, while null is unknown.</summary>
     public int? SmtpAttemptCount { get; set; }
+    /// <summary>The lifetime attempt count at the start of this explicitly authorized automatic cycle; lifetime history is never reset.</summary>
+    public int SmtpCycleStartAttemptCount { get; set; }
     /// <summary>The durable first SMTP claim, persisted before any provider action and never cleared on retry.</summary>
     public DateTimeOffset? SmtpAttemptedAt { get; set; }
     /// <summary>The explicit no-send reason, distinct from accepted delivery.</summary>

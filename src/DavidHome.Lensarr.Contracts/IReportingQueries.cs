@@ -14,8 +14,9 @@ public interface IReportingQueries
     /// <summary>Builds current reports for the existing captured set with one shared bounded inventory read.</summary>
     /// <param name="batchId">The unchanged plan.</param>
     /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <param name="personIds">Optional exact subset of at most one hundred captured people; null retains the recipient-review workflow's complete set.</param>
     /// <returns>Reports for retained captured profiles only.</returns>
-    Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default);
+    Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default, string[]? personIds = null);
     /// <summary>Checks the complete frozen selection proof before explicit recipient recapture.</summary>
     /// <param name="batchId">The unchanged plan.</param>
     /// <param name="cancellationToken">Caller cancellation.</param>

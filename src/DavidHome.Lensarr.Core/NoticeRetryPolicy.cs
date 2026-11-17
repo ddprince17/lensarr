@@ -5,6 +5,17 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Calculates bounded SMTP retry times without sleeping or extending a captured notice lifetime.</summary>
 public static class NoticeRetryPolicy
 {
+    /// <summary>Requires either a provably untouched envelope or durable known-negative evidence before another submission.</summary>
+    public static bool HasSafeAttemptHistory(ReportDelivery delivery) => delivery.SentAt is null && delivery.SmtpAttemptCount is { } count && count >= 0 &&
+        (delivery.SmtpStatusCode is null or (>= 400 and <= 599)) &&
+        (count == 0 ? delivery.SmtpAttemptedAt is null && delivery.SmtpClaimId is null :
+            delivery.SmtpAttemptedAt is not null && delivery.SmtpFailureReason is { } reason && Enum.IsDefined(reason));
+
+    /// <summary>Reads the current automatic-cycle usage without resetting or inventing lifetime SMTP evidence.</summary>
+    public static int? CycleAttemptCount(ReportDelivery delivery) => delivery.SmtpAttemptCount is { } attempts && attempts >= 0 &&
+        delivery.SmtpCycleStartAttemptCount >= 0 && delivery.SmtpCycleStartAttemptCount <= attempts
+            ? attempts - delivery.SmtpCycleStartAttemptCount : null;
+
     /// <summary>Formats actionable administrator guidance from structured fields only.</summary>
     /// <param name="failure">A proven negative SMTP outcome with sanitized diagnostics kept separately.</param>
     /// <returns>A message without arbitrary provider response text or credentials.</returns>
@@ -25,7 +36,7 @@ public static class NoticeRetryPolicy
     /// <summary>Returns a safe future attempt within configured limits and the original deadline, or null for manual review.</summary>
     /// <param name="now">The authoritative outcome time.</param>
     /// <param name="options">Validated delay and attempt bounds.</param>
-    /// <param name="attempt">The durable completed attempt count.</param>
+    /// <param name="attempt">The completed attempt count within the current explicitly authorized automatic cycle.</param>
     /// <param name="retryAfter">An optional structured provider delay; never parsed from response text.</param>
     /// <param name="deadline">The original established Waiting deadline, if any.</param>
     /// <returns>The next bounded attempt, never earlier than a valid provider hint.</returns>

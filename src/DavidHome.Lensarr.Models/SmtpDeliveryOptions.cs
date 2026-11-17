@@ -17,7 +17,7 @@ public sealed record SmtpDeliveryOptions
     [Range(1, 86400)]
     public int MaximumRetryDelaySeconds { get; init; } = 3600;
 
-    /// <summary>Maximum total SMTP attempts for a notice, including the first attempt.</summary>
+    /// <summary>Maximum SMTP attempts per automatic cycle; explicit safe failed retry starts a new cycle without resetting lifetime history.</summary>
     [Range(1, 10)]
     public int MaximumAttempts { get; init; } = 5;
 }

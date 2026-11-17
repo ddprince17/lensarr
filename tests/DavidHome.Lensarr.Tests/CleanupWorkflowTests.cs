@@ -442,33 +442,28 @@ public sealed class CleanupWorkflowTests
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         await using var fixture = new TestFixture(clock);
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
-        var recipient = new Person { Id = "two", Name = "Two", Email = "two@example.test", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["*"] };
-        await fixture.Store.WriteAsync(recipient);
-        var firstRecipient = recipient with { Id = "one", Name = "One", Email = "one@example.test" };
-        await fixture.Store.WriteAsync(firstRecipient);
-        await fixture.Store.WriteAsync(new CleanupBatch { Id = "revision", Revision = 2, Status = BatchStatus.Notices, NoticeDays = 3, NoticeRecipientIds = ["one", "two"] });
-        await fixture.Store.WriteManyAsync(new[]
-        {
-            new ReportDelivery { Id = "old", BatchId = "revision", BatchRevision = 1, PersonId = "two", Status = DeliveryStatus.Accepted, SentAt = clock.Now.AddDays(20) },
-            new ReportDelivery { Id = "one", BatchId = "revision", BatchRevision = 2, PersonId = "one", Recipient = firstRecipient.Email!, NoticePreferenceFingerprint = NoticeTokens.Preferences(firstRecipient), Status = DeliveryStatus.Accepted, SmtpAttemptCount = 1, SentAt = clock.Now },
-            new ReportDelivery { Id = "two", BatchId = "revision", BatchRevision = 2, PersonId = "two", Recipient = "two@example.test", NoticePreferenceFingerprint = NoticeTokens.Preferences(recipient), Status = DeliveryStatus.Queued,
-                SmtpAttemptCount = 0, NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("Prepared notice", "Prepared notice", null)) }
-        });
-        fixture.Sender.Fail = true;
+        var batch = await PublicNoticeTestPlan.CreateAsync(fixture, items: 1, days: 3);
+        await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        var queued = await fixture.Store.ReadAllAsync<ReportDelivery>();
+        var first = queued.Single(delivery => delivery.PersonId == "first");
+        var second = queued.Single(delivery => delivery.PersonId == "second");
+        await fixture.Store.WriteAsync(first with { Status = DeliveryStatus.Accepted, SentAt = clock.Now, SmtpAttemptCount = 1 });
+        await fixture.Store.WriteAsync(first with { Id = "old-revision", BatchRevision = batch.Revision - 1, Status = DeliveryStatus.Accepted, SentAt = clock.Now.AddDays(20), SmtpAttemptCount = 1 });
+        fixture.Sender.Send = _ => Task.FromException(new SmtpSubmissionException("Synthetic explicit permanent rejection", false, 550));
         await fixture.Reports.SendQueuedAsync(default);
         await fixture.Reports.SendQueuedAsync(default);
         Assert.AreEqual(1, fixture.Sender.Calls);
-        Assert.IsNull((await fixture.Cleanup.RequiredAsync("revision", default)).DeleteAfter);
+        Assert.AreEqual(DeliveryStatus.Failed, (await fixture.Store.ReadAsync<ReportDelivery>(second.Id))!.Status);
+        Assert.IsNull((await fixture.Cleanup.RequiredAsync(batch.Id, default)).DeleteAfter);
         clock.Now = clock.Now.AddHours(1);
-        fixture.Sender.Fail = false;
-        await fixture.Reports.RetryAsync("two", "admin", default);
+        fixture.Sender.Send = null;
+        await fixture.Reports.RetryAsync(second.Id, "admin", default);
         await fixture.Reports.SendQueuedAsync(default);
-        var waiting = await fixture.Cleanup.RequiredAsync("revision", default);
+        var waiting = await fixture.Cleanup.RequiredAsync(batch.Id, default);
         Assert.AreEqual(BatchStatus.Waiting, waiting.Status);
         Assert.AreEqual(clock.Now.AddDays(3), waiting.DeleteAfter);
         Assert.AreEqual(2, fixture.Sender.Calls);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.RetryAsync("two", "admin", default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.RetryAsync(second.Id, "admin", default));
     }
 
     [TestMethod]

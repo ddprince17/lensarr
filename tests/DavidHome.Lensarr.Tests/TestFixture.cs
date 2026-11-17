@@ -87,7 +87,7 @@ internal sealed class TestFixture : IAsyncDisposable
                 new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery),
                 new SmtpDispatchSession(new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery), Clock, NullLogger<SmtpDispatchSession>.Instance, Diagnostics),
                 NullLogger<ReadinessDeliveryService>.Instance, Diagnostics));
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries, PublicNotices, new SqliteNoticeOutbox(DatabasePath),
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries, PublicNotices, new SqliteNoticeOutbox(DatabasePath, Clock),
             new SmtpDispatchSession(new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery), Clock, NullLogger<SmtpDispatchSession>.Instance, Diagnostics));
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);

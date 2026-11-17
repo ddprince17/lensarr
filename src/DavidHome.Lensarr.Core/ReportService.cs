@@ -447,16 +447,16 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                             clock.GetUtcNow().AddSeconds(30), ct).ConfigureAwait(false);
                         continue;
                     }
-                    if (delivery.SmtpAttemptCount is null or < 0)
+                    if (!NoticeRetryPolicy.HasSafeAttemptHistory(delivery) || NoticeRetryPolicy.CycleAttemptCount(delivery) is null)
                     {
                         await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Uncertain,
                             "Historical SMTP attempt evidence is unavailable. Verify delivery manually; this notice will not be retried automatically.", null, ct).ConfigureAwait(false);
                         continue;
                     }
-                    if (delivery.SmtpAttemptCount >= _runtime.SmtpDelivery.MaximumAttempts)
+                    if (delivery.SmtpAttemptCount == int.MaxValue || NoticeRetryPolicy.CycleAttemptCount(delivery) >= _runtime.SmtpDelivery.MaximumAttempts)
                     {
                         await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
-                            "The configured SMTP attempt limit has been reached. Review delivery history and SMTP settings.", null, ct).ConfigureAwait(false);
+                            "The automatic retry cycle has ended without acceptance. Review the failure and explicitly retry failed notices to start a new bounded cycle before the original deadline.", null, ct).ConfigureAwait(false);
                         continue;
                     }
                     settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
@@ -486,7 +486,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     var now = clock.GetUtcNow();
                     var currentBatch = await _store.ReadAsync<CleanupBatch>(delivery.BatchId, CancellationToken.None).ConfigureAwait(false);
                     var next = exception.Temporary ? NoticeRetryPolicy.NextAttemptAt(now, _runtime.SmtpDelivery,
-                        delivery.SmtpAttemptCount!.Value, exception.RetryAfter, currentBatch?.DeleteAfter) : null;
+                        NoticeRetryPolicy.CycleAttemptCount(delivery)!.Value, exception.RetryAfter, currentBatch?.DeleteAfter) : null;
                     delivery.Status = next is null ? DeliveryStatus.Failed : DeliveryStatus.Deferred;
                     delivery.NextAttemptAt = next;
                     delivery.SmtpStatusCode = exception.SmtpCode;
@@ -566,52 +566,178 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             current => (current ?? new() { Id = SmtpDispatchLease.StateId }) with { CompletionCursor = candidates[^1].Batch.Id }, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Explicitly retries a known failed or independently verified uncertain notice, never an accepted notice.</summary>
+    /// <summary>Explicitly requeues only a known failed notice within the current original lifetime; uncertain acceptance is never resent here.</summary>
     public async Task RetryAsync(string id, string actor, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
         var delivery = await _store.ReadAsync<ReportDelivery>(id, ct).ConfigureAwait(false) ?? throw new ReportingException("Notice not found.", 404);
+        using var claim = await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false);
         var batch = await _cleanup.RequiredAsync(delivery.BatchId, ct).ConfigureAwait(false);
-        if (batch.Status != BatchStatus.Notices || batch.Revision != delivery.BatchRevision ||
-            delivery.Status is not (DeliveryStatus.Failed or DeliveryStatus.Uncertain))
+        await RetryFailedUnlockedAsync([delivery], batch, actor, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reviews one explicit bounded failed-only batch without queuing mail or changing capabilities.</summary>
+    /// <param name="id">The current captured plan.</param>
+    /// <param name="afterId">An optional explicit continuation from the previous review.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Exact eligible and blocked recipients plus a snapshot fingerprint.</returns>
+    public async Task<NoticeRetryReview> ReviewFailedAsync(string id, string? afterId, CancellationToken ct)
+    {
+        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        using var claim = await coordinator.EnterAsync(id, ct).ConfigureAwait(false);
+        var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
+        return (await PrepareFailedReviewAsync(batch, afterId, ct).ConfigureAwait(false)).Review;
+    }
+
+    /// <summary>Atomically queues only the current eligible subset from one explicitly confirmed failed review.</summary>
+    /// <param name="id">The unchanged plan.</param>
+    /// <param name="revision">The displayed plan revision.</param>
+    /// <param name="fingerprint">The exact displayed failed-review fingerprint.</param>
+    /// <param name="afterId">The same explicit review continuation.</param>
+    /// <param name="actor">The authenticated administrator audit identity.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Queue counts without waiting for SMTP.</returns>
+    public async Task<NoticeRetryQueueResult> RetryFailedBatchAsync(string id, int revision, string fingerprint, string? afterId, string actor, CancellationToken ct)
+    {
+        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        using var claim = await coordinator.EnterAsync(id, ct).ConfigureAwait(false);
+        var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
+        if (batch.Revision != revision)
         {
-            throw new ReportingException("Only a failed or verified uncertain notice for this active notice stage can be retried.", 409);
+            throw new ReportingException("The notice revision changed. Review failed recipients again; nothing was queued.", 409);
         }
-        var recipientPeople = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
-        if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
+        var preparation = await PrepareFailedReviewAsync(batch, afterId, ct).ConfigureAwait(false);
+        if (!NoticeTokens.Equal(preparation.Review.Fingerprint, fingerprint) || preparation.Eligible.Length == 0)
         {
-            throw new ReportingException("Review the system recipient and prepare a new notice revision before resending.", 409);
+            throw new ReportingException("The reviewed failed set or its eligibility changed. Review current failures again; nothing was queued.", 409);
         }
-        var recipient = await _store.ReadAsync<Person>(delivery.PersonId, ct).ConfigureAwait(false);
-        if (recipient is null || delivery.NoticePreferenceFingerprint.Length == 0 ||
-            !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(recipient)))
+        var count = await outbox.RetryFailedAsync(preparation.Eligible, batch, actor, ct).ConfigureAwait(false);
+        return new(count, preparation.Review.BlockedCount, preparation.Review.RemainingFailedCount, preparation.Review.NextAfterId);
+    }
+
+    private async Task<(NoticeRetryReview Review, ReportDelivery[] Eligible)> PrepareFailedReviewAsync(CleanupBatch batch, string? afterId, CancellationToken ct)
+    {
+        await EnsureRetrySettingsAsync(batch, ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        if (batch.Status is not (BatchStatus.Notices or BatchStatus.Waiting) || batch.NoticesStartedAt is null || batch.DeleteAfter <= now)
         {
-            throw new ReportingException("The recipient preferences changed. Prepare a new notice revision before resending.", 409);
+            throw new ReportingException("Only current Notices or Waiting failures before the original deadline can be retried.", 409);
         }
-        var report = (await PreviewAsync(batch.Id, ct).ConfigureAwait(false)).SingleOrDefault(report => report.PersonId == delivery.PersonId);
-        if (report is null || report.Email != delivery.Recipient || report.Warnings.Any(warning => warning.Contains("library access")))
+        var failed = await outbox.FailedBatchAsync(batch.Id, batch.Revision, afterId, ct).ConfigureAwait(false);
+        var people = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+        var reports = failed.Items.Length == 0 ? new Dictionary<string, RecipientReport>(StringComparer.Ordinal) :
+            (await _queries.CapturedNoticeReportsAsync(batch.Id, ct, failed.Items.Select(delivery => delivery.PersonId).Distinct(StringComparer.Ordinal).ToArray()).ConfigureAwait(false))
+                .ToDictionary(report => report.PersonId, StringComparer.Ordinal);
+        var physical = failed.Items.Length == 0 || await _queries.NoticeReviewSelectionVerifiedAsync(batch.Id, ct).ConfigureAwait(false);
+        var items = new List<NoticeRetryItem>();
+        var eligible = new List<ReportDelivery>();
+        foreach (var delivery in failed.Items)
         {
-            throw new ReportingException("The recipient changed. Review People and deliver the correct notice externally or create a new plan.", 409);
+            var problem = physical ? await CurrentRetryProblemAsync(delivery, batch, people, reports, now, ct).ConfigureAwait(false) :
+                "The frozen physical or source selection changed. Review this plan; retry cannot widen or replace its prepared notice.";
+            var person = people.People.GetValueOrDefault(delivery.PersonId);
+            var name = person is { MergedIntoId: null } && !string.IsNullOrWhiteSpace(person.Name) ? person.Name :
+                !string.IsNullOrWhiteSpace(delivery.RecipientName) ? delivery.RecipientName : person?.Name ?? "Former recipient";
+            items.Add(new(delivery.Id, name, delivery.Recipient, problem is null, problem));
+            if (problem is null)
+            {
+                eligible.Add(delivery);
+            }
         }
-        ValidateReport(report);
-        var changes = new List<StoredChange>();
-        if (delivery.NoticeContentCiphertext.Length == 0)
+        var fingerprint = CleanupActions.Hash(new
         {
-            throw new ReportingException("The original prepared message is unavailable. Review the recipient and prepare a new notice revision before resending.", 409);
-        }
-        var original = _notices.ReadMail(delivery.NoticeContentCiphertext);
-        if (delivery.PublicNoticeGrantId is not null &&
-            (original.Token is null || await _notices.AccessAsync(original.Token, ct).ConfigureAwait(false) is null))
+            Domain = "lensarr.notice.failed-retry.v1",
+            Batch = ModelJson.Change(batch).Json,
+            After = afterId ?? "",
+            Envelopes = failed.Items.Select(delivery => ModelJson.Change(delivery).Json).ToArray(),
+            Decisions = items.ToArray()
+        });
+        var review = new NoticeRetryReview(batch.Id, batch.Revision, [.. items], eligible.Count, items.Count - eligible.Count,
+            failed.Remaining, failed.Remaining > 0 ? failed.Items[^1].Id : null, fingerprint);
+        return (review, [.. eligible]);
+    }
+
+    private async Task<int> RetryFailedUnlockedAsync(ReportDelivery[] deliveries, CleanupBatch batch, string actor, CancellationToken ct)
+    {
+        await EnsureRetrySettingsAsync(batch, ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        foreach (var delivery in deliveries)
         {
-            throw new ReportingException("The private notice changed. Review the recipient and prepare a new notice revision before resending.", 409);
+            var blocker = NoticeRetryRules.Blocker(delivery, batch, now);
+            if (blocker is not null)
+            {
+                throw new ReportingException(NoticeRetryRules.Message(blocker), 409);
+            }
         }
-        using var claim = await coordinator.EnterAsync(batch.Id, ct).ConfigureAwait(false);
+        var people = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+        var reports = (await _queries.CapturedNoticeReportsAsync(batch.Id, ct, deliveries.Select(delivery => delivery.PersonId).Distinct(StringComparer.Ordinal).ToArray()).ConfigureAwait(false))
+            .ToDictionary(report => report.PersonId, StringComparer.Ordinal);
+        foreach (var delivery in deliveries)
+        {
+            var problem = await CurrentRetryProblemAsync(delivery, batch, people, reports, now, ct).ConfigureAwait(false);
+            if (problem is not null)
+            {
+                throw new ReportingException(problem, 409);
+            }
+        }
+        return await outbox.RetryFailedAsync(deliveries, batch, actor, ct).ConfigureAwait(false);
+    }
+
+    private async Task EnsureRetrySettingsAsync(CleanupBatch batch, CancellationToken ct)
+    {
+        if (_runtime.DemoMode)
+        {
+            throw new ReportingException("Email submission is disabled in demo mode.");
+        }
         await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
-        delivery.Status = DeliveryStatus.Queued;
-        delivery.Error = null;
-        changes.Add(ModelJson.Change(delivery));
-        await _store.CommitAsync(changes, ct).ConfigureAwait(false);
-        await _cleanup.AuditAsync(actor, "notice.retry.confirmed", delivery.Id, ct).ConfigureAwait(false);
+        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+        if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
+        {
+            throw new ReportingException("Configure SMTP before retrying failed notices. Nothing was queued.", 409);
+        }
+    }
+
+    private async Task<string?> CurrentRetryProblemAsync(ReportDelivery delivery, CleanupBatch batch, NoticeRecipientEvidence people,
+        IReadOnlyDictionary<string, RecipientReport> reports, DateTimeOffset now, CancellationToken ct)
+    {
+        var blocker = NoticeRetryRules.Blocker(delivery, batch, now);
+        if (blocker is not null)
+        {
+            return NoticeRetryRules.Message(blocker);
+        }
+        if (!people.People.TryGetValue(delivery.PersonId, out var recipient) || recipient.MergedIntoId is not null ||
+            NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, people) ||
+            !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(recipient)) ||
+            !LibraryAccessRules.RequirementsAvailable(recipient, delivery.LibraryAccessRequirements, now) ||
+            !reports.TryGetValue(delivery.PersonId, out var report) || report.Email != delivery.Recipient || report.IdentityVerificationFailed)
+        {
+            return "Current recipient identity, privacy or library access cannot be verified. Review People and the captured plan; nothing was queued.";
+        }
+        NoticeMailContent original;
+        try
+        {
+            original = _notices.ReadMail(delivery.NoticeContentCiphertext);
+        }
+        catch (ReportingException exception)
+        {
+            _logger.LogWarning(await _diagnostics.SanitizeAsync(exception).ConfigureAwait(false), "Original notice envelope {DeliveryId} is unavailable for explicit failed retry review.", delivery.Id);
+            return NoticeRetryRules.Message("preparedMessageUnavailable");
+        }
+        if (delivery.PublicNoticeGrantId is { } grantId)
+        {
+            var access = original.Token is null ? null : await _notices.AccessAsync(original.Token, ct).ConfigureAwait(false);
+            if (access is null || access.Grant.Id != grantId || access.Grant.PersonId != delivery.PersonId ||
+                access.Grant.BatchId != batch.Id || access.Grant.Revision != batch.Revision ||
+                access.Grant.KeepProofHash.Length > 0 && !PublicNoticeKeepService.Authorized(access.Grant, original.KeepProof))
+            {
+                return "The original private notice capability is unavailable or no longer current. Review delivery history; retry cannot issue a replacement link.";
+            }
+        }
+        else if (original.Token is not null || original.KeepProof is not null)
+        {
+            return "The prepared message has no matching captured capability. Review delivery history; nothing was queued.";
+        }
+        return null;
     }
 
     private Task<bool> SetUnclaimedStateAsync(ReportDelivery expected, string owner, DeliveryStatus status, string error, DateTimeOffset? next, CancellationToken ct) =>

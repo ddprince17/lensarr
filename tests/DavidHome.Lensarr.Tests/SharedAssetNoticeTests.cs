@@ -131,7 +131,7 @@ public sealed class SharedAssetNoticeTests
         Assert.AreEqual(0, (await fixture.PublicNotices.PageAsync(old.Token, null, null, 10, default)).Total);
         Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         var existingGrants = (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length;
-        await fixture.Store.WriteAsync(delivery with { Status = DeliveryStatus.Uncertain, SmtpAttemptCount = 1, SmtpAttemptedAt = fixture.Now });
+        await fixture.Store.WriteAsync(delivery with { Status = DeliveryStatus.Failed, SmtpAttemptCount = 1, SmtpAttemptedAt = fixture.Now, SmtpStatusCode = 550, SmtpFailureReason = SmtpFailureReason.Message });
         await fixture.Reports.RetryAsync(delivery.Id, "admin", default);
         var retried = (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!;
         Assert.IsTrue(delivery.NoticeContentCiphertext == retried.NoticeContentCiphertext, "An explicit retry must preserve the originally prepared message rather than adding newly visible shared impact.");

@@ -8,8 +8,123 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 /// <summary>Reads only bounded, due notice documents through the outbox status/time index.</summary>
 /// <param name="path">The configured reporting database.</param>
-public sealed class SqliteNoticeOutbox(string path) : INoticeOutbox
+/// <param name="clock">The authoritative transaction-time clock, or the system clock.</param>
+public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null) : INoticeOutbox
 {
+    /// <inheritdoc />
+    public async Task<(ReportDelivery[] Items, int Remaining)> FailedBatchAsync(string batchId, int revision, string? afterId, CancellationToken ct)
+    {
+        if (batchId.Length > 300 || afterId?.Length > 300)
+        {
+            throw new ReportingException("Choose a valid failed-notice review page.");
+        }
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        const string predicate = "type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision AND json_extract(json,'$.status')='failed' AND id>$after";
+        var rows = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction, "SELECT json FROM documents WHERE " + predicate + " ORDER BY id LIMIT 100", ct,
+            ("$batch", batchId), ("$revision", revision), ("$after", afterId ?? "")).ConfigureAwait(false);
+        await using var command = ReportingDb.Command(connection, transaction, "SELECT count(*) FROM documents WHERE " + predicate,
+            ("$batch", batchId), ("$revision", revision), ("$after", afterId ?? ""));
+        var count = Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        return (rows, Math.Max(0, count - rows.Length));
+    }
+
+    /// <inheritdoc />
+    public async Task<int> RetryFailedAsync(ReportDelivery[] expected, CleanupBatch batch, string actor, CancellationToken ct)
+    {
+        if (expected.Length is < 1 or > 100 || expected.Select(delivery => delivery.Id).Distinct(StringComparer.Ordinal).Count() != expected.Length)
+        {
+            throw new ReportingException("Review between one and one hundred exact failed notices before retrying.");
+        }
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWrite, DefaultTimeout = 5 }.ToString());
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var smtp = await ReadAsync<SmtpDispatchState>(connection, transaction, SmtpDispatchLease.StateId, ct).ConfigureAwait(false);
+        var currentBatch = await ReadAsync<CleanupBatch>(connection, transaction, batch.Id, ct).ConfigureAwait(false);
+        var cancellation = await ReadAsync<CleanupCancellation>(connection, transaction, batch.Id, ct).ConfigureAwait(false);
+        if (currentBatch is null || ModelJson.Change(currentBatch).Json != ModelJson.Change(batch).Json || cancellation?.Revision == batch.Revision)
+        {
+            throw new ReportingException("The plan changed during retry review. Refresh its current revision; nothing was queued.", 409);
+        }
+        var rows = (await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction,
+            "SELECT json FROM documents WHERE type='ReportDelivery' AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", JsonSerializer.Serialize(expected.Select(delivery => delivery.Id)))).ConfigureAwait(false)).ToDictionary(delivery => delivery.Id, StringComparer.Ordinal);
+        var people = (await ReportingDb.ReadAsync<Person>(connection, transaction,
+            "SELECT json FROM documents WHERE type='Person' AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", JsonSerializer.Serialize(expected.Select(delivery => delivery.PersonId).Distinct()))).ConfigureAwait(false)).ToDictionary(person => person.Id, StringComparer.Ordinal);
+        var accesses = new List<PublicNoticeAccess>();
+        foreach (var delivery in expected)
+        {
+            if (!rows.TryGetValue(delivery.Id, out var current) || current.BatchId != batch.Id || ModelJson.Change(current).Json != ModelJson.Change(delivery).Json)
+            {
+                throw new ReportingException("A reviewed delivery changed. Refresh its current state; nothing was queued.", 409);
+            }
+            var blocker = NoticeRetryRules.Blocker(current, currentBatch, now, smtpAvailableAt: smtp?.NextStartAt);
+            if (blocker is not null)
+            {
+                throw new ReportingException(NoticeRetryRules.Message(blocker), 409);
+            }
+            if (!people.TryGetValue(current.PersonId, out var person) || person.MergedIntoId is not null || person.IsSystemIdentity ||
+                person.LibraryAccessInvalidatedAt >= currentBatch.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= currentBatch.NoticesStartedAt ||
+                !NoticeTokens.Equal(current.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
+                PersonEmail.Normalize(person.Email) != current.Recipient || !LibraryAccessRules.RequirementsAvailable(person, current.LibraryAccessRequirements, now))
+            {
+                throw new ReportingException("Captured recipient authorization changed during retry review. Nothing was queued.", 409);
+            }
+            if (current.PublicNoticeGrantId is { } grantId)
+            {
+                var access = await SqlitePublicNoticeQueries.AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);
+                if (access is null || access.Grant.PersonId != current.PersonId || access.Grant.BatchId != batch.Id ||
+                    access.Grant.Revision != batch.Revision || !NoticeLinkLifetime.Active(access, now))
+                {
+                    throw new ReportingException("The captured private notice is no longer available. Nothing was queued.", 409);
+                }
+                accesses.Add(access);
+            }
+        }
+        var inventory = await ReportingReports.InventoryAsync(connection, transaction, currentBatch, ct, true).ConfigureAwait(false);
+        if (!NoticeRecipientReviewProof.Matches(currentBatch, inventory))
+        {
+            throw new ReportingException("The exact frozen source or physical selection changed. Review the plan; nothing was queued.", 409);
+        }
+        foreach (var delivery in expected)
+        {
+            // Change only scheduling metadata. Keep the original subject, encrypted body, paired capabilities and attempt history.
+            var queued = delivery with
+            {
+                Status = DeliveryStatus.Queued,
+                Error = null,
+                NextAttemptAt = delivery.NextAttemptAt > now ? delivery.NextAttemptAt : now,
+                SmtpCycleStartAttemptCount = delivery.SmtpAttemptCount!.Value
+            };
+            await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE documents SET json=$json,updated_at=$at WHERE type='ReportDelivery' AND id=$id", ct,
+                ("$json", ModelJson.Change(queued).Json), ("$at", now.ToString("O")), ("$id", queued.Id)).ConfigureAwait(false);
+        }
+        var audit = new AuditEntry
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            At = now,
+            Actor = actor,
+            Action = "notice.failed-retry.queued",
+            Detail = JsonSerializer.Serialize(new { BatchId = batch.Id, batch.Revision, Deliveries = expected.Select(delivery => new { delivery.Id, PreviousCycleStart = delivery.SmtpCycleStartAttemptCount, NewCycleStart = delivery.SmtpAttemptCount, delivery.SmtpClaimId }).ToArray(), Count = expected.Length }, ModelJson.Options)
+        };
+        await ReportingDb.ExecuteAsync(connection, transaction, "INSERT INTO documents(type,id,json,updated_at) VALUES('AuditEntry',$id,$json,$at)", ct,
+            ("$id", audit.Id), ("$json", ModelJson.Change(audit).Json), ("$at", now.ToString("O"))).ConfigureAwait(false);
+        var finalNow = (clock ?? TimeProvider.System).GetUtcNow();
+        if (expected.Any(delivery => NoticeRetryRules.Blocker(delivery, currentBatch, finalNow, smtpAvailableAt: smtp?.NextStartAt) is not null ||
+            !LibraryAccessRules.RequirementsAvailable(people[delivery.PersonId], delivery.LibraryAccessRequirements, finalNow)) ||
+            accesses.Any(access => !NoticeLinkLifetime.Active(access, finalNow)))
+        {
+            throw new ReportingException("The original notice lifetime or permission freshness elapsed before retry committed. Nothing was queued.", 409);
+        }
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        return expected.Length;
+    }
+
     /// <inheritdoc />
     public async Task<bool> UpdateUnclaimedAsync(ReportDelivery expected, ReportDelivery outcome, string owner, DateTimeOffset now, CancellationToken ct)
     {
@@ -194,7 +309,7 @@ public sealed class SqliteNoticeOutbox(string path) : INoticeOutbox
         var current = await ReadAsync<ReportDelivery>(connection, transaction, expected.Id, ct).ConfigureAwait(false);
         if (state is null || state.Owner != owner || state.LeaseUntil <= now || current is null ||
             current.Status is not (DeliveryStatus.Queued or DeliveryStatus.Deferred or DeliveryStatus.Paused) || current.NextAttemptAt > now ||
-            current.SmtpAttemptCount is null or < 0 || current.SmtpAttemptCount >= maximumAttempts ||
+            !NoticeRetryPolicy.HasSafeAttemptHistory(current) || current.SmtpAttemptCount == int.MaxValue || NoticeRetryPolicy.CycleAttemptCount(current) is not { } cycle || cycle >= maximumAttempts ||
             ModelJson.Change(current).Json != ModelJson.Change(expected).Json)
         {
             return null;
@@ -243,7 +358,7 @@ public sealed class SqliteNoticeOutbox(string path) : INoticeOutbox
             At = now,
             Actor = "notice-worker",
             Action = "notice.smtp.claimed",
-            Detail = JsonSerializer.Serialize(new { DeliveryId = claimed.Id, claimed.BatchId, claimed.BatchRevision, claimed.PersonId, Attempt = claimed.SmtpAttemptCount }, ModelJson.Options)
+            Detail = JsonSerializer.Serialize(new { DeliveryId = claimed.Id, claimed.BatchId, claimed.BatchRevision, claimed.PersonId, Attempt = claimed.SmtpAttemptCount, claimed.SmtpClaimId, claimed.SmtpCycleStartAttemptCount }, ModelJson.Options)
         };
         command.Parameters.Clear();
         command.CommandText = "INSERT INTO documents(type,id,json,updated_at) VALUES('AuditEntry',$id,$json,$at)";

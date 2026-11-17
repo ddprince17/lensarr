@@ -82,6 +82,14 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 WHERE type='ReportDelivery' AND json_extract(json,'$.status') IN ('queued','deferred','paused');
             CREATE INDEX IF NOT EXISTS document_notice_sending
                 ON documents(id) WHERE type='ReportDelivery' AND json_extract(json,'$.status')='sending';
+            CREATE INDEX IF NOT EXISTS document_notice_progress
+                ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.batchRevision'),julianday(json_extract(json,'$.createdAt')) DESC,id)
+                WHERE type='ReportDelivery';
+            CREATE INDEX IF NOT EXISTS document_notice_failed
+                ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.batchRevision'),id)
+                WHERE type='ReportDelivery' AND json_extract(json,'$.status')='failed';
+            CREATE INDEX IF NOT EXISTS document_notice_created
+                ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='ReportDelivery';
             CREATE INDEX IF NOT EXISTS document_readiness_queue
                 ON documents(json_extract(json,'$.status'),id) WHERE type='CleanupReadyNotification';
             CREATE INDEX IF NOT EXISTS document_person_merge

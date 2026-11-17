@@ -46,8 +46,12 @@ internal static class ReportingReports
         return (built.Reports, batch, built.Snapshot, built.Impacts, people.HasMore, people.NextCursor);
     }
 
-    internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct)
+    internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct, string[]? personIds = null)
     {
+        if (personIds is { Length: < 1 or > 100 })
+        {
+            throw new ReportingException("Review at most one hundred exact captured recipients at a time.");
+        }
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
@@ -56,8 +60,8 @@ internal static class ReportingReports
             "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Cleanup batch not found.", 404);
         var people = await ReportingDb.ReadAsync<Person>(connection, transaction,
-            "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids))", ct,
-            ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds))).ConfigureAwait(false);
+            "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids)) AND ($scope IS NULL OR id IN (SELECT value FROM json_each($scope)))", ct,
+            ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds)), ("$scope", personIds is null ? null : JsonSerializer.Serialize(personIds))).ConfigureAwait(false);
         return (await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false)).Reports;
     }
 
