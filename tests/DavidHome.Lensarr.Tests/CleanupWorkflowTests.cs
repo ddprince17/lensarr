@@ -500,7 +500,7 @@ public sealed class CleanupWorkflowTests
         await fixture.Workflow.StartNoticesAsync(batch.Id, "admin", default, 0, "administrator@example.test", notifyByEmail: true);
         await fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
         var lifecycle = new CleanupLifecycleService(fixture.Store, fixture.Gate, fixture.Coordinator, fixture.Cleanup,
-            new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics), new ReportingRuntime(false), fixture.Clock,
+            new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance), new ReportingRuntime(false), fixture.Clock,
             NullLogger<CleanupLifecycleService>.Instance, fixture.Diagnostics);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await lifecycle.ProcessAsync(timeout.Token);

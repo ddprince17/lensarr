@@ -30,7 +30,10 @@ builder.Configuration["Reporting:DataPath"] = dataPath;
 builder.Services.AddOptions<ReportingOptions>().Bind(builder.Configuration.GetSection(ReportingOptions.SectionName))
     .ValidateDataAnnotations().ValidateOnStart();
 var demo = reporting.DemoMode;
-builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl, reporting.EmailItemLimit, reporting.PermissionFreshnessHours));
+builder.Services.AddSingleton(new ReportingRuntime(demo, reporting.SyncHistoryRetentionDays, reporting.ApplicationUrl, reporting.EmailItemLimit, reporting.PermissionFreshnessHours)
+{
+    SmtpDelivery = reporting.SmtpDelivery
+});
 builder.Services.AddDataProtection().SetApplicationName("DavidHome.Lensarr")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "keys")));
 builder.Services.AddSingleton<ISecretProtector, SecretProtector>();
@@ -54,6 +57,7 @@ builder.Services.AddSingleton<IStartupPreparation, ApplicationStartupPreparation
 builder.Services.AddHostedService<ApplicationStartupService>();
 builder.Services.AddSingleton<BackgroundOperations>();
 builder.Services.AddHostedService(p => p.GetRequiredService<BackgroundOperations>());
+builder.Services.AddHostedService<NoticeDeliveryWorker>();
 builder.Services.AddControllersWithViews().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.RespectNullableAnnotations = true;

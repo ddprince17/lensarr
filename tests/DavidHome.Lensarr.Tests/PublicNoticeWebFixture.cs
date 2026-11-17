@@ -37,6 +37,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
     internal StartupState Startup { get; }
     internal INoticeProtection Protection => application.Services.GetRequiredService<INoticeProtection>();
     internal IServiceProvider Services => application.Services;
+    internal bool RunNoticeDelivery { get; init; }
 
     internal PublicNoticeWebFixture(TimeProvider? clock = null, int emailItemLimit = 10)
     {
@@ -78,6 +79,10 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
         builder.Services.AddNoticeSessionIsolation();
         builder.Services.AddSingleton(Startup);
         builder.Services.AddSingleton<BackgroundOperations>();
+        if (RunNoticeDelivery)
+        {
+            builder.Services.AddHostedService<NoticeDeliveryWorker>();
+        }
         builder.Services.AddControllersWithViews().AddApplicationPart(typeof(PublicNoticesController).Assembly).AddJsonOptions(options =>
         {
             options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase));

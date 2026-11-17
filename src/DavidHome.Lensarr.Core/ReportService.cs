@@ -21,8 +21,10 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="clock">The controllable notice clock.</param>
 /// <param name="queries">Bounded current inventory identity checks.</param>
 /// <param name="notices">Private full-list capabilities and protected mail content.</param>
+/// <param name="outbox">Bounded due reads and atomic SMTP claims.</param>
+/// <param name="smtpSession">Supervised, bounded SMTP transport and durable lease renewal.</param>
 public sealed class ReportService(IReportingStore store, CatalogService catalog, OperationGate gate,
-    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock, IReportingQueries queries, PublicNoticeService notices)
+    IReportSender sender, CleanupService cleanup, IReportRenderer renderer, ReportingRuntime runtime, ILogger<ReportService> logger, IExceptionDiagnostics diagnostics, CleanupWorkflowService workflow, CleanupCoordinator coordinator, TimeProvider clock, IReportingQueries queries, PublicNoticeService notices, INoticeOutbox outbox, SmtpDispatchSession smtpSession)
 {
     private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -284,6 +286,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 }) with
                 {
                     Status = DeliveryStatus.Excluded,
+                    RecipientName = people[recipient].Name,
                     ExclusionReason = reason,
                     ExcludedAt = at,
                     Error = reason == NoticeExclusionReason.SystemIdentity
@@ -340,6 +343,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 BatchId = batch.Id,
                 BatchRevision = batch.Revision,
                 PersonId = recipient,
+                RecipientName = people[recipient].Name,
                 Recipient = report.Email!,
                 Subject = "Planned library cleanup · " + batch.Name,
                 NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token, issue?.KeepProof)),
@@ -397,102 +401,171 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <returns>A task that completes when the operation finishes.</returns>
     public async Task SendQueuedAsync(CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
+        await outbox.RecoverExpiredAsync(clock.GetUtcNow(), ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        var verifiedBatches = new HashSet<string>();
         NoticeRecipientEvidence? recipientPeople = null;
-        foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Queued))
+        var smtpLease = new SmtpDispatchLease(_store, clock, _runtime.SmtpDelivery);
+        foreach (var candidate in await outbox.DueAsync(clock.GetUtcNow(), 25, ct).ConfigureAwait(false))
         {
-            using (await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false))
+            var owner = await smtpLease.TryAcquireAsync(ct).ConfigureAwait(false);
+            if (owner is null)
             {
-                var batch = await _cleanup.RequiredAsync(delivery.BatchId, ct).ConfigureAwait(false);
-                if (batch.Status != BatchStatus.Notices || batch.Revision != delivery.BatchRevision || batch.CancellationRequestedAt is not null)
+                break;
+            }
+            DateTimeOffset? deferUntil = null;
+            try
+            {
+                var delivery = candidate;
+                using (await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false))
                 {
-                    delivery.Status = DeliveryStatus.Cancelled;
-                    delivery.Error = "This plan or notice revision is no longer active. No email was sent.";
-                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
-                    continue;
-                }
-                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
-                if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
-                {
-                    delivery.Status = DeliveryStatus.Failed;
-                    delivery.Error = "The captured recipient was a provider system identity. Prepare a new notice revision; no email was sent.";
-                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
-                    continue;
-                }
-                if (recipientPeople.People.TryGetValue(delivery.PersonId, out var currentRecipient) &&
-                    (!LibraryAccessRules.RequirementsAvailable(currentRecipient, delivery.LibraryAccessRequirements, clock.GetUtcNow()) ||
-                    !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(currentRecipient))))
-                {
-                    continue;
-                }
-                if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
-                {
-                    delivery.Status = DeliveryStatus.Failed;
-                    delivery.Error = "Email is not configured. Configure SMTP, then retry this notice, or confirm notices sent externally.";
-                    await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
-                    continue;
-                }
-                if (!verifiedBatches.Contains(batch.Id))
-                {
+                    using var planClaim = await coordinator.EnterAsync(delivery.BatchId, ct).ConfigureAwait(false);
+                    var batch = await _cleanup.RequiredAsync(delivery.BatchId, ct).ConfigureAwait(false);
+                    if (batch.Status is not (BatchStatus.Notices or BatchStatus.Waiting) || batch.Revision != delivery.BatchRevision || batch.CancellationRequestedAt is not null || batch.DeleteAfter <= clock.GetUtcNow())
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Cancelled,
+                            "This plan, notice revision or original waiting deadline is no longer active. No email was sent.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    recipientPeople = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+                    if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
+                            "The captured recipient identity or library access changed. Review recipients before any new submission; no email was sent.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (!recipientPeople.People.TryGetValue(delivery.PersonId, out var currentRecipient) || currentRecipient.MergedIntoId is not null ||
+                        !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(currentRecipient)))
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
+                            "The captured recipient or privacy preferences changed. Review recipients; no email was sent.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (!LibraryAccessRules.RequirementsAvailable(currentRecipient, delivery.LibraryAccessRequirements, clock.GetUtcNow()))
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Paused,
+                            "Library permission verification is temporarily unavailable. No email was attempted; sending resumes only after the same current access is verified.",
+                            clock.GetUtcNow().AddSeconds(30), ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (delivery.SmtpAttemptCount is null or < 0)
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Uncertain,
+                            "Historical SMTP attempt evidence is unavailable. Verify delivery manually; this notice will not be retried automatically.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (delivery.SmtpAttemptCount >= _runtime.SmtpDelivery.MaximumAttempts)
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
+                            "The configured SMTP attempt limit has been reached. Review delivery history and SMTP settings.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
+                    if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
+                    {
+                        await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
+                            "Email is not configured. Configure SMTP, then explicitly retry this failed notice. No email was sent.", null, ct).ConfigureAwait(false);
+                        continue;
+                    }
                     if (!await _queries.ReportIdentitiesVerifiedAsync(batch.Id, ct).ConfigureAwait(false))
                     {
                         throw new ReportingException("A planned identity could not be verified. Refresh and review the plan before sending notices.", 409);
                     }
-                    verifiedBatches.Add(batch.Id);
+                    var claimed = await outbox.TryClaimAsync(delivery, owner, clock.GetUtcNow(), _runtime.SmtpDelivery.MaximumAttempts, ct).ConfigureAwait(false);
+                    if (claimed is null)
+                    {
+                        continue;
+                    }
+                    delivery = claimed;
                 }
-                delivery.SmtpAttemptCount = (delivery.SmtpAttemptCount ?? 0) + 1;
-                delivery.SmtpAttemptedAt ??= clock.GetUtcNow();
-                delivery.Status = DeliveryStatus.Sending;
-                await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
-            }
-            try
-            {
-                await _sender.SendAsync(delivery, settings.Smtp, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                // A send may have reached SMTP even when the caller is cancelled or a defect escapes.
-                var expectedFailure = ex is ReportingException or IOException ||
-                    ex is OperationCanceledException && !ct.IsCancellationRequested;
-                if (expectedFailure)
+                try
                 {
-                    _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false),
-                        "SMTP did not confirm report delivery {DeliveryId} for batch {BatchId}; automatic retries are disabled.", delivery.Id, delivery.BatchId);
+                    await smtpSession.SubmitAsync(owner, token => _sender.SendAsync(delivery, settings.Smtp, token), ct).ConfigureAwait(false);
                 }
-                delivery.Status = DeliveryStatus.Uncertain;
-                delivery.Error = "SMTP did not confirm acceptance. Verify delivery before sending again; automatic retries are disabled.";
-                await _store.WriteAsync(delivery, CancellationToken.None).ConfigureAwait(false);
-                if (!expectedFailure)
+                catch (SmtpSubmissionException exception)
                 {
-                    throw;
-                }
-                continue;
-            }
-            delivery.Status = DeliveryStatus.Accepted;
-            delivery.SentAt = clock.GetUtcNow();
-            await _store.WriteAsync(delivery, CancellationToken.None).ConfigureAwait(false);
-        }
-        var outcomes = await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false);
-        var accepted = outcomes.Where(delivery => delivery.Status == DeliveryStatus.Accepted).ToArray();
-        foreach (var batch in (await _store.ReadAllAsync<CleanupBatch>(ct).ConfigureAwait(false)).Where(x => x.Status == BatchStatus.Notices && x.NoticesCompletedAt is null && x.NoticeRecipientIds.Length > 0))
-        {
-            if (!await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) &&
-                accepted.Any(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision && batch.NoticeRecipientIds.Contains(delivery.PersonId)) &&
-                batch.NoticeRecipientIds.All(person => outcomes.Any(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision && delivery.PersonId == person &&
-                    (delivery.Status == DeliveryStatus.Accepted || delivery.Status == DeliveryStatus.Excluded && batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == person)))))
-            {
-                recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
-                if (NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch)))
-                {
+                    var now = clock.GetUtcNow();
+                    var currentBatch = await _store.ReadAsync<CleanupBatch>(delivery.BatchId, CancellationToken.None).ConfigureAwait(false);
+                    var next = exception.Temporary ? NoticeRetryPolicy.NextAttemptAt(now, _runtime.SmtpDelivery,
+                        delivery.SmtpAttemptCount!.Value, exception.RetryAfter, currentBatch?.DeleteAfter) : null;
+                    delivery.Status = next is null ? DeliveryStatus.Failed : DeliveryStatus.Deferred;
+                    delivery.NextAttemptAt = next;
+                    delivery.SmtpStatusCode = exception.SmtpCode;
+                    delivery.SmtpFailureReason = exception.Reason;
+                    delivery.Error = NoticeRetryPolicy.Message(exception) + (next is null
+                        ? " No automatic retry is scheduled. Review this failed notice before retrying."
+                        : " A safe automatic retry is scheduled; SMTP did not accept this attempt.");
+                    if (exception.Temporary)
+                    {
+                        var delay = Math.Max(_runtime.SmtpDelivery.RetryDelaySeconds,
+                            exception.RetryAfter is { TotalSeconds: > 0 and <= 86400 } hint ? hint.TotalSeconds : 0);
+                        deferUntil = now <= DateTimeOffset.MaxValue.AddSeconds(-delay) ? now.AddSeconds(delay) : DateTimeOffset.MaxValue;
+                        if (next > deferUntil)
+                        {
+                            deferUntil = next;
+                        }
+                    }
+                    _logger.LogWarning(await _diagnostics.SanitizeAsync(exception).ConfigureAwait(false),
+                        "SMTP rejected delivery {DeliveryId} for batch {BatchId} at attempt {Attempt}; next attempt {NextAttemptAt}.",
+                        delivery.Id, delivery.BatchId, delivery.SmtpAttemptCount, next);
+                    await RecordSmtpOutcomeAsync(delivery, owner).ConfigureAwait(false);
                     continue;
                 }
-                var completedAt = accepted.Where(delivery => delivery.BatchId == batch.Id && delivery.BatchRevision == batch.Revision &&
-                    batch.NoticeRecipientIds.Contains(delivery.PersonId)).Max(delivery => delivery.SentAt);
-                await workflow.CompleteNoticesUnlockedAsync(batch, "smtp", ct, completedAt, ignoreCancellation: true).ConfigureAwait(false);
+                catch (Exception ex)
+                {
+                    // A send may have reached SMTP even when the caller is cancelled or a defect escapes.
+                    var expectedFailure = ex is ReportingException or IOException ||
+                        ex is OperationCanceledException && !ct.IsCancellationRequested;
+                    if (expectedFailure)
+                    {
+                        _logger.LogWarning(await _diagnostics.SanitizeAsync(ex).ConfigureAwait(false),
+                            "SMTP did not confirm report delivery {DeliveryId} for batch {BatchId}; automatic retries are disabled.", delivery.Id, delivery.BatchId);
+                    }
+                    delivery.Status = DeliveryStatus.Uncertain;
+                    delivery.Error = "SMTP did not confirm acceptance. Verify delivery before sending again; automatic retries are disabled.";
+                    await RecordSmtpOutcomeAsync(delivery, owner).ConfigureAwait(false);
+                    if (!expectedFailure)
+                    {
+                        throw;
+                    }
+                    continue;
+                }
+                delivery.Status = DeliveryStatus.Accepted;
+                delivery.SentAt = clock.GetUtcNow();
+                await RecordSmtpOutcomeAsync(delivery, owner).ConfigureAwait(false);
+            }
+            finally
+            {
+                await smtpLease.ReleaseAsync(owner, deferUntil, CancellationToken.None).ConfigureAwait(false);
             }
         }
+        using var completionLease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        var state = await _store.ReadAsync<SmtpDispatchState>(SmtpDispatchLease.StateId, ct).ConfigureAwait(false);
+        var candidates = await outbox.CompletionCandidatesAsync(state?.CompletionCursor, 25, ct).ConfigureAwait(false);
+        if (candidates.Length == 0)
+        {
+            if (state?.CompletionCursor is not null)
+            {
+                await _store.MutateAsync<SmtpDispatchState>(SmtpDispatchLease.StateId,
+                    current => current is null ? null : current with { CompletionCursor = null }, ct).ConfigureAwait(false);
+            }
+            return;
+        }
+        recipientPeople = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
+        foreach (var candidate in candidates)
+        {
+            var batch = await _cleanup.RequiredAsync(candidate.Batch.Id, ct).ConfigureAwait(false);
+            if (batch.Status != BatchStatus.Notices || batch.Revision != candidate.Batch.Revision || batch.NoticesCompletedAt is not null ||
+                await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) ||
+                NoticeRecipientSafety.RequiresReview(batch, recipientPeople) ||
+                batch.NoticeRecipientIds.Any(id => !recipientPeople.People.TryGetValue(id, out var person) || person.MergedIntoId is not null ||
+                    NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch)))
+            {
+                continue;
+            }
+            await workflow.CompleteNoticesUnlockedAsync(batch, "smtp", ct, candidate.AcceptedAt, ignoreCancellation: true).ConfigureAwait(false);
+        }
+        await _store.MutateAsync<SmtpDispatchState>(SmtpDispatchLease.StateId,
+            current => (current ?? new() { Id = SmtpDispatchLease.StateId }) with { CompletionCursor = candidates[^1].Batch.Id }, ct).ConfigureAwait(false);
     }
 
     /// <summary>Explicitly retries a known failed or independently verified uncertain notice, never an accepted notice.</summary>
@@ -543,16 +616,29 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         await _cleanup.AuditAsync(actor, "notice.retry.confirmed", delivery.Id, ct).ConfigureAwait(false);
     }
 
+    private Task<bool> SetUnclaimedStateAsync(ReportDelivery expected, string owner, DeliveryStatus status, string error, DateTimeOffset? next, CancellationToken ct) =>
+        outbox.UpdateUnclaimedAsync(expected, expected with { Status = status, Error = error, NextAttemptAt = next }, owner, clock.GetUtcNow(), ct);
+
+    private async Task RecordSmtpOutcomeAsync(ReportDelivery delivery, string owner)
+    {
+        using var lease = await _gate.EnterAccountChangeAsync(CancellationToken.None).ConfigureAwait(false);
+        using var claim = await coordinator.EnterAsync(delivery.BatchId, CancellationToken.None).ConfigureAwait(false);
+        // SMTP acceptance is a historical fact even if cancellation or privacy changed during the in-flight call.
+        // Completion separately rereads current authorization and never advances a cancelled or changed plan.
+        if (!await outbox.CompleteClaimAsync(delivery, owner, clock.GetUtcNow(), CancellationToken.None).ConfigureAwait(false))
+        {
+            _logger.LogWarning("SMTP outcome for delivery {DeliveryId} could not replace a different or terminal claim; manual verification is required.", delivery.Id);
+        }
+    }
+
     /// <summary>Marks interrupted sends uncertain so a restart cannot silently send the notice twice.</summary>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
     public async Task RecoverAsync(CancellationToken ct)
     {
-        foreach (var delivery in (await _store.ReadAllAsync<ReportDelivery>(ct).ConfigureAwait(false)).Where(x => x.Status == DeliveryStatus.Sending))
+        while (await outbox.RecoverExpiredAsync(clock.GetUtcNow(), ct).ConfigureAwait(false) == 100)
         {
-            delivery.Status = DeliveryStatus.Uncertain;
-            delivery.Error = "The application stopped during sending. Verify delivery before resending.";
-            await _store.WriteAsync(delivery, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
         }
     }
 

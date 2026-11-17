@@ -140,7 +140,7 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         };
     }
 
-    private static async Task<PublicNoticeAccess?> AccessAsync(SqliteConnection connection, SqliteTransaction transaction, string grantId, CancellationToken ct)
+    internal static async Task<PublicNoticeAccess?> AccessAsync(SqliteConnection connection, SqliteTransaction transaction, string grantId, CancellationToken ct)
     {
         await using var command = ReportingDb.Command(connection, transaction, """
             SELECT g.json,p.json,json_extract(b.json,'$.status'),json_extract(b.json,'$.revision'),

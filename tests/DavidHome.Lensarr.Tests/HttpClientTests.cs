@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using DavidHome.Lensarr.AI.OpenAI;
 using DavidHome.Lensarr.Contracts;
+using DavidHome.Lensarr.Storage.Sqlite;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Integrations;
 using DavidHome.Lensarr.Integrations.Jellyfin;
@@ -310,6 +311,7 @@ public sealed class HttpClientTests
         services.AddLogging();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<INoticeOutbox>(new SqliteNoticeOutbox(fixture.DatabasePath));
         services.AddSingleton<ILibraryAccessQueries>(new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath));
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
@@ -394,6 +396,7 @@ public sealed class HttpClientTests
         var services = new ServiceCollection();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<INoticeOutbox>(new SqliteNoticeOutbox(fixture.DatabasePath));
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
         services.AddSingleton(fixture.Catalog);

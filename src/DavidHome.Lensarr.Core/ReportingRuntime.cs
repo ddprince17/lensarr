@@ -1,3 +1,5 @@
+using DavidHome.Lensarr.Models;
+
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Immutable host settings for demo isolation, diagnostic retention and public URL precedence.</summary>
@@ -8,6 +10,8 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="EmailItemLimit">The total planned items displayed across both email sections.</param>
 public record ReportingRuntime(bool DemoMode, int SyncHistoryRetentionDays = 30, string? ApplicationUrl = null, int EmailItemLimit = 10, int PermissionFreshnessHours = 24)
 {
+    /// <summary>Host-managed SMTP pacing and retry bounds, independent of editable credentials.</summary>
+    public SmtpDeliveryOptions SmtpDelivery { get; init; } = new();
     /// <summary>Whether host configuration manages the public URL instead of the Settings editor.</summary>
     public bool ApplicationUrlManaged => !string.IsNullOrWhiteSpace(ApplicationUrl);
 

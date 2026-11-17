@@ -25,7 +25,7 @@ public sealed class SmtpNoticeContentTests
         var html = await rendering.Renderer.RenderEmailAsync(email, "https://local.test", default);
         using var certificate = SmtpTestCertificates.Create();
         await using var server = new SmtpTlsFixture(certificate, "ssl", NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics);
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, fixture.NoticeProtection);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance, fixture.NoticeProtection);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await sender.SendAsync(new ReportDelivery
         {

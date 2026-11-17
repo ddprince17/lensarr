@@ -77,6 +77,11 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 ON documents(type, json_extract(json, '$.connectionId'));
             CREATE INDEX IF NOT EXISTS document_sync_order
                 ON documents(json_extract(json, '$.queuedAt') DESC, id DESC) WHERE type='SyncRun';
+            CREATE INDEX IF NOT EXISTS document_notice_due
+                ON documents(coalesce(julianday(json_extract(json,'$.nextAttemptAt')),0),id)
+                WHERE type='ReportDelivery' AND json_extract(json,'$.status') IN ('queued','deferred','paused');
+            CREATE INDEX IF NOT EXISTS document_notice_sending
+                ON documents(id) WHERE type='ReportDelivery' AND json_extract(json,'$.status')='sending';
 
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

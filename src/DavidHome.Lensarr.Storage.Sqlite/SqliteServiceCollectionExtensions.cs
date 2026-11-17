@@ -26,6 +26,7 @@ public static class SqliteServiceCollectionExtensions
         services.AddSingleton<ITvScopeQueries>(_ => new SqliteTvScopeQueries(path));
         services.AddSingleton<ITvHierarchyQueries>(_ => new SqliteTvHierarchyQueries(path));
         services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));
+        services.AddSingleton<INoticeOutbox>(_ => new SqliteNoticeOutbox(path));
         services.AddSingleton(_ => new SqliteReportingQueries(path));
         services.AddSingleton<IReportingQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPlaybackScopeQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());

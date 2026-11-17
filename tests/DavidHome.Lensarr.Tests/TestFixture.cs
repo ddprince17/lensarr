@@ -59,7 +59,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public FakeReportRenderer Renderer { get; } = new();
     public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
 
-    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = "https://local.test", int emailItemLimit = 10, INoticeProtection? noticeProtection = null)
+    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = "https://local.test", int emailItemLimit = 10, INoticeProtection? noticeProtection = null, SmtpDeliveryOptions? smtpDelivery = null)
     {
         Clock = clock ?? TimeProvider.System;
         NoticeProtection = noticeProtection ?? new NoticeProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), NullLogger<NoticeProtection>.Instance);
@@ -72,7 +72,10 @@ internal sealed class TestFixture : IAsyncDisposable
         PublicNotices = new PublicNoticeService(NoticeQueries, NoticeProtection, Clock);
         Catalog = new CatalogService(Store);
         Duplicates = new PersonDuplicateService(Store, Gate);
-        var runtime = new ReportingRuntime(false, retentionDays, applicationUrl, emailItemLimit);
+        var runtime = new ReportingRuntime(false, retentionDays, applicationUrl, emailItemLimit)
+        {
+            SmtpDelivery = smtpDelivery ?? new() { MinimumIntervalSeconds = 0 }
+        };
         HistoryStore = new SqliteSyncHistoryStore(Path.Combine(path, "tests.db"));
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
@@ -80,7 +83,8 @@ internal sealed class TestFixture : IAsyncDisposable
         Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
         Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Sender, runtime, Clock, NullLogger<CleanupLifecycleService>.Instance, Diagnostics);
-        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries, PublicNotices);
+        Reports = new ReportService(Store, Catalog, Gate, Sender, Cleanup, Renderer, runtime, ReportLogger, Diagnostics, Workflow, Coordinator, Clock, Queries, PublicNotices, new SqliteNoticeOutbox(DatabasePath),
+            new SmtpDispatchSession(new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery), Clock, NullLogger<SmtpDispatchSession>.Instance, Diagnostics));
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
     }
