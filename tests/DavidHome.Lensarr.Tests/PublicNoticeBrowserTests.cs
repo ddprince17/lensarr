@@ -51,7 +51,7 @@ public sealed class PublicNoticeBrowserTests
         var links = System.Text.RegularExpressions.Regex.Matches(mail.Html, "href=\"([^\"]*filter=(?:related|other)[^\"]*)\"")
             .Select(match => new Uri(WebUtility.HtmlDecode(match.Groups[1].Value))).ToArray();
         Assert.AreEqual(2, links.Length);
-        Assert.IsTrue(links.All(link => link.Fragment == "#" + mail.Token), "Both section links must use the same recipient capability.");
+        Assert.IsTrue(links.All(link => link.Fragment == "#" + mail.Token + "." + mail.KeepProof), "Both section links must use the same recipient capability.");
         Assert.IsTrue(links.Select(link => link.Query).Distinct().Count() == 2);
         await RunAsync(fixture, batch, mail.Token!, 30, width, height, "section-" + filter);
         Assert.AreEqual(0, fixture.Data.Sender.Calls);

@@ -8,6 +8,10 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="EpisodeLabels">The exact frozen episode labels.</param>
 public sealed record PublicNoticeEntry(string Title, string Reason, bool Requested, string? RequestContext, string[] EpisodeLabels)
 {
+    /// <summary>The public frozen ordinal, available only with an explicit valid keep proof.</summary>
+    public int? Position { get; init; }
+    /// <summary>Only this recipient's existing request state, without their identity or other people's requests.</summary>
+    public string? KeepStatus { get; init; }
     /// <summary>The captured request relationship, never inferred again from current requests or display text.</summary>
     public RequestRelationship Relationship { get; init; }
 }

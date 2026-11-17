@@ -17,14 +17,15 @@ public static class NoticeEmail
     /// <summary>Creates matching capped HTML-model and text presentations.</summary>
     /// <param name="report">The full report, which is never modified.</param>
     /// <param name="limit">The total limit across both sections, between one and one hundred.</param>
-    /// <param name="fullListUrl">The private full-list link for an overflow report.</param>
+    /// <param name="fullListUrl">The private recipient link for new keep-enabled mail or read-only overflow presentation.</param>
+    /// <param name="keepRequestsEnabled">Whether the URL includes a separately issued keep-write proof.</param>
     /// <returns>The email-only presentation.</returns>
-    public static EmailNotice Create(RecipientReport report, int limit, string? fullListUrl)
+    public static EmailNotice Create(RecipientReport report, int limit, string? fullListUrl, bool keepRequestsEnabled = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, 100);
         var total = report.Requested.Length + report.Other.Length;
-        if (total > limit && (fullListUrl is null || !Uri.TryCreate(fullListUrl, UriKind.Absolute, out var link) ||
+        if ((total > limit || keepRequestsEnabled && total > 0) && (fullListUrl is null || !Uri.TryCreate(fullListUrl, UriKind.Absolute, out var link) ||
             link.Scheme is not ("http" or "https") || link.UserInfo.Length > 0 || link.Query.Length > 0))
         {
             throw new ArgumentException("A valid private full-list URL is required for an overflow email.", nameof(fullListUrl));
@@ -50,10 +51,21 @@ public static class NoticeEmail
         var otherLink = fullListUrl is not null && shown.Other.Length < report.Other.Length ? SectionLink(fullListUrl, "other") : null;
         AppendSection(text, "Related to your requests", shown.Requested, report.Requested.Length, relatedLink);
         AppendSection(text, "Other planned items", shown.Other, report.Other.Length, otherLink);
-        if (total > selected.Length && fullListUrl is not null)
+        if (fullListUrl is not null)
         {
-            text.AppendLine().AppendLine("View all " + total + " planned items: " + fullListUrl)
-                .AppendLine("Anyone with this private link can read the notice until the plan’s waiting deadline or earlier revocation.");
+            if (total > selected.Length)
+            {
+                text.AppendLine().AppendLine("View all " + total + " planned items: " + fullListUrl);
+            }
+            if (keepRequestsEnabled)
+            {
+                text.AppendLine().AppendLine("View your notice and request to keep an item: " + fullListUrl)
+                    .AppendLine("Anyone with this private recipient link can read the notice and request that its items be kept until the original waiting deadline or earlier revocation. Opening it does not submit a request.");
+            }
+            else
+            {
+                text.AppendLine("This private link is read-only.");
+            }
         }
         foreach (var warning in report.Warnings)
         {
@@ -61,6 +73,7 @@ public static class NoticeEmail
         }
         return new EmailNotice(shown, selected.Length, total, fullListUrl, text.ToString(), report.Requested.Length, report.Other.Length)
         {
+            KeepRequestsEnabled = keepRequestsEnabled,
             RelatedListUrl = relatedLink,
             OtherListUrl = otherLink
         };

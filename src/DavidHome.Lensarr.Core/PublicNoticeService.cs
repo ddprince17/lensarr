@@ -17,8 +17,10 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <param name="batch">The captured active notice revision.</param>
     /// <param name="person">The captured canonical recipient.</param>
     /// <param name="report">The full verified entitled report.</param>
+    /// <param name="allowKeepRequests">Explicit new-mail issuance of a separate keep proof; read-only callers remain read-only.</param>
+    /// <param name="applicationUrl">The trusted configured root, required only for explicit keep issuance.</param>
     /// <returns>Atomic queue inputs, including the ephemeral bearer.</returns>
-    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report)
+    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report, bool allowKeepRequests = false, string? applicationUrl = null)
     {
         if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.CancellationRequestedAt is not null ||
             !batch.NoticeRecipientIds.Contains(person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
@@ -29,9 +31,11 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
         }
         var token = NoticeTokens.Create();
         var hash = NoticeTokens.Hash(token)!;
+        var keepProof = allowKeepRequests && report.Requested.Length + report.Other.Length > 0 ? NoticeTokens.Create() : null;
         var grant = new PublicNoticeGrant
         {
             Id = hash,
+            KeepOrigin = keepProof is null ? "" : new Uri(ApplicationRoot(applicationUrl ?? "")).GetLeftPart(UriPartial.Authority),
             BatchId = batch.Id,
             Revision = batch.Revision,
             NoticesStartedAt = batch.NoticesStartedAt.Value,
@@ -60,20 +64,30 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
                 DeletedSourceItemIds = []
             }
         }).ToArray();
-        return new PublicNoticeIssue(grant, items, token);
+        if (keepProof is not null)
+        {
+            grant = grant with { KeepItemProofs = items.Select(NoticeTokens.KeepItemHash).ToArray() };
+            grant = grant with { KeepProofHash = NoticeTokens.KeepHash(grant, keepProof)! };
+        }
+        return new PublicNoticeIssue(grant, items, token, keepProof);
     }
 
     /// <summary>Builds a trusted absolute fragment link without consulting request headers.</summary>
     /// <param name="applicationUrl">The configured public root, including any proxy prefix.</param>
     /// <param name="token">The freshly created opaque bearer.</param>
-    /// <returns>The private read-only link.</returns>
-    public static string Link(string applicationUrl, string token)
+    /// <param name="keepProof">The optional independent new-mail write proof.</param>
+    /// <returns>The private recipient link.</returns>
+    public static string Link(string applicationUrl, string token, string? keepProof = null)
     {
         if (NoticeTokens.Hash(token) is null)
         {
             throw new ArgumentException("The private link could not be prepared.", nameof(token));
         }
-        return ApplicationRoot(applicationUrl) + "/notice/#" + token;
+        if (keepProof is not null && NoticeTokens.KeepHash(NoticeTokens.Hash(token)!, keepProof) is null)
+        {
+            throw new ArgumentException("The keep request link could not be prepared.", nameof(keepProof));
+        }
+        return ApplicationRoot(applicationUrl) + "/notice/#" + token + (keepProof is null ? "" : "." + keepProof);
     }
 
     /// <summary>Validates the configured public root without consulting any request header.</summary>
@@ -81,10 +95,10 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <returns>The normalized trusted root including its path prefix.</returns>
     public static string ApplicationRoot(string applicationUrl)
     {
-        if (!Uri.TryCreate(applicationUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+        if (!Uri.TryCreate(applicationUrl?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
             uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
         {
-            throw new ReportingException("Configure a valid public application URL before emailing a private full-list link.");
+            throw new ReportingException("Configure a valid public application URL that recipients can reach before sending notices. No notice was queued.");
         }
         return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
     }
@@ -121,8 +135,9 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <param name="pageSize">The bounded page size, default ten and maximum fifty.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <param name="filter">The validated frozen-section filter; it never changes the capability’s authority.</param>
+    /// <param name="keepProof">The optional independent memory-only write proof.</param>
     /// <returns>The public-safe page.</returns>
-    public async Task<PublicNoticePage> PageAsync(string token, string? search, string? cursor, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All)
+    public async Task<PublicNoticePage> PageAsync(string token, string? search, string? cursor, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All, string? keepProof = null)
     {
         var hash = NoticeTokens.Hash(token) ?? throw InvalidLink();
         if (pageSize is < 1 or > 50)
@@ -139,7 +154,9 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
         {
             throw new ReportingException("The paging request is invalid. Start again from the first page.");
         }
-        var read = await _queries.PageAsync(hash, normalized, state.After, pageSize, ct, filter).ConfigureAwait(false);
+        var keepAccess = string.IsNullOrEmpty(keepProof) ? null : await _queries.AccessAsync(hash, ct).ConfigureAwait(false);
+        var keepHash = keepAccess is null || keepProof is null ? null : NoticeTokens.KeepHash(keepAccess.Grant, keepProof);
+        var read = await _queries.PageAsync(hash, normalized, state.After, pageSize, ct, filter, keepHash).ConfigureAwait(false);
         if (read is null || !NoticeTokens.Equal(hash, read.Access.Grant.Id) || !NoticeLinkLifetime.Active(read.Access, _clock.GetUtcNow()) || !read.InventoryVerified)
         {
             throw InvalidLink();
@@ -155,10 +172,14 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
             read.Items.Length > 0 ? state.Seen + 1 : 0,
             [.. read.Items.Select(row => new PublicNoticeEntry(row.Item.Title, row.Item.Reason, row.Requested, row.Item.RequestContext, row.Item.EpisodeLabels)
             {
-                Relationship = row.Item.Relationship
+                Relationship = row.Item.Relationship,
+                Position = PublicNoticeKeepService.Authorized(read.Access.Grant, keepProof) ? row.Position : null,
+                KeepStatus = read.KeepStates.GetValueOrDefault(row.Position)
             })], next, read.Access.CapturedDeadline, _clock.GetUtcNow())
         {
-            FilterTotal = read.FilterTotal
+            FilterTotal = read.FilterTotal,
+            KeepRequestsSupported = read.Access.Grant.KeepProofHash.Length == 64,
+            CanRequestKeep = PublicNoticeKeepService.Authorized(read.Access.Grant, keepProof)
         };
     }
 

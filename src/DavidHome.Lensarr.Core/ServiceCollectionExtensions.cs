@@ -16,6 +16,7 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.AddSingleton<NoticeChangeSignal>();
         services.AddScoped<PublicNoticeService>();
+        services.AddScoped<PublicNoticeKeepService>();
         services.AddSingleton<OperationGate>();
         services.AddSingleton<CleanupCoordinator>();
         services.AddSingleton<SyncStatus>();

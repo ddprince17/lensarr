@@ -19,19 +19,19 @@ public sealed class ExceptionDiagnostics(IReportingStore store, ISecretProtector
     private readonly ILogger<ExceptionDiagnostics> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
     /// <inheritdoc />
-    public Exception Sanitize(Exception exception, Connection connection)
+    public Exception Sanitize(Exception exception, Connection connection, params string[] additionalCiphertexts)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(connection);
-        return Capture(exception, [connection.SecretCiphertext, connection.PlexAccountSecretCiphertext]);
+        return Capture(exception, new[] { connection.SecretCiphertext, connection.PlexAccountSecretCiphertext }.Concat(additionalCiphertexts));
     }
 
     /// <inheritdoc />
-    public string SanitizeText(string text, Connection connection)
+    public string SanitizeText(string text, Connection connection, params string[] additionalCiphertexts)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(connection);
-        var (credentials, readable) = ReadCredentials([connection.SecretCiphertext, connection.PlexAccountSecretCiphertext]);
+        var (credentials, readable) = ReadCredentials(new[] { connection.SecretCiphertext, connection.PlexAccountSecretCiphertext }.Concat(additionalCiphertexts));
         return readable ? SyncDiagnosticFormatter.Sanitize(text, credentials, LogDiagnosticFailure)
             : "Details omitted because credentials could not be checked.";
     }

@@ -5,6 +5,17 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Verifies unchanged frozen notice selections without granting cleanup authorization.</summary>
 public static class NoticeRecipientReviewProof
 {
+    /// <summary>Checks that one issued frozen notice still represents the identical original plan selection.</summary>
+    /// <param name="original">The original current canonical plan target, never recomputed or widened.</param>
+    /// <param name="issued">The issued item with stripped private asset keys and opaque asset proof.</param>
+    /// <returns>Whether all selected identities and the complete captured asset set match.</returns>
+    public static bool MatchesIssued(CleanupTarget original, CleanupTarget issued) => original.Status == TargetStatus.Pending &&
+        original.ItemKey == issued.ItemKey && original.ParentTitleKey == issued.ParentTitleKey && original.ScopeKind == issued.ScopeKind &&
+        original.SeasonNumber == issued.SeasonNumber && original.EpisodeNumber == issued.EpisodeNumber && original.Fingerprint == issued.Fingerprint &&
+        original.SourceItemIds.SequenceEqual(issued.SourceItemIds) && original.LibraryIds.SequenceEqual(issued.LibraryIds) &&
+        original.EpisodeSourceItemIds.SequenceEqual(issued.EpisodeSourceItemIds) && original.AssetKeys.Length > 0 &&
+        issued.NoticeAssetFingerprint.Length == 64 && NoticeTokens.Equal(NoticeAssetImpact.Fingerprint(original.AssetKeys), issued.NoticeAssetFingerprint);
+
     /// <summary>Checks selected source membership, canonical aliases and physical inventory for every frozen target.</summary>
     /// <param name="batch">The unchanged captured plan.</param>
     /// <param name="snapshot">Current inventory limited to that plan.</param>

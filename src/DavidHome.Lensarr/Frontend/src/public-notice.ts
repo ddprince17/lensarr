@@ -2,6 +2,7 @@ import './public-notice.css';
 
 import type { NoticeItemFilter } from './models/notice-item-filter';
 import type { RequestRelationship } from './models/request-relationship';
+import type { NoticeEntry } from './models/notice-entry';
 import type { NoticePage } from './models/notice-page';
 
 function element<T extends HTMLElement>(selector: string): T {
@@ -22,8 +23,26 @@ const pagination = element<HTMLElement>('#notice-pagination');
 const previous = element<HTMLButtonElement>('#notice-previous');
 const next = element<HTMLButtonElement>('#notice-next');
 const retry = element<HTMLButtonElement>('#notice-retry');
+const keepDialog = element<HTMLDialogElement>('#notice-keep-dialog');
+const keepForm = element<HTMLFormElement>('#notice-keep-form');
+const keepTitle = element<HTMLParagraphElement>('#notice-keep-title');
+const keepReason = element<HTMLTextAreaElement>('#notice-keep-reason');
+const keepError = element<HTMLParagraphElement>('#notice-keep-error');
+const keepCancel = element<HTMLButtonElement>('#notice-keep-cancel');
+const keepSubmit = element<HTMLButtonElement>('#notice-keep-submit');
+const keepHelp = element<HTMLParagraphElement>('#notice-keep-help');
+const keepFeedback = element<HTMLParagraphElement>('#notice-keep-feedback');
+let keepItem: NoticeEntry | null = null;
+let keepTrigger: HTMLElement | null = null;
+let keepRequest: AbortController | undefined;
+let keepBusy = false;
 const storageKey = 'lensarr.private-notice:' + location.pathname;
-const fragment = location.hash.slice(1);
+const fragmentParts = location.hash.slice(1).split('.');
+const fragment = fragmentParts[0] ?? '';
+let keepProof =
+  fragmentParts.length === 2 && /^[A-Za-z0-9_-]{43}$/.test(fragmentParts[1] ?? '')
+    ? fragmentParts[1]!
+    : '';
 const filterHint = new URLSearchParams(location.search).get('filter');
 const filterStorageKey = storageKey + '.filter';
 const isFilter = (value: string): value is NoticeItemFilter =>
@@ -61,7 +80,20 @@ let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let invalid = false;
 
+function clearKeepForm(): void {
+  keepRequest?.abort();
+  if (keepDialog.open) keepDialog.close();
+  keepItem = null;
+  keepTitle.textContent = '';
+  keepReason.value = '';
+  keepError.textContent = '';
+  keepBusy = false;
+  keepSubmit.disabled = false;
+  keepCancel.disabled = false;
+}
 function clearContent(): void {
+  clearKeepForm();
+  keepHelp.textContent = '';
   list.replaceChildren();
   table.hidden = true;
   plan.textContent = '';
@@ -72,6 +104,7 @@ function clearContent(): void {
   next.disabled = true;
 }
 function unavailable(): void {
+  keepFeedback.textContent = '';
   generation++;
   pageRequest?.abort();
   clearContent();
@@ -79,6 +112,7 @@ function unavailable(): void {
   retry.hidden = false;
 }
 function revoke(): void {
+  keepFeedback.textContent = '';
   invalid = true;
   generation++;
   pageRequest?.abort();
@@ -91,6 +125,7 @@ function revoke(): void {
   retry.hidden = true;
   status.textContent = 'This private notice link is invalid or has expired.';
   token = '';
+  keepProof = '';
   try {
     sessionStorage.removeItem(storageKey);
     sessionStorage.removeItem(filterStorageKey);
@@ -111,6 +146,11 @@ function render(page: NoticePage, elapsed: number): void {
   status.textContent = page.items.length
     ? `Showing ${page.start}–${page.start + page.items.length - 1} of ${page.matches} matching planned items.`
     : 'No planned items match this filter and search.';
+  keepHelp.textContent = page.canRequestKeep
+    ? 'Choose an item and explain why you would like it kept. Requests wait for an administrator’s decision.'
+    : page.keepRequestsSupported
+      ? 'This tab can read your notice. To request an item be kept, reopen the original link in your notice email; its separate request proof is not saved in browser storage.'
+      : 'This older notice link is read-only. Linked application users can request an item be kept from Reports; this email link cannot submit a request.';
   for (const item of page.items) {
     const row = document.createElement('tr');
     const details = document.createElement('td');
@@ -143,6 +183,35 @@ function render(page: NoticePage, elapsed: number): void {
         episodes.append(episode);
       }
       details.append(episodes);
+    }
+    if (item.keepStatus) {
+      const current = document.createElement('p');
+      current.className = 'notice-keep-state';
+      current.textContent =
+        item.keepStatus === 'pending'
+          ? 'Your keep request is pending administrator review.'
+          : item.keepStatus === 'accepted'
+            ? 'Your keep request was accepted.'
+            : item.keepStatus === 'declined'
+              ? 'Your keep request was declined.'
+              : 'Your existing request needs administrator review.';
+      details.append(current);
+    } else if (page.canRequestKeep && item.position !== null) {
+      const request = document.createElement('button');
+      request.type = 'button';
+      request.textContent = 'Request to keep';
+      request.className = 'notice-keep-button';
+      request.addEventListener('click', () => {
+        keepItem = item;
+        keepTrigger = request;
+        keepTitle.textContent =
+          item.title + (item.episodeLabels.length ? ' · ' + item.episodeLabels.join(', ') : '');
+        keepReason.value = '';
+        keepError.textContent = '';
+        keepDialog.showModal();
+        keepReason.focus();
+      });
+      details.append(request);
     }
     row.append(details, relationship);
     list.append(row);
@@ -181,7 +250,10 @@ async function loadPage(cursor: string | null): Promise<void> {
   if (cursor) url.searchParams.set('cursor', cursor);
   try {
     const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(keepProof ? { 'X-Notice-Keep-Proof': keepProof } : {}),
+      },
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
@@ -212,7 +284,9 @@ async function watch(): Promise<void> {
   watchRequest = controller;
   try {
     const response = await fetch(new URL('watch', location.href), {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
@@ -251,6 +325,116 @@ async function watch(): Promise<void> {
     if (watchRequest === controller) watchRequest = undefined;
   }
 }
+keepDialog.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const controls = [
+    ...keepDialog.querySelectorAll<HTMLElement>('textarea:not(:disabled), button:not(:disabled)'),
+  ];
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last?.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first?.focus();
+  }
+});
+keepCancel.addEventListener('click', () => {
+  if (keepBusy) return;
+  clearKeepForm();
+  keepTrigger?.focus();
+});
+keepDialog.addEventListener('cancel', (event) => {
+  if (keepBusy) {
+    event.preventDefault();
+    return;
+  }
+  clearKeepForm();
+  keepTrigger?.focus();
+});
+keepForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (keepBusy || invalid || !keepProof || keepItem?.position === null || !keepItem) return;
+  const position = keepItem.position;
+  const version = generation;
+  keepBusy = true;
+  keepSubmit.disabled = true;
+  keepCancel.disabled = true;
+  keepError.textContent = '';
+  keepRequest = new AbortController();
+  void (async () => {
+    try {
+      const response = await fetch(new URL('keep-requests', location.href), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Notice-Keep-Proof': keepProof,
+          'Content-Type': 'application/json',
+        },
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: keepRequest!.signal,
+        body: JSON.stringify({ position, reason: keepReason.value }),
+      });
+      if (version !== generation || invalid || document.hidden) return;
+      if (response.status === 404) {
+        revoke();
+        return;
+      }
+      if (!response.ok) {
+        const error = (await response
+          .json()
+          .catch(() => ({ error: 'The request could not be submitted. Try again.' }))) as {
+          error?: string;
+        };
+        keepError.textContent = error.error ?? 'The request could not be submitted. Try again.';
+        keepError.tabIndex = -1;
+        keepError.focus();
+        return;
+      }
+      const result = (await response.json()) as { status: string; alreadySubmitted: boolean };
+      keepFeedback.textContent =
+        result.status === 'pending'
+          ? 'Your keep request is pending administrator review. The notice deadline was not changed.'
+          : `Your existing keep request is ${result.status}. It was not reset.`;
+      clearKeepForm();
+      await loadPage(currentCursor);
+      keepFeedback.focus();
+    } catch (error) {
+      if (
+        !(error instanceof DOMException && error.name === 'AbortError') &&
+        version === generation &&
+        !invalid
+      ) {
+        keepError.textContent =
+          'The request could not be confirmed. Try again; repeating a submission cannot create another request.';
+      }
+    } finally {
+      keepBusy = false;
+      keepSubmit.disabled = false;
+      keepCancel.disabled = false;
+    }
+  })();
+});
+window.addEventListener('hashchange', () => {
+  const parts = location.hash.slice(1).split('.');
+  history.replaceState(null, '', location.pathname);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(parts[0] ?? '')) return;
+  pageRequest?.abort();
+  watchRequest?.abort();
+  token = parts[0]!;
+  keepProof = parts.length === 2 && /^[A-Za-z0-9_-]{43}$/.test(parts[1] ?? '') ? parts[1]! : '';
+  invalid = false;
+  try {
+    sessionStorage.setItem(storageKey, token);
+  } catch {
+    console.warn('Private notice tab storage is unavailable; reopen the email link after reload.');
+  }
+  previousCursors = [];
+  void loadPage(null).then(watch);
+});
 filter.addEventListener('change', () => {
   if (!isFilter(filter.value)) return;
   submittedFilter = filter.value;
@@ -289,6 +473,7 @@ window.addEventListener('pageshow', (event) => {
   }
 });
 window.addEventListener('pagehide', () => {
+  keepProof = '';
   pageRequest?.abort();
   watchRequest?.abort();
   clearContent();

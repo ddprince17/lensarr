@@ -19,6 +19,48 @@ public static class NoticeTokens
     public static string? Hash(string token) => token.Length == 43 && token.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
         ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))) : null;
 
+    /// <summary>Hashes a separate keep-write proof with its exact parent read capability and purpose.</summary>
+    /// <param name="grantId">The parent read bearer hash.</param>
+    /// <param name="proof">The independent untrusted write proof.</param>
+    /// <returns>A purpose-bound hash, or null for malformed input.</returns>
+    public static string? KeepHash(string grantId, string proof) => grantId.Length == 64 && grantId.All(Uri.IsHexDigit) && Hash(proof) is not null
+        ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("lensarr.notice.keep.v1\0" + grantId + "\0" + proof))) : null;
+
+    /// <summary>Binds an independent write proof to the immutable recipient, notice revision and complete frozen item set.</summary>
+    /// <param name="grant">The issued read grant and new keep scope.</param>
+    /// <param name="proof">The independent untrusted write proof.</param>
+    /// <returns>The purpose-bound hash, or null for invalid or legacy scope.</returns>
+    public static string? KeepHash(PublicNoticeGrant grant, string proof) => Hash(proof) is not null && grant.KeepItemProofs.Length == grant.TotalItems &&
+        grant.TotalItems > 0 && grant.KeepItemProofs.All(value => value.Length == 64 && value.All(Uri.IsHexDigit))
+        ? CleanupActions.Hash(new
+        {
+            Domain = "lensarr.notice.keep-authority.v1",
+            grant.Id,
+            grant.PersonId,
+            grant.BatchId,
+            grant.Revision,
+            grant.NoticesStartedAt,
+            grant.NoticeDays,
+            grant.PreferenceFingerprint,
+            grant.TotalItems,
+            grant.KeepOrigin,
+            grant.KeepItemProofs,
+            Proof = proof
+        }) : null;
+
+    /// <summary>Fingerprints one exact issued item including its ordinal, content, scope and opaque physical proof.</summary>
+    /// <param name="item">The immutable private notice entry.</param>
+    /// <returns>The domain-separated frozen fingerprint.</returns>
+    public static string KeepItemHash(PublicNoticeItem item) => CleanupActions.Hash(new
+    {
+        Domain = "lensarr.notice.keep-item.v1",
+        item.GrantId,
+        item.Position,
+        item.Requested,
+        item.Item,
+        item.Target
+    });
+
     /// <summary>Compares fixed-size fingerprints without value-dependent comparisons.</summary>
     /// <param name="first">The expected fingerprint.</param>
     /// <param name="second">The current fingerprint.</param>

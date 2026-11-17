@@ -30,7 +30,7 @@ export class KeepRequestsTable extends LightDomElement {
     if (!this.requests.length)
       return html`<section class="card">
         ${this.listing ? html`<listing-search label="Search keep requests" .listing=${this.listing} .revision=${this.revision}></listing-search>` : nothing}
-        ${this.listing ? listingEmpty(this.listing, 'No keep requests', 'People can request that a title be kept from their removal notice.', 'shield') : empty('No keep requests', 'People can request that a title be kept from their removal notice.', 'shield')}
+        ${this.listing ? listingEmpty(this.listing, 'No keep requests', 'Requests appear here after submission. New notice emails provide a private request link when a public application URL is configured. Previously prepared emails are unchanged; linked application users can also use Reports.', 'shield') : empty('No keep requests', 'Requests appear here after submission. New notice emails provide a private request link when a public application URL is configured. Previously prepared emails are unchanged; linked application users can also use Reports.', 'shield')}
         ${this.listing ? html`<listing-pagination label="Requests" .listing=${this.listing} .revision=${this.revision}></listing-pagination>` : nothing}
       </section>`;
     return html`<section class="card">

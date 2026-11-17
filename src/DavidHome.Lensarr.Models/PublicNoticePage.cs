@@ -11,6 +11,10 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="NextCursor">Protected continuation state, or null at the end.</param>
 public sealed record PublicNoticePage(string PlanName, int Total, int Matches, int Start, PublicNoticeEntry[] Items, string? NextCursor, DateTimeOffset? ExpiresAt, DateTimeOffset ServerTime)
 {
+    /// <summary>Whether the newly issued notice supports a separately authorized keep request.</summary>
+    public bool KeepRequestsSupported { get; init; }
+    /// <summary>Whether the current request supplied that independent write proof.</summary>
+    public bool CanRequestKeep { get; init; }
     /// <summary>The exact section-filter count before applying the global search or pagination.</summary>
     public int FilterTotal { get; init; }
 }

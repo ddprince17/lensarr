@@ -7,7 +7,7 @@ namespace DavidHome.Lensarr.Tests;
 internal sealed class FakeExceptionDiagnostics : IExceptionDiagnostics
 {
     internal static FakeExceptionDiagnostics Instance { get; } = new();
-    public Exception Sanitize(Exception exception, Connection connection) => exception;
-    public string SanitizeText(string text, Connection connection) => text;
+    public Exception Sanitize(Exception exception, Connection connection, params string[] additionalCiphertexts) => exception;
+    public string SanitizeText(string text, Connection connection, params string[] additionalCiphertexts) => text;
     public Task<Exception> SanitizeAsync(Exception exception, CancellationToken ct = default) => Task.FromResult(exception);
 }

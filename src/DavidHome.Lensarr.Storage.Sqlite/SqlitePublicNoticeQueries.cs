@@ -29,7 +29,46 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
     }
 
     /// <inheritdoc />
-    public async Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All)
+    public async Task<PublicNoticeKeepItem?> KeepItemAsync(string grantId, int position, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var access = await AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);
+        if (access is null || position < 0 || position >= access.Grant.TotalItems)
+        {
+            return null;
+        }
+        var id = grantId + ":" + position.ToString("D10", CultureInfo.InvariantCulture);
+        var frozen = (await ReportingDb.ReadAsync<PublicNoticeItem>(connection, transaction,
+            "SELECT json FROM documents WHERE type='PublicNoticeItem' AND id=$id", ct, ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
+        var plan = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
+            "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", access.Grant.BatchId)).ConfigureAwait(false)).SingleOrDefault();
+        if (frozen is null || frozen.GrantId != grantId || frozen.Position != position || plan is null)
+        {
+            return null;
+        }
+        if (access.Grant.KeepItemProofs.Length != access.Grant.TotalItems ||
+            !NoticeTokens.Equal(access.Grant.KeepItemProofs[position], NoticeTokens.KeepItemHash(frozen)))
+        {
+            return new(access, frozen, false);
+        }
+        var original = plan.Targets.SingleOrDefault(target => target.ItemKey == frozen.Item.ItemKey);
+        if (original is null || !NoticeRecipientReviewProof.MatchesIssued(original, frozen.Target))
+        {
+            return new(access, frozen, false);
+        }
+        var batch = plan with { Targets = [original] };
+        var inventory = await ReportingReports.InventoryAsync(connection, transaction, batch, ct, true).ConfigureAwait(false);
+        var report = ReportService.Build(batch, access.Person, inventory);
+        var current = report.Requested.Concat(report.Other).SingleOrDefault(item => item.ItemKey == frozen.Item.ItemKey);
+        return new(access, frozen, NoticeRecipientReviewProof.Matches(batch, inventory) && !report.IdentityVerificationFailed &&
+            current is not null && frozen.Item.AuthorizedLibraryIds.Intersect(current.AuthorizedLibraryIds, StringComparer.Ordinal).Any());
+    }
+
+    /// <inheritdoc />
+    public async Task<PublicNoticeRead?> PageAsync(string grantId, string search, int after, int pageSize, CancellationToken ct, NoticeItemFilter filter = NoticeItemFilter.All, string? keepProofHash = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, 50);
@@ -75,6 +114,18 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
             ("$grant", grantId), ("$after", after), ("$limit", pageSize + 1), ("$match", match)).ConfigureAwait(false);
         var hasMore = rows.Length > pageSize;
         rows = [.. rows.Take(pageSize)];
+        var keepStates = new Dictionary<int, string>();
+        if (keepProofHash is not null && access.Grant.KeepProofHash.Length == 64 && NoticeTokens.Equal(access.Grant.KeepProofHash, keepProofHash))
+        {
+            var ids = rows.ToDictionary(row => Identity.For(access.Grant.BatchId, row.Item.ItemKey, access.Grant.PersonId), row => row.Position);
+            var keeps = await ReportingDb.ReadAsync<KeepRequest>(connection, transaction,
+                "SELECT json FROM documents WHERE type='KeepRequest' AND id IN (SELECT value FROM json_each($ids))", ct,
+                ("$ids", JsonSerializer.Serialize(ids.Keys))).ConfigureAwait(false);
+            foreach (var keep in keeps)
+            {
+                keepStates[ids[keep.Id]] = keep.Status is "pending" or "accepted" or "declined" ? keep.Status : "reviewRequired";
+            }
+        }
         var batch = new CleanupBatch { Targets = [.. rows.Select(row => row.Target)] };
         var inventory = await ReportingReports.InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
         var unverified = ReportService.UnverifiedIdentities(batch, inventory);
@@ -84,7 +135,8 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
             currentItems.TryGetValue(row.Item.ItemKey, out var current) && (row.Target.NoticeAssetFingerprint.Length == 0 ||
                 row.Item.AuthorizedLibraryIds.Intersect(current.AuthorizedLibraryIds, StringComparer.Ordinal).Any())))
         {
-            FilterTotal = filterTotal
+            FilterTotal = filterTotal,
+            KeepStates = keepStates
         };
     }
 

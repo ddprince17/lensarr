@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 
 namespace DavidHome.Lensarr.Security;
 
-/// <summary>Provides no ambient identity on public notice routes; only the explicit read-only capability is used.</summary>
+/// <summary>Provides no ambient identity on public notice routes; services verify explicit read and separately scoped write proofs.</summary>
 /// <param name="options">Framework scheme options.</param>
 /// <param name="logger">Framework authentication diagnostics.</param>
 /// <param name="encoder">Framework URL encoding.</param>

@@ -10,7 +10,8 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace DavidHome.Lensarr.Controllers;
 
-/// <summary>Exposes only bearer-bound read-only notice content, without identity cookies or mutation authority.</summary>
+/// <summary>Exposes isolated notice reads and separately proof-authorized pending keep requests without ambient identity cookies.</summary>
+/// <param name="keeps">Separately scoped explicit pending keep requests.</param>
 /// <param name="notices">Canonical capability authorization and bounded item reads.</param>
 /// <param name="changes">Local commit wakeups, used only to improve revocation feedback.</param>
 /// <param name="clock">The authoritative deadline clock.</param>
@@ -20,7 +21,7 @@ namespace DavidHome.Lensarr.Controllers;
 [ApiVersionNeutral]
 [AllowAnonymous]
 [Route("notice")]
-public sealed class PublicNoticesController(PublicNoticeService notices, NoticeChangeSignal changes, TimeProvider clock,
+public sealed class PublicNoticesController(PublicNoticeService notices, PublicNoticeKeepService keeps, NoticeChangeSignal changes, TimeProvider clock,
     IWebHostEnvironment environment, ILogger<PublicNoticesController> logger) : ControllerBase
 {
     /// <summary>Returns the separate public shell; no link is created or validated by this shell request.</summary>
@@ -48,7 +49,7 @@ public sealed class PublicNoticesController(PublicNoticeService notices, NoticeC
     public async Task<IActionResult> Items([FromQuery] string? search, [FromQuery] string? cursor, [FromQuery] int pageSize = 10, CancellationToken ct = default, [FromQuery] string? filter = null)
     {
         var started = Stopwatch.GetTimestamp();
-        var page = await notices.PageAsync(Bearer(), search, cursor, pageSize, ct, NoticeFilters.Parse(filter));
+        var page = await notices.PageAsync(Bearer(), search, cursor, pageSize, ct, NoticeFilters.Parse(filter), KeepProof());
         var read = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         var json = JsonSerializer.SerializeToUtf8Bytes(page, ModelJson.Options);
@@ -104,6 +105,44 @@ public sealed class PublicNoticesController(PublicNoticeService notices, NoticeC
             logger.LogDebug(ExceptionDiagnostics.WithoutMessages(exception), "Public notice watch closed. Trace {TraceId}.", HttpContext.TraceIdentifier);
         }
         return new EmptyResult();
+    }
+
+    /// <summary>Reads only this scoped recipient's existing request; this GET never creates one.</summary>
+    [HttpGet("keep-requests/{position:int}")]
+    public async Task<IActionResult> KeepState(int position, CancellationToken ct) =>
+        Ok(await keeps.StateAsync(Bearer(), KeepProof(), position, ct));
+
+    /// <summary>Creates one explicitly confirmed pending request with a separate purpose-bound proof.</summary>
+    [HttpPost("keep-requests")]
+    [Consumes("application/json")]
+    [RequestSizeLimit(8192)]
+    [EnableRateLimiting("notice-keep")]
+    public async Task<IActionResult> RequestKeep([FromBody] DavidHome.Lensarr.Api.PublicKeepInput input, CancellationToken ct)
+    {
+        var origin = Request.Headers.Origin;
+        var site = Request.Headers["Sec-Fetch-Site"];
+        if (origin.Count != 1 || !Uri.TryCreate(origin[0], UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0 ||
+            uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.Fragment.Length > 0 ||
+            site.Count > 1 || site.Count == 1 && site[0] != "same-origin")
+        {
+            throw new ReportingException("Open the original private notice link and submit your request from that page.", 403);
+        }
+        var access = await notices.AccessAsync(Bearer(), ct);
+        if (access is null || access.Grant.KeepProofHash.Length != 64)
+        {
+            throw new ReportingException("This keep-request link is invalid, unavailable or has expired.", 404);
+        }
+        if (!string.Equals(uri.GetLeftPart(UriPartial.Authority), access.Grant.KeepOrigin, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ReportingException("Open the original private notice link and submit your request from that page.", 403);
+        }
+        return Ok(await keeps.CreateAsync(Bearer(), KeepProof(), input.Position, input.Reason, ct));
+    }
+
+    private string KeepProof()
+    {
+        var values = Request.Headers["X-Notice-Keep-Proof"];
+        return values.Count == 1 && values[0] is { Length: 43 } proof ? proof : "";
     }
 
     private string Bearer()

@@ -36,11 +36,16 @@
         <p><a href="@email.FullListUrl">View all @email.Total planned items</a></p>
         <p>Anyone with this private link can read the notice until the plan’s waiting deadline or earlier revocation.</p>
     }
+    @if (Model.Email is { FullListUrl: not null, KeepRequestsEnabled: true } recipientEmail)
+    {
+        <p><a href="@recipientEmail.FullListUrl">View your notice and request to keep an item</a></p>
+        <p>This private recipient link allows its holder to read the notice and request that its items be kept until the original waiting deadline or earlier revocation. Opening it does not submit a request.</p>
+    }
     @foreach (var warning in Model.Report.Warnings)
     {
         <p>@warning</p>
     }
-    @if (Model.KeepRequestUrl is not null)
+    @if (Model.KeepRequestUrl is not null && Model.Email is not { KeepRequestsEnabled: true })
     {
         <p><a href="@Model.KeepRequestUrl">Sign in to request that an item be kept</a>.</p>
     }

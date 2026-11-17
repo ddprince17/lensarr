@@ -1,8 +1,14 @@
 namespace DavidHome.Lensarr.Models;
 
-/// <summary>A read-only capability whose identifier is the SHA-256 hash of a random bearer.</summary>
+/// <summary>A hash-addressed read capability; only newly issued mail may add an independent purpose-bound keep proof.</summary>
 public sealed record PublicNoticeGrant : Entity
 {
+    /// <summary>Purpose-bound hash of an independent keep-write proof; empty keeps legacy links read-only.</summary>
+    public string KeepProofHash { get; init; } = "";
+    /// <summary>The trusted configured origin captured only when issuing a new keep capability.</summary>
+    public string KeepOrigin { get; init; } = "";
+    /// <summary>Ordered purpose-bound fingerprints of the exact issued content and selected target for keep writes.</summary>
+    public string[] KeepItemProofs { get; init; } = [];
     /// <summary>The captured cleanup plan.</summary>
     public string BatchId { get; init; } = "";
     /// <summary>The captured notice revision.</summary>
