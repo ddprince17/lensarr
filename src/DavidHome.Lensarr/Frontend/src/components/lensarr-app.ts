@@ -264,6 +264,8 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           await this.preservation.load();
           break;
         case 'reports':
+          await import('../pages/reports-page');
+          if (epoch !== this.epoch) break;
           await this.reports.load();
           break;
         case 'settings':

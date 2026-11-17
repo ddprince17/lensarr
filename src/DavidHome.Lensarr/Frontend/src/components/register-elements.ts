@@ -10,7 +10,6 @@ import '../pages/auth-page';
 import '../pages/dashboard-page';
 import '../pages/people-page';
 import '../pages/preservation-page';
-import '../pages/reports-page';
 import '../pages/settings-page';
 import './ai-settings-panel';
 import './ai-model-picker';
