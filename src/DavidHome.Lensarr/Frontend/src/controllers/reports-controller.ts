@@ -118,24 +118,54 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.keepListing.cancel();
     this.reportListing.cancel();
   }
+  get hasActivePlanSelection(): boolean {
+    return (
+      this.state.selectedBatchVerified &&
+      this.state.batches.some((batch) => batch.id === this.state.selectedBatch)
+    );
+  }
+  get hasConfirmedNoActivePlans(): boolean {
+    return (
+      this.workspace.admin &&
+      this.batchSelectionInitialized &&
+      !this.batchListing.state.loading &&
+      !this.batchListing.state.error &&
+      !this.state.batches.length &&
+      !this.state.selectedBatch
+    );
+  }
   async load() {
     if (this.workspace.admin) {
-      await Promise.all([
-        this.loadBatchOptions(),
-        this.deliveryListing.load(),
-        this.keepListing.load(),
-        api<CleanupSummary>('/cleanup/summary').then((summary) => {
-          this.state.smtpConfigured = summary.smtpConfigured;
-        }),
-      ]);
-      await this.loadReports();
-    } else await Promise.all([this.loadReports(), this.keepListing.load()]);
+      await this.loadBatchOptions();
+      if (this.hasActivePlanSelection) {
+        await this.loadSelectedPlanData();
+      }
+    } else {
+      await Promise.all([this.loadReports(), this.keepListing.load()]);
+    }
+  }
+  private async loadSelectedPlanData(): Promise<void> {
+    if (!this.hasActivePlanSelection) {
+      return;
+    }
+    await Promise.all([
+      this.loadReports(),
+      this.deliveryListing.load(),
+      this.keepListing.load(),
+      api<CleanupSummary>('/cleanup/summary').then((summary) => {
+        this.state.smtpConfigured = summary.smtpConfigured;
+      }),
+    ]);
   }
   async refreshActiveBatches(): Promise<void> {
     if (!this.workspace.admin || this.batchListing.state.loading) {
       return;
     }
+    const previousSelection = this.state.selectedBatch;
     await this.loadBatchOptions();
+    if (this.hasActivePlanSelection && this.state.selectedBatch !== previousSelection) {
+      await this.loadSelectedPlanData();
+    }
   }
   private async loadBatchOptions(): Promise<void> {
     const epoch = ++this.batchLoadEpoch;
@@ -155,10 +185,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     }
     if (this.batchListing.state.error) {
       this.state.batches = [];
-      if (this.state.selectedBatch) {
-        this.clearBatchSelection('Could not verify this plan is active.');
-        await this.loadReports();
-      }
+      this.clearBatchSelection('');
       return;
     }
     this.state.batches = this.batchLoadItems.filter(
@@ -173,6 +200,9 @@ export class ReportsController extends FeatureController<ReportsState> {
           this.setSelectedBatch(first);
         }
       }
+      if (!this.hasActivePlanSelection) {
+        this.clearActivePlanData();
+      }
       return;
     }
     const selected = this.state.batches.find((batch) => batch.id === this.state.selectedBatch);
@@ -183,8 +213,14 @@ export class ReportsController extends FeatureController<ReportsState> {
       this.state.batchSelectionNotice = '';
       return;
     }
-    this.clearBatchSelection('This plan is no longer active.');
-    await this.loadReports();
+    const replacement =
+      this.state.batches.find((batch) => batch.status === 'notices') ?? this.state.batches[0];
+    if (replacement) {
+      this.setSelectedBatch(replacement);
+      this.clearActivePlanData();
+      return;
+    }
+    this.clearBatchSelection('');
   }
   async loadReports() {
     if (this.workspace.admin) {
@@ -198,8 +234,10 @@ export class ReportsController extends FeatureController<ReportsState> {
     if (search) {
       parameters.set('search', search);
     }
-    if (this.workspace.admin && !this.state.selectedBatch) {
+    if (this.workspace.admin && !this.hasActivePlanSelection) {
       this.state.reports = [];
+      this.clearReportResults();
+      return;
     }
     await this.reportListing.load(parameters, 1);
   }
@@ -208,25 +246,31 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.batchSelectionInitialized = true;
     if (!id) {
       this.clearBatchSelection('');
-      void this.loadReports();
       return;
     }
     if (status === 'cancelled' || status === 'completed') {
-      this.clearBatchSelection('This plan is no longer active.');
-      void this.loadReports();
+      const replacement =
+        this.state.batches.find((batch) => batch.status === 'notices') ?? this.state.batches[0];
+      if (replacement) {
+        this.setSelectedBatch(replacement);
+        this.clearActivePlanData();
+        void this.loadSelectedPlanData();
+      } else {
+        this.clearBatchSelection('');
+      }
       return;
     }
     const selected = this.state.batches.find((batch) => batch.id === id);
-    this.state.selectedBatch = id;
-    this.state.selectedBatchVerified = selected !== undefined;
-    this.state.selectedBatchName =
-      name ?? selected?.name ?? (this.state.selectedBatchName || 'Selected plan');
-    this.state.selectedBatchStatus = status ?? selected?.status ?? '';
-    this.state.batchSelectionNotice = '';
-    this.clearReportResults();
-    if (selected) {
-      void this.loadReports();
+    if (!selected) {
+      this.clearBatchSelection('Select an active plan to preview its recipients.');
+      return;
     }
+    this.setSelectedBatch(selected);
+    this.state.selectedBatchName = name ?? selected.name;
+    this.state.selectedBatchStatus = status ?? selected.status;
+    this.state.batchSelectionNotice = '';
+    this.clearActivePlanData();
+    void this.loadSelectedPlanData();
   }
   private setSelectedBatch(batch: Batch): void {
     this.state.selectedBatch = batch.id;
@@ -241,6 +285,17 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.state.selectedBatchName = '';
     this.state.selectedBatchStatus = '';
     this.state.batchSelectionNotice = message;
+    this.clearActivePlanData();
+  }
+  private clearActivePlanData(): void {
+    this.deliveryListing.reset();
+    this.deliveryListing.state.error = '';
+    this.keepListing.reset();
+    this.keepListing.state.error = '';
+    this.state.deliveries = [];
+    this.state.keepRequests = [];
+    this.state.queueSummary = null;
+    this.state.recipientReview = null;
     this.clearReportResults();
   }
   private clearReportResults(): void {

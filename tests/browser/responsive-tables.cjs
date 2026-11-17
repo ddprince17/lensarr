@@ -161,7 +161,30 @@ module.exports = async function verifyResponsiveTables(page, artifactPath) {
     await page.goto(origin + '/#settings');
     await page.getByRole('button', { name: 'Access & accounts', exact: true }).click(); await desktopWidths(table('Local accounts'));
     await page.getByRole('button', { name: 'Activity log', exact: true }).click(); await desktopWidths(table('Workspace activity'));
-    await page.goto(origin + '/#reports'); await desktopWidths(table('Email acceptance')); await fits(table('Keep requests'));
+    // History tables require a currently selected active plan.
+    const activePlan = cancelSafeRoute(route => route.fulfill({ json: cursorPage([{
+      id: 'layout-batch', name: 'Responsive table plan', status: 'notices',
+      createdAt: at, targets: [], noticeDays: 7, noticeRecipientIds: ['layout-person'],
+      requireNotices: true,
+    }], route) }));
+    const preview = cancelSafeRoute(route => route.fulfill({ json: cursorPage([{
+      report: {
+        batchId: 'layout-batch', batchName: 'Responsive table plan', batchRevision: 1,
+        personId: 'layout-person', name, email: 'layout@example.test', deleteAfter: null,
+        noticeDays: 7, requested: [], other: [], warnings: [],
+      },
+      artwork: {},
+    }], route) }));
+    for (const [pattern, handler] of [
+      ['**/api/v1/cleanup/batches?activity=active*', activePlan],
+      ['**/api/v1/reports/layout-batch/preview?*', preview],
+    ]) {
+      routes.push([pattern, handler]);
+      await page.route(pattern, handler);
+    }
+    await page.goto(origin + '/#reports');
+    await expect(page.getByLabel('Report batch', { exact: true })).toHaveValue('layout-batch');
+    await desktopWidths(table('Email acceptance')); await fits(table('Keep requests'));
 
     await page.goto(origin + '/#library');
     await page.setViewportSize({ width: 390, height: 844 });
