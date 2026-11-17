@@ -1,7 +1,19 @@
+const fs = require('fs');
+const path = require('path');
 const { expect } = require('../../src/DavidHome.Lensarr/Frontend/node_modules/@playwright/test');
 
 module.exports = async function verifyReportsRecipientUi(page) {
   const origin = new URL(page.url()).origin;
+  const gate = async (name, promise) => {
+    let timeout;
+    try {
+      await Promise.race([promise, new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Pending route gate: ' + name)), 5000);
+      })]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
   const statuses = ['notices', 'draft', 'waiting', 'ready', 'queued', 'executing'];
   const terminalBefore = Array.from({ length: 140 }, (_, index) => ({
     id: `terminal-before-${index}`,
@@ -22,9 +34,16 @@ module.exports = async function verifyReportsRecipientUi(page) {
   let availablePlans = activePlans;
   const activeQueries = [];
   const previewQueries = [];
-  const heldSearch = { term: '', entered: null, release: null, request: null };
+  const auxiliaryQueries = [];
+  const heldSearch = { batchId: 'plan-100', term: '', entered: null, release: null, request: null };
   const timing = {};
   const errors = [];
+  let holdInitialActiveRead = true;
+  let releaseInitialActiveRead;
+  let markInitialActiveReadStarted;
+  const initialActiveRead = new Promise(resolve => { releaseInitialActiveRead = resolve; });
+  const initialActiveReadStarted = new Promise(resolve => { markInitialActiveReadStarted = resolve; });
+  let failNextActiveRead = false;
   page.on('pageerror', error => errors.push(error.message));
 
   await page.route('**/api/v1/cleanup/batches?*', async route => {
@@ -34,6 +53,16 @@ module.exports = async function verifyReportsRecipientUi(page) {
       return;
     }
     activeQueries.push(url.toString());
+    if (holdInitialActiveRead) {
+      holdInitialActiveRead = false;
+      markInitialActiveReadStarted();
+      await initialActiveRead;
+    }
+    if (failNextActiveRead) {
+      failNextActiveRead = false;
+      await route.fulfill({ status: 503, json: { error: 'Synthetic active-plan read failure.' } });
+      return;
+    }
     const pageSize = Number(url.searchParams.get('pageSize'));
     const cursor = url.searchParams.get('cursor');
     const start = cursor ? Number(cursor.replace('active-', '')) : 0;
@@ -68,7 +97,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     const search = url.searchParams.get('search') ?? '';
     const pageSize = Number(url.searchParams.get('pageSize'));
     previewQueries.push({ batchId, search, pageSize, cursor: url.searchParams.get('cursor') });
-    if (heldSearch.term === search && search) {
+    if (heldSearch.batchId === batchId && heldSearch.term === search && search) {
       heldSearch.entered();
       await heldSearch.request;
     } else if (search === 'Recipient1') {
@@ -104,19 +133,39 @@ module.exports = async function verifyReportsRecipientUi(page) {
     }).catch(() => {});
   });
 
+  // Synthetic plans exercise Send visibility without configuring or sending real mail.
+  await page.route('**/api/v1/cleanup/summary', async route => {
+    const response = await route.fetch();
+    const summary = await response.json();
+    await route.fulfill({ response, json: { ...summary, smtpConfigured: true } });
+  });
+
   await page.route('**/api/v1/reports/*/send', route => {
     errors.push('Unexpected notice send request.');
     return route.abort();
+  });
+  await page.route('**/api/v1/reports/deliveries?*', route => {
+    auxiliaryQueries.push('deliveries');
+    return route.continue();
+  });
+  await page.route('**/api/v1/keep-requests?*', route => {
+    auxiliaryQueries.push('keep-requests');
+    return route.continue();
   });
 
   try {
     const started = Date.now();
     await page.evaluate(() => { location.hash = 'reports'; });
+    await expect.poll(() => activeQueries.length).toBeGreaterThan(0);
+    await gate('initialActiveReadStarted', initialActiveReadStarted);
+    await expect(page.getByText('Loading your insights…', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toHaveCount(0);
+    expect(auxiliaryQueries).toHaveLength(0);
+    releaseInitialActiveRead();
     await expect(page.getByRole('heading', { name: 'Give people a heads-up', exact: true })).toBeVisible();
     await page.evaluate(() => {
       const app = document.querySelector('lensarr-app');
       app.session.demo = false;
-      app.reports.state.smtpConfigured = true;
       app.requestUpdate();
     });
     const planPicker = page.getByLabel('Report batch', { exact: true });
@@ -129,12 +178,21 @@ module.exports = async function verifyReportsRecipientUi(page) {
     expect(history.filter(batch => batch.status === 'cancelled' || batch.status === 'completed')).toHaveLength(280);
     await expect(planPicker.locator('option').filter({ hasText: 'Cancelled' })).toHaveCount(0);
     await expect(planPicker.locator('option').filter({ hasText: 'Completed' })).toHaveCount(0);
+    const beforeUnselectedPlan = {
+      previews: previewQueries.length,
+      auxiliary: auxiliaryQueries.length,
+    };
+    await planPicker.selectOption('');
+    await expect(page.getByText('Select an active plan to preview its recipients.', { exact: true })).toBeVisible();
+    expect(previewQueries.length).toBe(beforeUnselectedPlan.previews);
+    expect(auxiliaryQueries.length).toBe(beforeUnselectedPlan.auxiliary);
     const firstPageResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname.endsWith('/plan-100/preview') && !url.searchParams.has('cursor') && !url.searchParams.has('search');
     });
     await planPicker.selectOption('plan-100');
     await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toBeVisible();
     await firstPageResponse;
     const recipientRows = page.locator('.report-select');
     await expect(recipientRows).toHaveCount(6);
@@ -222,7 +280,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
       return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === 'Recipient11';
     });
     await search.fill('Recipient11');
-    await searchEntered;
+    await gate('searchEntered Recipient11', searchEntered);
     await planPicker.click();
     await planPicker.press('Escape');
     heldSearch.release();
@@ -253,32 +311,109 @@ module.exports = async function verifyReportsRecipientUi(page) {
     heldSearch.request = obsoleteRequest;
     heldSearch.release = releaseObsolete;
     await search.fill('Recipient8');
-    await obsoleteRequestStarted;
+    await gate('obsoleteRequestStarted Recipient8', obsoleteRequestStarted);
     availablePlans = availablePlans.filter(batch => batch.id !== 'plan-100');
-    await page.evaluate(async () => await document.querySelector('lensarr-app').poll());
+    await gate('active-plan poll', page.evaluate(async () => await document.querySelector('lensarr-app').poll()));
     heldSearch.release();
-    await page.waitForTimeout(100);
-    await expect(planPicker).toHaveValue('');
-    await expect(page.getByText('This plan is no longer active.', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toHaveCount(0);
-    await expect(page.locator('.report-paper a')).toHaveCount(0);
-    await expect(page.getByLabel('Search recipients', { exact: true })).toHaveCount(0);
+    await expect(planPicker).toHaveValue('plan-0');
+    await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Search recipients', { exact: true })).toBeVisible();
+    await expect(page.locator('.report-paper')).not.toContainText('Synthetic plan 100');
     expect(previewQueries.every(query => query.batchId === 'plan-100' || query.batchId.startsWith('plan-'))).toBe(true);
 
     availablePlans = [];
-    await page.evaluate(async () => await document.querySelector('lensarr-app').poll());
-    await expect(page.getByText('No active plans.', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Back to plans', exact: true }).first()).toBeVisible();
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const beforeNoPlans = {
+      previews: previewQueries.length,
+      deliveries: auxiliaryQueries.filter(query => query === 'deliveries').length,
+      keepRequests: auxiliaryQueries.filter(query => query === 'keep-requests').length,
+    };
+    await gate('active-plan poll', page.evaluate(async () => await document.querySelector('lensarr-app').poll()));
+    const emptyState = page.locator('.reports-empty-state');
+    await expect(emptyState.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toBeVisible();
+    await expect(emptyState.getByText('Create or prepare a cleanup plan to review recipients and notices.', { exact: true })).toBeVisible();
+    await expect(emptyState.getByRole('link', { name: 'View cleanup plans', exact: true })).toHaveAttribute('href', '#cleanup');
+    await expect(page.getByLabel('Report batch', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Configure recipients’ email', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('Email is not configured.', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search recipients', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search deliveries', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Email acceptance', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Keep requests', exact: true })).toHaveCount(0);
+    await expect(page.locator('.report-layout')).toHaveCount(0);
+    expect(previewQueries.length).toBe(beforeNoPlans.previews);
+    expect(auxiliaryQueries.filter(query => query === 'deliveries').length).toBe(beforeNoPlans.deliveries);
+    expect(auxiliaryQueries.filter(query => query === 'keep-requests').length).toBe(beforeNoPlans.keepRequests);
+
+    const screenshotDirectory = process.env.LENSARR_BROWSER_ARTIFACTS;
+    if (screenshotDirectory) fs.mkdirSync(screenshotDirectory, { recursive: true });
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect.poll(() => emptyState.evaluate(element => element.getBoundingClientRect().right <= innerWidth)).toBe(true);
+        const geometry = await emptyState.evaluate(element => {
+          const rect = element.getBoundingClientRect();
+          const heading = element.querySelector('h2').getBoundingClientRect();
+          const link = element.querySelector('a').getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            paddingLeft: parseFloat(style.paddingLeft),
+            paddingTop: parseFloat(style.paddingTop),
+            headingLeft: heading.left - rect.left,
+            headingTop: heading.top - rect.top,
+            linkHeight: link.height,
+            linkPaddingInline: getComputedStyle(element.querySelector('a')).paddingInline,
+            overflow: document.documentElement.scrollWidth > innerWidth,
+          };
+        });
+        expect(geometry.paddingLeft).toBe(24);
+        expect(geometry.paddingTop).toBe(24);
+        expect(geometry.headingLeft).toBeGreaterThanOrEqual(24);
+        expect(geometry.headingTop).toBeGreaterThanOrEqual(24);
+        expect(geometry.linkHeight).toBeGreaterThanOrEqual(26);
+        expect(geometry.linkPaddingInline).toBe('10px');
+        expect(geometry.overflow).toBe(false);
+        if (screenshotDirectory) {
+          await page.screenshot({
+            path: path.join(screenshotDirectory, `reports-no-active-${width}-${colorScheme}.png`),
+            fullPage: true,
+            animations: 'disabled',
+          });
+        }
+      }
+    }
+    const emptyCta = emptyState.getByRole('link', { name: 'View cleanup plans', exact: true });
+    await emptyCta.focus();
+    await expect(emptyCta).toBeFocused();
+    expect(await emptyCta.getAttribute('href')).toBe('#cleanup');
+
+    failNextActiveRead = true;
+    await gate('active-plan poll', page.evaluate(async () => await document.querySelector('lensarr-app').poll()));
+    await expect(page.getByRole('alert')).toContainText('Active plans could not be loaded.');
+    await expect(emptyState).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'View cleanup plans', exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search deliveries', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search recipients', { exact: true })).toHaveCount(0);
+    expect(previewQueries.length).toBe(beforeNoPlans.previews);
+    expect(auxiliaryQueries.filter(query => query === 'deliveries').length).toBe(beforeNoPlans.deliveries);
+    expect(auxiliaryQueries.filter(query => query === 'keep-requests').length).toBe(beforeNoPlans.keepRequests);
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(emptyState.getByRole('heading', { name: 'No active cleanup plans', exact: true })).toBeVisible();
     expect(errors).toEqual([]);
     expect(previewQueries.every(query => query.pageSize === 6)).toBe(true);
     console.log(JSON.stringify({ activePlans: 101, surroundingTerminalPlans: 280, recipientsPerPlan: 13, previewRequests: previewQueries.length, planRequests: activeQueries.length, timings: timing, browserErrors: errors }));
   } finally {
+    releaseInitialActiveRead();
     heldSearch.release?.();
     await page.unroute('**/api/v1/cleanup/batches?*');
     await page.unroute('**/api/v1/reports/*/preview?*');
     await page.unroute('**/api/v1/reports/*/send');
+    await page.unroute('**/api/v1/cleanup/summary');
+    await page.unroute('**/api/v1/reports/deliveries?*');
+    await page.unroute('**/api/v1/keep-requests?*');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${origin}/#people`);
   }

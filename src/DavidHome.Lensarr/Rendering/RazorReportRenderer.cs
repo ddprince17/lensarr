@@ -39,7 +39,7 @@ public sealed class RazorReportRenderer(
     {
         ArgumentNullException.ThrowIfNull(report);
         cancellationToken.ThrowIfCancellationRequested();
-        const string viewPath = "/Views/Reports/RemovalNotice.cshtml";
+        var viewPath = email is null ? "/Views/Reports/RemovalNotice.cshtml" : "/Views/Reports/RemovalNoticeEmail.cshtml";
         var result = _views.GetView(executingFilePath: null, viewPath, isMainPage: true);
         if (!result.Success)
         {

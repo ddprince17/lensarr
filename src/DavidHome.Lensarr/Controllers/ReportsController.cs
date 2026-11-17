@@ -136,7 +136,10 @@ public sealed class ReportsController(
         {
             throw new ReportingException("Email sending is disabled in the isolated demo. Preview or export reports.");
         }
-        return Accepted(await _reports.QueueAsync(id, Actor, ct));
+        var host = Request.Host.Value ?? "";
+        var requestBase = host.Length > 0 && !host.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || "/\\?#@".Contains(character))
+            ? Request.Scheme + "://" + Request.Host.ToUriComponent() + Request.PathBase.ToUriComponent() : null;
+        return Accepted(await _reports.QueueAsync(id, Actor, ct, requestBase));
     }
 
     /// <summary>Lists notice acceptance and uncertain SMTP outcomes.</summary>

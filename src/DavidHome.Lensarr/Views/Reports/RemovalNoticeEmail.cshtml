@@ -1,0 +1,59 @@
+@model DavidHome.Lensarr.ViewModels.RemovalNoticeViewModel
+@using DavidHome.Lensarr.ViewModels
+@{
+    Layout = null;
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Planned library cleanup</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f6f3;color:#273732;font-family:Inter,'Segoe UI',Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f6f3;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:680px;background-color:#ffffff;border:1px solid #e6eae4;border-radius:12px;"><tr><td style="padding:24px;overflow-wrap:anywhere;word-wrap:break-word;">
+<div style="font-size:18px;font-weight:700;line-height:1.4;color:#315c4b;border-bottom:1px solid #e6eae4;padding-bottom:16px;margin-bottom:24px;">Lensarr</div>
+    <h1 style="font-size:26px;line-height:1.25;margin:0 0 12px;color:#273732;">Planned library cleanup</h1>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Plan: @Model.Report.BatchName · Revision @Model.Report.BatchRevision</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Hello @Model.Report.Name.</p>
+    <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">
+        These titles are being reviewed for possible removal to make space.
+        The administrator will wait @Model.Report.NoticeDays days after all required notices are complete before a final review.
+        Files remain until a separate administrator decision confirms deletion.
+    </p>
+    @if (Model.Report.DeleteAfter is not null)
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Ready for administrator review from @Model.Report.DeleteAfter.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'"). This is not an automatic deletion date.</p>
+    }
+    @if (Model.Email is not null)
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Showing @Model.Email.Shown of @Model.Email.Total planned items.</p>
+    }
+    @await Html.PartialAsync("/Views/Reports/_RemovalEmailSection.cshtml", new RemovalSectionViewModel("Related to your requests", Model.Report.Requested,
+        "These planned items relate to your recorded Seerr requests. Each item shows the retained request scope.",
+        Model.Email is { RequestedTotal: > 0 } && Model.Report.Requested.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section.", Model.Email?.RequestedTotal, Model.Email?.RelatedListUrl))
+    @await Html.PartialAsync("/Views/Reports/_RemovalEmailSection.cshtml", new RemovalSectionViewModel("Other planned items", Model.Report.Other, null,
+        Model.Email is { OtherTotal: > 0 } && Model.Report.Other.Length == 0 ? "Additional items in this section are available with View all." : "No items in this section.", Model.Email?.OtherTotal, Model.Email?.OtherListUrl))
+    @if (Model.Email is { FullListUrl: not null } email && email.Total > email.Shown)
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;"><a style="color:#315c4b;font-weight:600;" href="@email.FullListUrl">View all @email.Total planned items</a></p>
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Anyone with this private link can read the notice until the plan’s waiting deadline or earlier revocation.</p>
+    }
+    @if (Model.Email is { FullListUrl: not null, KeepRequestsEnabled: true } recipientEmail)
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;"><a style="display:inline-block;background-color:#315c4b;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:8px;" href="@recipientEmail.FullListUrl">View your notice and request to keep an item</a></p>
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">This private recipient link allows its holder to read the notice and request that its items be kept until the original waiting deadline or earlier revocation. Opening it does not submit a request.</p>
+    }
+    @foreach (var warning in Model.Report.Warnings)
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">@warning</p>
+    }
+    @if (Model.KeepRequestUrl is not null && Model.Email is not { KeepRequestsEnabled: true })
+    {
+        <p style="font-size:15px;line-height:1.6;margin:0 0 16px;"><a style="color:#315c4b;font-weight:600;" href="@Model.KeepRequestUrl">Sign in to request that an item be kept</a>.</p>
+    }
+</td></tr></table>
+</td></tr></table>
+</body>
+</html>
