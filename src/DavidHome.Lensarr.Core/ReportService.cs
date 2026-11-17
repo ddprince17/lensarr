@@ -217,8 +217,9 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
     /// <param name="id">The stable identifier of the document or cleanup plan.</param>
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
+    /// <param name="requestBase">The effective HTTP request base, captured at the queue boundary when available.</param>
     /// <returns>A task that completes when the operation finishes.</returns>
-    public async Task<NoticeQueueResult> QueueAsync(string id, string actor, CancellationToken ct)
+    public async Task<NoticeQueueResult> QueueAsync(string id, string actor, CancellationToken ct, string? requestBase = null)
     {
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
@@ -324,6 +325,10 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 throw new ReportingException("Configure SMTP before sending notices. HTML and CSV exports are also available.");
             }
             var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
+            if (string.IsNullOrWhiteSpace(applicationUrl))
+            {
+                applicationUrl = requestBase ?? "";
+            }
             PublicNoticeIssue? issue = null;
             if (report.Requested.Length + report.Other.Length > 0)
             {

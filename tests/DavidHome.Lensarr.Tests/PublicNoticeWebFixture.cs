@@ -28,6 +28,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
 {
     private WebApplication application = null!;
     private readonly int _emailItemLimit;
+    private readonly bool _configuredUrl;
     internal TestFixture Data { get; }
     internal HttpClient Admin { get; private set; } = null!;
     internal CookieContainer Cookies { get; } = new();
@@ -38,9 +39,10 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
     internal INoticeProtection Protection => application.Services.GetRequiredService<INoticeProtection>();
     internal IServiceProvider Services => application.Services;
 
-    internal PublicNoticeWebFixture(TimeProvider? clock = null, int emailItemLimit = 10)
+    internal PublicNoticeWebFixture(TimeProvider? clock = null, int emailItemLimit = 10, bool configuredUrl = true)
     {
         _emailItemLimit = emailItemLimit;
+        _configuredUrl = configuredUrl;
         Data = new TestFixture(clock, emailItemLimit: emailItemLimit);
         Startup = new StartupState(clock ?? TimeProvider.System);
         Root = AppContext.BaseDirectory;
@@ -70,7 +72,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
         builder.Services.AddLensarrCore();
         builder.Services.AddSingleton(Data.NoticeChanges);
         builder.Services.AddSingleton(Data.Clock);
-        builder.Services.AddSingleton(_ => new ReportingRuntime(false, ApplicationUrl: BaseUrl.TrimEnd('/'), EmailItemLimit: _emailItemLimit));
+        builder.Services.AddSingleton(_ => new ReportingRuntime(false, ApplicationUrl: _configuredUrl ? BaseUrl.TrimEnd('/') : null, EmailItemLimit: _emailItemLimit));
         builder.Services.AddMediaPlatformIntegrations();
         builder.Services.AddSingleton<IReportSender>(Data.Sender);
         builder.Services.AddScoped<IReportRenderer, RazorReportRenderer>();
