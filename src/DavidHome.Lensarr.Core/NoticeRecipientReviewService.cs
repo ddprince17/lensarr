@@ -2,10 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DavidHome.Lensarr.Models;
+using DavidHome.Lensarr.Contracts;
 
 namespace DavidHome.Lensarr.Core;
 
-public sealed partial class ReportService
+/// <summary>Reviews existing notice obligations without reinterpreting prior deliveries or privacy epochs.</summary>
+internal sealed class NoticeRecipientReviewService(IReportingStore store, CleanupService cleanup, OperationGate gate,
+    CleanupCoordinator coordinator, TimeProvider clock, IReportingQueries queries)
 {
     /// <summary>Reviews existing captured obligations without changing a plan or contacting providers.</summary>
     /// <param name="id">The notice-stage plan.</param>
@@ -13,8 +16,8 @@ public sealed partial class ReportService
     /// <returns>Current facts and a concurrency proof for explicit confirmation.</returns>
     public async Task<NoticeRecipientReview> ReviewRecipientsAsync(string id, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
-        return await RecipientReviewUnlockedAsync(await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        using var lease = await gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        return await RecipientReviewUnlockedAsync(await cleanup.RequiredAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     /// <summary>Explicitly recaptures the same eligible recipients before any delivery or capability exists.</summary>
@@ -26,10 +29,10 @@ public sealed partial class ReportService
     /// <returns>The new notice revision, without queuing or starting a wait.</returns>
     public async Task<CleanupBatch> PrepareRecipientRevisionAsync(string id, int revision, string fingerprint, string actor, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        using var lease = await gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
         using var claim = await coordinator.EnterAsync(id, ct).ConfigureAwait(false);
-        var batch = await _cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
-        await _cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
+        var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
+        await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
         var review = await RecipientReviewUnlockedAsync(batch, ct).ConfigureAwait(false);
         if (batch.Revision != revision || !NoticeTokens.Equal(review.Fingerprint, fingerprint))
         {
@@ -64,7 +67,7 @@ public sealed partial class ReportService
             }, ModelJson.Options)
         };
         ct.ThrowIfCancellationRequested();
-        await _store.CommitAsync([ModelJson.Change(updated), ModelJson.Change(audit)], ct).ConfigureAwait(false);
+        await store.CommitAsync([ModelJson.Change(updated), ModelJson.Change(audit)], ct).ConfigureAwait(false);
         return updated;
     }
 
@@ -77,7 +80,7 @@ public sealed partial class ReportService
         {
             blocker = "Recipient review is available only before notices complete, waiting or execution begins. Existing delivery and waiting records must be reviewed separately.";
         }
-        else if (batch.NoticeExclusions.Length > 0 || await _queries.HasNoticeHistoryAsync(batch.Id, ct).ConfigureAwait(false))
+        else if (batch.NoticeExclusions.Length > 0 || await queries.HasNoticeHistoryAsync(batch.Id, ct).ConfigureAwait(false))
         {
             blocker = "This plan already has delivery or private-link history. Review its existing deliveries and Activity log; an in-place notice revision cannot replace them.";
         }
@@ -85,12 +88,12 @@ public sealed partial class ReportService
         {
             blocker = "The captured recipient list is empty or ambiguous. Review the plan separately; no recipients were added or removed.";
         }
-        else if (!await _queries.NoticeReviewSelectionVerifiedAsync(batch.Id, ct).ConfigureAwait(false))
+        else if (!await queries.NoticeReviewSelectionVerifiedAsync(batch.Id, ct).ConfigureAwait(false))
         {
             blocker = "The frozen selected sources or physical assets no longer match. Review the plan separately; recipient review cannot change its selection.";
         }
-        var evidence = await NoticeRecipientSafety.PeopleAsync(_store, ct).ConfigureAwait(false);
-        var reports = (await _queries.CapturedNoticeReportsAsync(batch.Id, ct).ConfigureAwait(false)).ToDictionary(report => report.PersonId);
+        var evidence = await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
+        var reports = (await queries.CapturedNoticeReportsAsync(batch.Id, ct).ConfigureAwait(false)).ToDictionary(report => report.PersonId);
         var entries = new List<NoticeRecipientReviewEntry>();
         var fingerprints = new List<string>();
         foreach (var id in batch.NoticeRecipientIds)
