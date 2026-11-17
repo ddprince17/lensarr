@@ -13,7 +13,8 @@ public sealed class RemovalNoticeProjectionTests
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(new AppSettings { RequireNotices = true });
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        var first = fixture.Movie("plex", "1", "101") with { Title = "First movie" };
+        var poster = new CachedImage(new string('a', 64), new string('b', 64));
+        var first = fixture.Movie("plex", "1", "101") with { Title = "First movie", PosterImage = poster };
         var second = fixture.Movie("plex", "2", "102") with { Title = "Second movie", Files = [new("/movies/second.mkv", 1000)] };
         await fixture.SeedAsync(first, second);
         var person = new Person { Id = "recipient", Name = "Recipient", ReportEnabled = true, LibraryAccessConfirmed = true, AllowedLibraryIds = ["plex:movies"] };
@@ -26,6 +27,12 @@ public sealed class RemovalNoticeProjectionTests
         var page = await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest());
         Assert.AreEqual(2, direct.Other.Length, "Full catalog report");
         Assert.AreEqual(2, page.Items.Single().Other.Length, "Indexed API report");
+        var admin = (await fixture.Queries.AdminReportPreviewsAsync(batch.Id, new ListingRequest())).Items.Single();
+        Assert.AreEqual(2, admin.Report.Other.Length);
+        var firstReport = admin.Report.Other.Single(item => item.Title == "First movie");
+        CollectionAssert.AreEqual(new[] { poster }, admin.Artwork[firstReport.ItemKey]);
+        Assert.IsFalse(admin.Artwork.ContainsKey(admin.Report.Other.Single(item => item.Title == "Second movie").ItemKey));
+        Assert.IsFalse(System.Text.Json.JsonSerializer.Serialize(page.Items.Single()).Contains(poster.Key, StringComparison.Ordinal));
         await using var rendering = new RazorRenderingFixture();
         var html = await rendering.Renderer.RenderAsync(page.Items.Single(), "https://local.test", default);
         var csv = ReportService.RenderCsv(page.Items.Single());
@@ -44,6 +51,7 @@ public sealed class RemovalNoticeProjectionTests
         await fixture.Store.WriteAsync(person);
         var restricted = (await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest())).Items.Single();
         Assert.AreEqual(0, restricted.Requested.Length + restricted.Other.Length);
+        Assert.AreEqual(0, (await fixture.Queries.AdminReportPreviewsAsync(batch.Id, new ListingRequest())).Items.Single().Artwork.Count);
         Assert.IsTrue(restricted.Warnings.Any(warning => warning.Contains("confirmed access", StringComparison.Ordinal)));
         person.AllowedLibraryIds = ["plex:movies"];
         person.LibraryAccessConfirmed = false;
@@ -89,8 +97,10 @@ public sealed class RemovalNoticeProjectionTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
-        var selected = fixture.Movie("plex", "selected", "101") with { Title = "Selected" };
-        var sibling = fixture.Movie("plex", "sibling", "202") with { Title = "Sibling", Files = [new("/movies/sibling.mkv", 1000)] };
+        var selectedPoster = new CachedImage(new string('e', 64), new string('f', 64));
+        var siblingPoster = new CachedImage(new string('1', 64), new string('2', 64));
+        var selected = fixture.Movie("plex", "selected", "101") with { Title = "Selected", PosterImage = selectedPoster };
+        var sibling = fixture.Movie("plex", "sibling", "202") with { Title = "Sibling", PosterImage = siblingPoster, Files = [new("/movies/sibling.mkv", 1000)] };
         var valid = fixture.Movie("plex", "valid", "303") with { Title = "Valid movie", Files = [new("/movies/valid.mkv", 1000)] };
         await fixture.SeedAsync(selected, sibling, valid);
         var catalog = await fixture.Catalog.ReadCatalogAsync();
@@ -149,6 +159,9 @@ public sealed class RemovalNoticeProjectionTests
         var indexed = await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest(), person.Id);
         Assert.AreEqual(2, indexed.Items.Single().Other.Length);
         Assert.IsTrue(indexed.Items.Single().Other.Any(item => item.Title == "Selected"));
+        var preview = (await fixture.Queries.AdminReportPreviewsAsync(batch.Id, new ListingRequest())).Items.Single();
+        CollectionAssert.AreEqual(new[] { selectedPoster }, preview.Artwork[oldKey]);
+        Assert.IsFalse(preview.Artwork.Values.SelectMany(images => images).Contains(siblingPoster));
         person.AllowedLibraryIds = ["plex:private"];
         await fixture.Store.WriteAsync(person);
         var restrictedAlias = (await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest(), person.Id)).Items.Single();

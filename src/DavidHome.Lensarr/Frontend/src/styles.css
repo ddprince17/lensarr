@@ -2214,6 +2214,9 @@ watch-time-source {
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
 }
+.report-item > lens-poster {
+  flex: 0 0 34px;
+}
 .report-item:last-child {
   border-bottom: 0;
 }

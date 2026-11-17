@@ -85,6 +85,12 @@ public interface IReportingQueries
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
     /// <returns>One page of entitled, personalized recipient reports.</returns>
     Task<CursorPage<RecipientReport>> ReportsAsync(string batchId, ListingRequest request, string? personId = null, CancellationToken cancellationToken = default);
+    /// <summary>Builds an administrator-only report page with scoped cached poster identities.</summary>
+    /// <param name="batchId">The cleanup plan identifier.</param>
+    /// <param name="request">The bounded recipient page request.</param>
+    /// <param name="cancellationToken">Cancellation requested by the caller.</param>
+    /// <returns>Authorized reports and local poster identities, without provider references.</returns>
+    Task<CursorPage<AdminReportPreview>> AdminReportPreviewsAsync(string batchId, ListingRequest request, CancellationToken cancellationToken = default);
     /// <summary>Verifies every pending notice target against bounded current inventory, independently of recipient availability.</summary>
     /// <param name="batchId">The captured cleanup plan identifier.</param>
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>

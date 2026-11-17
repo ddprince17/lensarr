@@ -62,7 +62,8 @@ public sealed class SharedAssetNoticeTests
     {
         await using var fixture = new TestFixture(applicationUrl: "https://local.test", emailItemLimit: 1);
         var (batch, person, copies) = await PrepareAsync(fixture);
-        await fixture.SeedAsync(copies);
+        var poster = new CachedImage(new string('a', 64), new string('b', 64));
+        await fixture.SeedAsync(copies.Select(copy => copy with { PosterImage = poster }).ToArray());
         var snapshot = await fixture.Catalog.ReadAsync();
         var direct = ReportService.Build(batch, person, snapshot);
         var indexed = (await fixture.Queries.ReportsAsync(batch.Id, new ListingRequest(), person.Id)).Items.Single();
@@ -71,6 +72,9 @@ public sealed class SharedAssetNoticeTests
         Assert.AreEqual(0, direct.Requested.Length);
         Assert.IsTrue(direct.Warnings.Any(warning => warning.Contains("No enabled Seerr", StringComparison.Ordinal)));
         Assert.IsTrue(direct.Other.All(item => item.AuthorizedLibraryIds.SequenceEqual(["jellyfin:movies"])));
+        var preview = (await fixture.Queries.AdminReportPreviewsAsync(batch.Id, new ListingRequest())).Items.Single();
+        Assert.AreEqual(2, preview.Artwork.Count);
+        Assert.IsTrue(preview.Artwork.Values.All(images => images.SequenceEqual([poster])));
         await using var rendering = new RazorRenderingFixture();
         var html = await rendering.Renderer.RenderAsync(indexed, "https://local.test", default);
         foreach (var target in batch.Targets)

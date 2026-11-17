@@ -96,7 +96,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        items,
+        items: items.map(report => ({ report, artwork: {} })),
         hasMore: next < matching.length,
         nextCursor: next < matching.length ? `recipient-${next}` : null,
         pageSize,

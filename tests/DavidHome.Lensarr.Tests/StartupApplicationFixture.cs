@@ -34,6 +34,7 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
     public FakeConnector Plex { get; } = new(ProviderKind.Plex);
     public bool DemoMode { get; set; }
     public Action<WebApplication>? ConfigureApplication { get; set; }
+    public Action<IServiceCollection>? ConfigureServices { get; set; }
     public string EnvironmentName { get; set; } = "Development";
     public bool RunBackgroundOperations { get; set; } = true;
     public HttpClient Client { get; private set; } = null!;
@@ -100,6 +101,7 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         builder.Services.AddRateLimiter(options => options.AddConcurrencyLimiter("login", policy => policy.PermitLimit = 10));
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+        ConfigureServices?.Invoke(builder.Services);
         app = builder.Build();
         app.UseExceptionHandler();
         app.UseRouting();

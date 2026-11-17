@@ -99,7 +99,7 @@ public sealed class ReportsController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> PreviewAsync([FromRoute] string id, [FromQuery] ListingRequest request, CancellationToken ct)
     {
-        return Ok(await queries.ReportsAsync(id, request, cancellationToken: ct));
+        return Ok(await queries.AdminReportPreviewsAsync(id, request, ct));
     }
 
     /// <summary>Shows admin-only eligibility facts for an explicit unchanged-recipient review.</summary>
