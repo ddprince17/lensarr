@@ -132,7 +132,20 @@ module.exports = async function verifyConnectionActivation(page, artifactPath) {
 
     await sync.click();
     await expect(card.locator('.tag')).toHaveText('Queued');
+    const terminalStatus = page.waitForResponse(async response => {
+      if (new URL(response.url()).pathname !== '/api/v1/status' || !response.ok()) return false;
+      const status = await response.json();
+      return !status.syncRunning && !status.syncQueued && status.syncFailureCount === 2;
+    }, { timeout: 12000 });
+    const terminalOverview = page.waitForResponse(async response => {
+      const url = new URL(response.url());
+      if (url.pathname !== '/api/v1/sync' || !response.ok()) return false;
+      const result = await response.json();
+      return !result.running && !result.queued &&
+        result.connections.some(connection => connection.id === saved.id && connection.lastRun?.status === 'failed');
+    }, { timeout: 12000 });
     mode = 'failed';
+    await Promise.all([terminalStatus, terminalOverview]);
     await expect(card.locator('.tag')).toHaveText('Failed', { timeout: 12000 });
     await expect(card).toContainText('Sync needs attention');
     await expect(card.getByRole('button', { name: 'Retry sync for Family room Jellyfin', exact: true })).toBeEnabled();

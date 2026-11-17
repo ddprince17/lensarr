@@ -26,6 +26,7 @@ export interface ReportsState {
   nextFailedAfter: string | null;
   remainingFailedCount: number;
   keepRequests: KeepRequest[];
+  keepDecisions: Record<string, { saving: boolean; error: string; feedback: string }>;
   keepItem: KeepItem | null;
   keepReason: string;
 }

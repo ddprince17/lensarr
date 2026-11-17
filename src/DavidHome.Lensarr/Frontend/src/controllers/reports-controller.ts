@@ -50,6 +50,7 @@ export class ReportsController extends FeatureController<ReportsState> {
       nextFailedAfter: null,
       remainingFailedCount: 0,
       keepRequests: [],
+      keepDecisions: {},
       keepItem: null,
       keepReason: '',
     });
@@ -339,14 +340,58 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.state.reports = [];
     this.state.selectedReport = '';
   }
-  public decideKeep(id: string, decision: string) {
-    void this.workspace.run(
-      async () => {
-        await api(`/keep-requests/${id}/decision`, 'POST', { decision });
-        await this.workspace.loadPage();
-      },
-      decision === 'accepted' ? 'Title preserved.' : 'Keep request declined.',
-    );
+  public async decideKeep(id: string, decision: string, reason?: string): Promise<boolean> {
+    const row = this.state.keepRequests.find((item) => item.id === id);
+    if (!row || this.state.keepDecisions[id]?.saving) return false;
+    if (row.status === 'pending' ? !row.canDecide : !row.canChangeDecision) return false;
+    this.state.keepDecisions = {
+      ...this.state.keepDecisions,
+      [id]: { saving: true, error: '', feedback: '' },
+    };
+    try {
+      const updated = await api<KeepRequest>(`/keep-requests/${id}/decision`, 'POST', {
+        decision,
+        expectedVersion: row.decisionVersion,
+        expectedPlanRevision: row.planRevision,
+        reason,
+      });
+      // Update only this committed row. Preserve filters, cursor, focus and every other draft.
+      this.state.keepRequests = this.state.keepRequests.map((item) =>
+        item.id === id ? updated : item,
+      );
+      this.keepListing.state.items = this.keepListing.state.items.map((item) =>
+        item.id === id ? updated : item,
+      );
+      this.state.keepDecisions = {
+        ...this.state.keepDecisions,
+        [id]: {
+          saving: false,
+          error: '',
+          feedback:
+            decision === 'accepted'
+              ? 'Saved. This exact scope is preserved.'
+              : 'Saved. Keep request declined. Independent preservation rules still apply.',
+        },
+      };
+      return true;
+    } catch (error) {
+      this.state.keepDecisions = {
+        ...this.state.keepDecisions,
+        [id]: {
+          saving: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'The answer could not be saved. Refresh this request and try again.',
+          feedback: '',
+        },
+      };
+      return false;
+    }
+  }
+
+  public async refreshKeepRequests(): Promise<void> {
+    await this.keepListing.load();
   }
 
   async reviewRecipients(returnFocus?: HTMLElement): Promise<void> {

@@ -48,44 +48,91 @@
           </div>
         </form>
       </dialog>
+      <dialog id="notice-bulk-dialog" aria-labelledby="notice-bulk-heading">
+        <form id="notice-bulk-form">
+          <h2 id="notice-bulk-heading">Request selected items be kept</h2>
+          <p id="notice-bulk-review-count"></p>
+          <ul id="notice-bulk-titles"></ul>
+          <label for="notice-bulk-reason">Reason for all selected items (optional)</label>
+          <textarea id="notice-bulk-reason" maxlength="1000" rows="4"></textarea>
+          <p id="notice-bulk-error" role="alert" tabindex="-1"></p>
+          <div class="notice-keep-actions">
+            <button id="notice-bulk-cancel" type="button">Cancel</button>
+            <button id="notice-bulk-submit" type="submit">Send requests</button>
+          </div>
+        </form>
+      </dialog>
+      <div id="notice-bulk-result" role="status" aria-live="polite" tabindex="-1"></div>
       <p id="notice-expiry" class="notice-muted"></p>
-      <form id="notice-search-form" role="search" hidden>
-        <label for="notice-filter">Show planned items</label>
-        <select id="notice-filter">
-          <option value="all">All planned items</option>
-          <option value="related">Related to my requests</option>
-          <option value="other">Other planned items</option>
-        </select>
-        <label for="notice-search">Search planned items</label>
-        <div class="notice-search-row">
-          <input
-            id="notice-search"
-            type="search"
-            maxlength="200"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Title, reason or request"
-          />
-          <button type="submit">Search</button>
+      <section class="notice-results" aria-label="Planned item results">
+        <form id="notice-search-form" class="notice-toolbar" role="search" hidden>
+          <label class="notice-visually-hidden" for="notice-filter">Show planned items</label>
+          <select id="notice-filter">
+            <option value="all">All planned items</option>
+            <option value="related">Related to my requests</option>
+            <option value="other">Other planned items</option>
+          </select>
+          <label class="notice-visually-hidden" for="notice-search">Search planned items</label>
+          <div class="notice-search-row">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m16 16 4 4"></path>
+            </svg>
+            <input
+              id="notice-search"
+              type="search"
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search items…"
+            />
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <p id="notice-status" role="status" aria-label="Planned item status" aria-live="polite">
+          Opening your notice…
+        </p>
+        <p id="notice-count" class="notice-muted"></p>
+        <div id="notice-selection" class="notice-selection" hidden>
+          <label
+            ><input id="notice-select-page" type="checkbox" /> Select eligible items on this
+            page</label
+          >
+          <span id="notice-selected-count">0 selected</span>
+          <button id="notice-clear-selection" type="button">Clear selection</button>
+          <button id="notice-review-selection" type="button" disabled>Review selected items</button>
         </div>
-      </form>
-      <p id="notice-status" role="status" aria-label="Planned item status" aria-live="polite">
-        Opening your notice…
-      </p>
-      <p id="notice-count" class="notice-muted"></p>
-      <table id="notice-table" aria-label="Planned items" hidden>
-        <thead>
-          <tr>
-            <th scope="col">Planned item</th>
-            <th scope="col">Your request</th>
-          </tr>
-        </thead>
-        <tbody id="notice-items"></tbody>
-      </table>
-      <nav id="notice-pagination" aria-label="Planned item pages" hidden>
-        <button id="notice-previous" type="button" disabled>Previous</button>
-        <button id="notice-next" type="button" disabled>Next</button>
-      </nav>
+        <table id="notice-table" aria-label="Planned items" hidden>
+          <thead>
+            <tr>
+              <th scope="col">Planned item</th>
+              <th scope="col">Your request</th>
+            </tr>
+          </thead>
+          <tbody id="notice-items"></tbody>
+        </table>
+        <nav id="notice-pagination" aria-label="Planned item pages" hidden>
+          <span id="notice-page-count" class="notice-page-count"></span>
+          <div class="notice-pagination-controls">
+            <label for="notice-page-size">Per page</label>
+            <select id="notice-page-size" aria-label="Planned items per page">
+              <option value="10">10</option>
+              <option value="12">12</option>
+              <option value="24">24</option>
+              <option value="48">48</option>
+            </select>
+            <span id="notice-page-number">Page 1</span>
+            <button id="notice-previous" type="button" disabled>Previous</button>
+            <button id="notice-next" type="button" disabled>Next</button>
+          </div>
+        </nav>
+      </section>
       <button id="notice-retry" type="button" hidden>Try again</button>
       <noscript>Enable JavaScript to open this private notice. The link is read-only.</noscript>
     </main>

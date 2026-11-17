@@ -59,8 +59,9 @@ public sealed class NoticeDispatchHttpTests
             using var submitted = await client.SendAsync(request).WaitAsync(TimeSpan.FromSeconds(2));
             submitted.EnsureSuccessStatusCode();
             var keepId = Identity.For(batch.Id, batch.Targets.Single().ItemKey, sending.PersonId);
+            var keep = (await fixture.Data.Store.ReadAsync<KeepRequest>(keepId))!;
             timer.Restart();
-            using var decision = await fixture.PostAsync($"api/v1/keep-requests/{keepId}/decision", new { decision = "accepted" }).WaitAsync(TimeSpan.FromSeconds(2));
+            using var decision = await fixture.PostAsync($"api/v1/keep-requests/{keepId}/decision", new { decision = "accepted", expectedVersion = keep.DecisionVersion, expectedPlanRevision = batch.Revision }).WaitAsync(TimeSpan.FromSeconds(2));
             var decisionMs = timer.Elapsed.TotalMilliseconds;
             decision.EnsureSuccessStatusCode();
             Assert.IsTrue(decisionMs < 1000, "The admin keep decision must not await SMTP.");

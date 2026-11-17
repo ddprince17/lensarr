@@ -1,5 +1,5 @@
 const path = require('path');
-const CssMinimizerPlugin = require('css-minimizer-webpack-plugin');
+const MinimizerPlugin = require('minimizer-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
@@ -34,7 +34,16 @@ module.exports = (_env, argv = {}) => {
     optimization: {
       minimize: production,
       // Retain Webpack's JavaScript minimizer when adding CSS minification.
-      minimizer: ['...', new CssMinimizerPlugin()],
+      minimizer: [
+        '...',
+        new MinimizerPlugin({
+          test: /\.css(\?.*)?$/i,
+          minify: {
+            implementation: MinimizerPlugin.cssnanoMinify,
+            options: { preset: 'default' },
+          },
+        }),
+      ],
     },
     plugins: [
       new HtmlWebpackPlugin({ template: './src/index.html', chunks: ['app'] }),

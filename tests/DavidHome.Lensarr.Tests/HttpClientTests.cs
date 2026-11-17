@@ -313,6 +313,7 @@ public sealed class HttpClientTests
         services.AddSingleton<IReportingQueries>(fixture.Queries);
         services.AddSingleton<INoticeOutbox>(new SqliteNoticeOutbox(fixture.DatabasePath));
         services.AddSingleton<IReadinessOutbox>(new SqliteReadinessOutbox(fixture.DatabasePath));
+        services.AddSingleton<IKeepRequestStore>(fixture.KeepRequests);
         services.AddSingleton<ILibraryAccessQueries>(new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath));
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
@@ -399,6 +400,7 @@ public sealed class HttpClientTests
         services.AddSingleton<IReportingQueries>(fixture.Queries);
         services.AddSingleton<INoticeOutbox>(new SqliteNoticeOutbox(fixture.DatabasePath));
         services.AddSingleton<IReadinessOutbox>(new SqliteReadinessOutbox(fixture.DatabasePath));
+        services.AddSingleton<IKeepRequestStore>(fixture.KeepRequests);
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
         services.AddSingleton(fixture.Catalog);

@@ -54,7 +54,6 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('Showing 1–10 of 30');
     await expect(filter).toBeFocused();
     await metrics('all-filter', started, before);
-    await search.fill('unsubmitted draft');
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('Showing 11–20 of 30');
     await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeFocused();
@@ -62,9 +61,15 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
     started = performance.now();
     await filter.selectOption('related');
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('Showing 1–10 of 15');
-    await expect(search).toHaveValue('unsubmitted draft');
     await metrics('related-filter', started, before);
+    before = reads;
+    started = performance.now();
     await search.fill('Feature 00');
+    await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('of 10 matching');
+    await expect(search).toBeFocused();
+    expect(await search.evaluate(input => input.selectionStart)).toBe('Feature 00'.length);
+    expect(reads - before).toBe(1);
+    await metrics('debounced-search', started, before);
     await search.press('Enter');
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('of 10 matching');
     await expect(search).toBeFocused();
@@ -81,6 +86,14 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('Showing 1–10 of 15');
     await filter.selectOption('all');
     await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('of 30 matching');
+    await page.getByLabel('Planned items per page').selectOption('12');
+    await expect(rows).toHaveCount(12);
+    await expect(page.locator('#notice-page-number')).toHaveText('Page 1');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.locator('#notice-page-number')).toHaveText('Page 2');
+    await page.getByLabel('Planned items per page').selectOption('10');
+    await expect(page.locator('#notice-page-number')).toHaveText('Page 1');
+    await expect(rows).toHaveCount(10);
     await page.evaluate(() => {
       const realFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
@@ -104,6 +117,17 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
     await page.waitForTimeout(300);
     await expect(rows).toHaveCount(10);
     await expect(page.locator('.notice-relationship').first()).toHaveText('No matching request');
+    const delayedResize = page.waitForResponse(response => new URL(response.url()).searchParams.get('search') === 'Feature 000');
+    await search.fill('Feature 000');
+    await search.press('Enter');
+    await delayedResize;
+    await expect(page.getByLabel('Planned items per page')).toBeVisible();
+    await page.getByLabel('Planned items per page').selectOption('12');
+    await expect(page.locator('#notice-page-number')).toHaveText('Page 1');
+    await expect(rows).toHaveCount(1);
+    await page.waitForTimeout(300);
+    await expect(rows).toHaveCount(1);
+    await page.getByLabel('Planned items per page').selectOption('10');
     const admin = await browser.newContext();
     await admin.addCookies(JSON.parse(process.env.LENSARR_TEST_COOKIES));
     const pending = page.waitForResponse(response => new URL(response.url()).searchParams.get('search') === 'Feature 001');

@@ -15,7 +15,8 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="accounts">Identity-backed reviewed media-person linkage.</param>
 /// <param name="catalog">Coherent reconciled catalog snapshots.</param>
 /// <param name="cleanup">Reviewed cleanup workflows and audit operations.</param>
-/// <param name="listings">Bounded indexed document history queries.</param>
+/// <param name="requests">Bounded keep rows and transactional request persistence.</param>
+/// <param name="decisions">Versioned decisions with exact owned-rule changes.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/keep-requests")]
 public sealed class KeepRequestsController(
@@ -23,7 +24,7 @@ public sealed class KeepRequestsController(
     IReportingStore store,
     CurrentPersonService accounts,
     CatalogService catalog,
-    CleanupService cleanup, IDocumentListing listings) : ReportingControllerBase
+    CleanupService cleanup, IKeepRequestStore requests, KeepDecisionService decisions) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -55,6 +56,9 @@ public sealed class KeepRequestsController(
             BatchId = batch.Id,
             ItemKey = input.ItemKey,
             PersonId = personId,
+            CapturedPersonName = person.Name,
+            CapturedItemTitle = batch.Targets.Single(target => target.ItemKey == input.ItemKey).Title,
+            TargetFingerprint = KeepDecisionRules.TargetFingerprint(batch.Targets.Single(target => target.ItemKey == input.ItemKey)),
             Reason = input.Reason,
             CreatedAt = DateTimeOffset.UtcNow
         };
@@ -75,30 +79,7 @@ public sealed class KeepRequestsController(
     public async Task<IActionResult> ListAsync([FromQuery] ListingRequest request, CancellationToken ct)
     {
         var personId = IsAdministrator ? null : await _accounts.PersonIdAsync(HttpContext, ct) ?? "unlinked";
-        var page = await listings.ReadAsync<KeepRequest>(request, personId, ct);
-        var items = new List<object>();
-        foreach (var item in page.Items)
-        {
-            var person = await _store.ReadAsync<Person>(item.PersonId, ct);
-            items.Add(new
-            {
-                item.Id,
-                item.BatchId,
-                item.ItemKey,
-                item.PersonId,
-                item.Reason,
-                item.Status,
-                item.CreatedAt,
-                personName = person?.Name
-            });
-        }
-        return Ok(new
-        {
-            items,
-            page.HasMore,
-            page.NextCursor,
-            page.PageSize
-        });
+        return Ok(await requests.ListAsync(request, personId, IsAdministrator, ct));
     }
 
     /// <summary>Records an administrator decision and preserves accepted titles.</summary>
@@ -107,30 +88,11 @@ public sealed class KeepRequestsController(
     /// <param name="ct">Cancellation requested by the HTTP client or host shutdown.</param>
     /// <returns>The HTTP result for the requested reporting operation.</returns>
     [HttpPost("{id}/decision")]
+    [RequestSizeLimit(8192)]
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> DecideKeepRequestAsync([FromRoute] string id, [FromBody] KeepDecisionInput input, CancellationToken ct)
     {
-        if (input.Decision is not ("accepted" or "declined"))
-        {
-            throw new ReportingException("Choose accepted or declined.");
-        }
-        using var lease = await _gate.EnterAsync(ct);
-        var store = _store;
-        var keep = await store.ReadAsync<KeepRequest>(id, ct) ?? throw new ReportingException("Keep request not found.", 404);
-        keep.Status = input.Decision;
-        var changes = new List<StoredChange> { ModelJson.Change(keep) };
-        if (input.Decision == "accepted")
-        {
-            changes.Add(ModelJson.Change(new Protection
-            {
-                Id = Identity.For("keep", keep.Id),
-                Name = "Accepted keep request",
-                ItemKey = keep.ItemKey,
-                CreatedBy = Actor
-            }));
-        }
-        await store.CommitAsync(changes, ct);
-        await _cleanup.AuditAsync(Actor, "keep-request." + input.Decision, id, ct);
-        return Ok();
+        return Ok(await decisions.DecideAsync(id,
+            new(input.Decision, input.ExpectedVersion, input.ExpectedPlanRevision, input.Reason, Actor), ct));
     }
 }
