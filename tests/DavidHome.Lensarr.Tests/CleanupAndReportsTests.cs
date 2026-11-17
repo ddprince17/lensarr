@@ -268,17 +268,22 @@ public sealed class CleanupAndReportsTests
     {
         await using var f = new TestFixture();
         await f.InitializeAsync();
-        await f.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
-        await f.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Notices, Revision = 1, NoticeRecipientIds = ["p"] });
-        await f.Store.WriteAsync(new ReportDelivery { Id = "delivery", BatchId = "batch", BatchRevision = 1, PersonId = "p", Status = DeliveryStatus.Queued });
+        var batch = await PublicNoticeTestPlan.CreateAsync(f, items: 1, secondRecipient: false);
+        await f.Reports.QueueAsync(batch.Id, "admin", default);
+        var prepared = (await f.Store.ReadAllAsync<ReportDelivery>()).Single();
         f.Sender.Fail = true;
         await f.Reports.SendQueuedAsync(default);
         await f.Reports.SendQueuedAsync(default);
         Assert.AreEqual(1, f.Sender.Calls);
-        StringAssert.Contains(f.ReportLogger.Messages.Single(), "delivery");
+        StringAssert.Contains(f.ReportLogger.Messages.Single(), prepared.Id);
         Assert.IsNotNull(f.ReportLogger.Exceptions.Single());
-        Assert.AreEqual(DeliveryStatus.Uncertain, (await f.Store.ReadAsync<ReportDelivery>("delivery"))!.Status);
-        Assert.IsNull((await f.Store.ReadAsync<CleanupBatch>("batch"))!.NoticesCompletedAt);
+        Assert.AreEqual(DeliveryStatus.Uncertain, (await f.Store.ReadAsync<ReportDelivery>(prepared.Id))!.Status);
+        Assert.IsNull((await f.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticesCompletedAt);
+        var uncertain = (await f.Store.ReadAsync<ReportDelivery>(prepared.Id))!;
+        Assert.AreEqual(1, uncertain.SmtpAttemptCount);
+        Assert.IsNotNull(uncertain.SmtpClaimId);
+        Assert.AreEqual(prepared.NoticeContentCiphertext, uncertain.NoticeContentCiphertext);
+        Assert.AreEqual(prepared.PublicNoticeGrantId, uncertain.PublicNoticeGrantId);
     }
 
     [DataTestMethod]

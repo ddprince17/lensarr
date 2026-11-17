@@ -176,9 +176,9 @@ public sealed class ExceptionBoundaryTests
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
-        await fixture.Store.WriteAsync(new AppSettings { Smtp = new SmtpSettings { Host = "smtp.example.test" } });
-        await fixture.Store.WriteAsync(new CleanupBatch { Id = "batch", Status = BatchStatus.Notices, Revision = 1, NoticeRecipientIds = ["p"] });
-        await fixture.Store.WriteAsync(new ReportDelivery { Id = "notice", BatchId = "batch", BatchRevision = 1, PersonId = "p", Status = DeliveryStatus.Queued });
+        var batch = await PublicNoticeTestPlan.CreateAsync(fixture, items: 1, secondRecipient: false);
+        await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        var prepared = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single();
         using var cancellation = new CancellationTokenSource();
         fixture.Sender.Send = ct =>
         {
@@ -200,9 +200,14 @@ public sealed class ExceptionBoundaryTests
         }
 
         await fixture.Reports.SendQueuedAsync(default);
-        Assert.AreEqual(DeliveryStatus.Uncertain, (await fixture.Store.ReadAsync<ReportDelivery>("notice"))!.Status);
+        Assert.AreEqual(DeliveryStatus.Uncertain, (await fixture.Store.ReadAsync<ReportDelivery>(prepared.Id))!.Status);
         Assert.AreEqual(1, fixture.Sender.Calls);
-        Assert.IsNull((await fixture.Store.ReadAsync<CleanupBatch>("batch"))!.NoticesCompletedAt);
+        var uncertain = (await fixture.Store.ReadAsync<ReportDelivery>(prepared.Id))!;
+        Assert.AreEqual(1, uncertain.SmtpAttemptCount);
+        Assert.IsNotNull(uncertain.SmtpClaimId);
+        Assert.AreEqual(prepared.NoticeContentCiphertext, uncertain.NoticeContentCiphertext);
+        Assert.AreEqual(prepared.PublicNoticeGrantId, uncertain.PublicNoticeGrantId);
+        Assert.IsNull((await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticesCompletedAt);
     }
 
     private static async Task<CleanupBatch> ApproveTwoMoviesAsync(TestFixture fixture)
