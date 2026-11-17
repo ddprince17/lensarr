@@ -31,7 +31,7 @@ const {
     await expect(
       page.getByRole("heading", { name: "A clearer view of your library" }),
     ).toBeVisible();
-    const artifactPath = path.resolve("artifacts/browser");
+    const artifactPath = process.env.LENSARR_BROWSER_ARTIFACTS || path.resolve("artifacts/browser");
     fs.mkdirSync(artifactPath, { recursive: true });
     const nav = (label) =>
       page.getByRole("navigation", { name: label + " pages", exact: true });
@@ -196,20 +196,24 @@ const {
     await page.route("**/api/v1/reports/*/preview?*", preview);
     await page.goto(new URL("/#reports", process.env.LENSARR_TEST_URL).href);
     await expect(
-      page.getByText("No active plans.", { exact: true }),
+      page.getByRole("heading", { name: "No active cleanup plans", exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "View cleanup plans", exact: true }),
+    ).toHaveAttribute("href", "#cleanup");
     await expect(nav("Plans")).toHaveCount(0);
     await expect(nav("Recipients")).toHaveCount(0);
+    await expect(nav("Deliveries")).toHaveCount(0);
+    await expect(nav("Requests")).toHaveCount(0);
     await expect(page.locator(".report-paper")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Send notices", exact: true }),
     ).toHaveCount(0);
     expect(unexpectedPreview).toBe(false);
-    await check("Deliveries");
-    await check("Requests");
     await page.unroute("**/api/v1/cleanup/batches?*", emptyPlans);
     await page.unroute("**/api/v1/reports/*/preview?*", preview);
     await page.goto(new URL("/#people", process.env.LENSARR_TEST_URL).href);
+    await expect(page.getByRole("heading", { name: "The people behind the plays", exact: true })).toBeVisible();
     await require("./reports-recipient-ui.cjs")(page);
     await require("./responsive-tables.cjs")(page, artifactPath);
     await require("./artwork-pagination.cjs")(page);
