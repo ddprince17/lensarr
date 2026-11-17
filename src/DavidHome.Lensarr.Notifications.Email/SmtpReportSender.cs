@@ -40,6 +40,7 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         var content = delivery.NoticeContentCiphertext.Length == 0 ? null :
             (notices ?? throw new InvalidOperationException("Private notice mail protection is not configured.")).ReadMail(delivery.NoticeContentCiphertext);
         var noticeSecret = content?.Token is null ? "" : _secrets.Protect(content.Token);
+        var keepSecret = content?.KeepProof is null ? "" : _secrets.Protect(content.KeepProof);
         message.Body = new BodyBuilder { HtmlBody = content?.Html ?? delivery.Html, TextBody = content?.Text }.ToMessageBody();
         using var client = new SmtpClient();
         client.Timeout = 60000;
@@ -47,18 +48,18 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         {
             client.ServerCertificateValidationCallback = (_, certificate, chain, errors) => SmtpCertificateValidator.Validate(certificate, chain, errors);
         }
-        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection", noticeSecret).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.ConnectAsync(settings.Host, settings.Port, security, ct), settings, "connection", noticeSecret, keepSecret).ConfigureAwait(false);
         if (settings.Username.Length > 0)
         {
             var password = _secrets.Unprotect(settings.PasswordCiphertext);
-            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings, "authentication", noticeSecret).ConfigureAwait(false);
+            await ExecuteSmtpAsync(() => client.AuthenticateAsync(settings.Username, password, ct), settings, "authentication", noticeSecret, keepSecret).ConfigureAwait(false);
         }
-        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission", noticeSecret).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission", noticeSecret, keepSecret).ConfigureAwait(false);
         // SMTP acceptance is persisted separately from delivery to an inbox.
-        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect", noticeSecret).ConfigureAwait(false);
+        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect", noticeSecret, keepSecret).ConfigureAwait(false);
     }
 
-    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step, string noticeSecret)
+    private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step, string noticeSecret, string keepSecret)
     {
         try
         {
@@ -68,8 +69,8 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
             AuthenticationException or SmtpCommandException or SmtpProtocolException or NotSupportedException)
         {
             var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext, PlexAccountSecretCiphertext = noticeSecret };
-            var diagnostic = _diagnostics.Sanitize(ex, provider);
-            var message = _diagnostics.SanitizeText(FailureMessage(ex, settings, step), provider);
+            var diagnostic = _diagnostics.Sanitize(ex, provider, keepSecret);
+            var message = _diagnostics.SanitizeText(FailureMessage(ex, settings, step), provider, keepSecret);
             throw new ReportingException(message, 502, diagnostic);
         }
     }

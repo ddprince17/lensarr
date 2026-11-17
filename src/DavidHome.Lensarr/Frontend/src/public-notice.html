@@ -17,6 +17,37 @@
         These are the planned items from your private notice. Reading this list does not authorize
         removal or submit a keep request.
       </p>
+      <p id="notice-keep-help" class="notice-muted"></p>
+      <p
+        id="notice-keep-feedback"
+        role="status"
+        aria-label="Keep request status"
+        aria-live="polite"
+        tabindex="-1"
+      ></p>
+      <dialog id="notice-keep-dialog" aria-labelledby="notice-keep-heading">
+        <form id="notice-keep-form">
+          <h2 id="notice-keep-heading">Request to keep this item</h2>
+          <p id="notice-keep-title"></p>
+          <p>
+            This creates a pending request for an administrator to review. It does not confirm
+            permanent preservation or change the notice deadline.
+          </p>
+          <label for="notice-keep-reason">Why would you like to keep it?</label>
+          <textarea
+            id="notice-keep-reason"
+            minlength="3"
+            maxlength="1000"
+            rows="4"
+            required
+          ></textarea>
+          <p id="notice-keep-error" role="alert"></p>
+          <div class="notice-keep-actions">
+            <button id="notice-keep-cancel" type="button">Cancel</button>
+            <button id="notice-keep-submit" type="submit">Send keep request</button>
+          </div>
+        </form>
+      </dialog>
       <p id="notice-expiry" class="notice-muted"></p>
       <form id="notice-search-form" role="search" hidden>
         <label for="notice-filter">Show planned items</label>
@@ -38,7 +69,9 @@
           <button type="submit">Search</button>
         </div>
       </form>
-      <p id="notice-status" role="status" aria-live="polite">Opening your notice…</p>
+      <p id="notice-status" role="status" aria-label="Planned item status" aria-live="polite">
+        Opening your notice…
+      </p>
       <p id="notice-count" class="notice-muted"></p>
       <table id="notice-table" aria-label="Planned items" hidden>
         <thead>

@@ -143,6 +143,15 @@ internal static class ReportingReports
             """, ct, ("$sources", sourceKeys), ("$titles", movieKeys)).ConfigureAwait(false);
         if (includeReviewEpisodes)
         {
+            var capturedIds = batch.Targets.SelectMany(target => target.SourceItemIds).ToHashSet(StringComparer.Ordinal);
+            var selectedLeaves = sources.Where(source => source.Kind == MediaKind.Episode && capturedIds.Contains(source.Id)).ToArray();
+            var rootIds = titles.Where(title => title.Kind == MediaKind.Series).SelectMany(title => title.Sources)
+                .Where(root => capturedIds.Contains(root.Id) || selectedLeaves.Any(leaf => leaf.ConnectionId == root.ConnectionId &&
+                    leaf.SeriesExternalId == root.ExternalId && leaf.LibraryId == root.LibraryId)).Select(source => source.Id).Distinct().ToArray();
+            var currentRoots = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
+                "SELECT json FROM documents WHERE type='SourceItem' AND id IN (SELECT value FROM json_each($ids))", ct,
+                ("$ids", JsonSerializer.Serialize(rootIds))).ConfigureAwait(false);
+            sources = sources.Concat(currentRoots).DistinctBy(source => source.Id).ToArray();
             var parents = sources.Where(source => source.Kind == MediaKind.Series).Select(source => new { source.ConnectionId, source.ExternalId }).ToArray();
             var episodes = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
                 """

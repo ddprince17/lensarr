@@ -53,7 +53,7 @@ public sealed class LibraryAccessBrowserTests
                 sharedConnections.Add(connection with { SharedMediaGroupId = "reviewed-notice-assets" });
             }
             await store.WriteManyAsync(sharedConnections);
-            await store.WriteAsync(new AppSettings { RequireNotices = true, Smtp = new() { Host = "synthetic-no-network" } });
+            await store.WriteAsync(new AppSettings { RequireNotices = true, ApplicationUrl = "https://notice.example.test", Smtp = new() { Host = "synthetic-no-network" } });
             await store.WriteAsync(new Person
             {
                 Id = "notice-human",

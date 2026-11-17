@@ -325,14 +325,14 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             }
             var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
             PublicNoticeIssue? issue = null;
-            if (report.Requested.Length + report.Other.Length > _runtime.EmailItemLimit)
+            if (report.Requested.Length + report.Other.Length > 0)
             {
                 _ = PublicNoticeService.ApplicationRoot(applicationUrl);
-                issue = _notices.Issue(batch, people[recipient], report);
+                issue = _notices.Issue(batch, people[recipient], report, allowKeepRequests: true, applicationUrl: applicationUrl);
                 changes.Add(ModelJson.Change(issue.Grant));
                 changes.AddRange(issue.Items.Select(ModelJson.Change));
             }
-            var email = NoticeEmail.Create(report, _runtime.EmailItemLimit, issue is null ? null : PublicNoticeService.Link(applicationUrl, issue.Token));
+            var email = NoticeEmail.Create(report, _runtime.EmailItemLimit, issue is null ? null : PublicNoticeService.Link(applicationUrl, issue.Token, issue.KeepProof), issue?.KeepProof is not null);
             var html = await _renderer.RenderEmailAsync(email, applicationUrl, ct).ConfigureAwait(false);
             var delivery = new ReportDelivery
             {
@@ -342,7 +342,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 PersonId = recipient,
                 Recipient = report.Email!,
                 Subject = "Planned library cleanup · " + batch.Name,
-                NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token)),
+                NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token, issue?.KeepProof)),
                 PublicNoticeGrantId = issue?.Grant.Id,
                 LibraryAccessRequirements = report.Requested.Concat(report.Other).Select(item => item.AuthorizedLibraryIds).Where(ids => ids.Length > 0).ToArray(),
                 NoticePreferenceFingerprint = NoticeTokens.Preferences(people[recipient]),

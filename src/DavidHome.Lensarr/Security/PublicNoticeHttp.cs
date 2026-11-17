@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 
 namespace DavidHome.Lensarr.Security;
 
-/// <summary>Isolates public read-only notice routes from session authentication and secret-bearing URLs.</summary>
+/// <summary>Isolates scoped public notice routes from session authentication and secret-bearing URLs.</summary>
 public static class PublicNoticeHttp
 {
     /// <summary>Whether the request uses the reserved public notice namespace, after PathBase handling.</summary>
@@ -37,9 +37,21 @@ public static class PublicNoticeHttp
                 ? RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
                     new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })
                 : RateLimitPartition.GetNoLimiter("authenticated-application"));
+            options.AddPolicy("notice-keep", context => RateLimitPartition.GetFixedWindowLimiter(
+                NoticeKeepPartition(context), _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
             options.AddPolicy("notice-watch", context => RateLimitPartition.GetConcurrencyLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new ConcurrencyLimiterOptions { PermitLimit = 16, QueueLimit = 0 }));
         });
+    }
+
+    private static string NoticeKeepPartition(HttpContext context)
+    {
+        var authorization = context.Request.Headers.Authorization.ToString();
+        var proof = context.Request.Headers["X-Notice-Keep-Proof"].ToString();
+        var token = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization[7..] : "";
+        var hash = DavidHome.Lensarr.Core.NoticeTokens.Hash(token);
+        return hash is not null && DavidHome.Lensarr.Core.NoticeTokens.KeepHash(hash, proof) is { } keepHash
+            ? keepHash : "invalid:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
     }
 
     /// <summary>Uses a framework policy scheme to suppress ambient cookie identity on public routes.</summary>

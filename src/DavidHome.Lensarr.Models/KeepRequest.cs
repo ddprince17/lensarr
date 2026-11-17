@@ -1,6 +1,6 @@
 namespace DavidHome.Lensarr.Models;
 
-/// <summary>An authenticated request to preserve a planned title; pending requests block deletion.</summary>
+/// <summary>An authorized request to preserve an exact planned scope; pending requests block overlapping deletion.</summary>
 public record KeepRequest : Entity
 {
     /// <summary>The stable cleanup plan identifier.</summary>

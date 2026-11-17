@@ -19,6 +19,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public SqlitePublicNoticeQueries NoticeQueries { get; }
     public INoticeProtection NoticeProtection { get; }
     public PublicNoticeService PublicNotices { get; }
+    public PublicNoticeKeepService PublicKeeps => new(Store, NoticeQueries, Gate, Coordinator, Cleanup, Clock);
     public NoticeChangeSignal NoticeChanges { get; } = new();
     public SqlitePersonDuplicateQueries DuplicateQueries { get; }
     public PersonDuplicateService Duplicates { get; }
@@ -58,7 +59,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public FakeReportRenderer Renderer { get; } = new();
     public DateTimeOffset Now { get; } = DateTimeOffset.UtcNow;
 
-    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = null, int emailItemLimit = 10, INoticeProtection? noticeProtection = null)
+    public TestFixture(TimeProvider? clock = null, int retentionDays = 30, string? applicationUrl = "https://local.test", int emailItemLimit = 10, INoticeProtection? noticeProtection = null)
     {
         Clock = clock ?? TimeProvider.System;
         NoticeProtection = noticeProtection ?? new NoticeProtection(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), NullLogger<NoticeProtection>.Instance);

@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -124,6 +125,8 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
             await next(context);
         });
         application.MapControllers();
+        application.MapGet("/", async context =>
+            await context.Response.SendFileAsync(Path.Combine(Root, "src", "DavidHome.Lensarr", "wwwroot", "dist", "index.html")));
         application.Map("/notice/{**path}", () => Microsoft.AspNetCore.Http.Results.NotFound());
         await application.Services.InitializeApplicationIdentityAsync();
         Startup.Begin("identity", 1);

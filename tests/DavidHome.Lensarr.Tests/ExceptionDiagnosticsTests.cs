@@ -8,6 +8,28 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class ExceptionDiagnosticsTests
 {
     [TestMethod]
+    public async Task IndependentNoticeProofsAreRedactedTogetherWithoutDroppingFailureCauses()
+    {
+        await using var fixture = new TestFixture();
+        var protector = new PlainSecrets();
+        const string password = "synthetic-smtp-password";
+        const string readProof = "synthetic-read-proof";
+        const string writeProof = "synthetic-keep-proof";
+        var failure = new IOException("Read link " + readProof, new InvalidOperationException("Keep proof " + writeProof + " password " + password));
+        var connection = fixture.Connection("smtp") with { SecretCiphertext = protector.Protect(password), PlexAccountSecretCiphertext = protector.Protect(readProof) };
+        var snapshot = fixture.Diagnostics.Sanitize(failure, connection, protector.Protect(writeProof)).ToString();
+        Assert.IsFalse(snapshot.Contains(password, StringComparison.Ordinal));
+        Assert.IsFalse(snapshot.Contains(readProof, StringComparison.Ordinal));
+        Assert.IsFalse(snapshot.Contains(writeProof, StringComparison.Ordinal));
+        StringAssert.Contains(snapshot, "System.IO.IOException");
+        StringAssert.Contains(snapshot, "System.InvalidOperationException");
+        var text = fixture.Diagnostics.SanitizeText(readProof + ":" + writeProof + ":" + password, connection, protector.Protect(writeProof));
+        Assert.IsFalse(text.Contains(readProof, StringComparison.Ordinal));
+        Assert.IsFalse(text.Contains(writeProof, StringComparison.Ordinal));
+        Assert.IsFalse(text.Contains(password, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task UnreadableCredentialsAreLoggedAndCauseExceptionMessagesToBeOmitted()
     {
         await using var fixture = new TestFixture();

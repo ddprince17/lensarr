@@ -1,6 +1,8 @@
 import type { NoticeEntry } from './notice-entry';
 
 export interface NoticePage {
+  keepRequestsSupported: boolean;
+  canRequestKeep: boolean;
   planName: string;
   total: number;
   filterTotal: number;

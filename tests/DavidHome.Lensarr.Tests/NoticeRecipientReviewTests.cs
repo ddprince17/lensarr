@@ -226,7 +226,7 @@ public sealed class NoticeRecipientReviewTests
         var batch = new CleanupBatch
         {
             Targets = [new() { ItemKey = frozen.Key, ParentTitleKey = frozen.ParentTitleKey, ScopeKind = scope, SeasonNumber = frozen.SeasonNumber,
-            EpisodeNumber = frozen.EpisodeNumber, Fingerprint = frozen.Fingerprint, AssetKeys = frozen.AssetKeys, SourceItemIds = [root.Id], EpisodeSourceItemIds = [episode.Id], LibraryIds = ["plex:tv"] }]
+            EpisodeNumber = frozen.EpisodeNumber, Fingerprint = frozen.Fingerprint, AssetKeys = frozen.AssetKeys, SourceItemIds = frozen.Sources.Select(source => source.Id).ToArray(), EpisodeSourceItemIds = [episode.Id], LibraryIds = ["plex:tv"] }]
         };
         var snapshot = new LibrarySnapshot([connection], [root, episode], [title], [], [], [], [], [], [], []);
         Assert.IsTrue(NoticeRecipientReviewProof.Matches(batch, snapshot));

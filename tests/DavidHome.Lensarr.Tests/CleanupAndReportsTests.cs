@@ -306,6 +306,7 @@ public sealed class CleanupAndReportsTests
             Id = "rendered-batch",
             Name = "Reviewed notices",
             Status = BatchStatus.Notices,
+            NoticesStartedAt = fixture.Clock.GetUtcNow(),
             Revision = 1,
             NoticeRecipientIds = ["first", "second"],
             Targets = [new CleanupTarget { ItemKey = title.Key, Title = title.Title }]

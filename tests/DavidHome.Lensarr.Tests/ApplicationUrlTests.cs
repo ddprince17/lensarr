@@ -130,6 +130,7 @@ public sealed class ApplicationUrlTests
         {
             Id = "batch",
             Status = BatchStatus.Notices,
+            NoticesStartedAt = fixture.Clock.GetUtcNow(),
             Revision = 1,
             NoticeRecipientIds = ["recipient"],
             Targets = [new() { ItemKey = title.Key, Title = title.Title }]
@@ -143,7 +144,7 @@ public sealed class ApplicationUrlTests
         Assert.AreEqual(2, fixture.Renderer.Calls);
         Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
 
-        await using var fallback = new TestFixture();
+        await using var fallback = new TestFixture(applicationUrl: null);
         await fallback.InitializeAsync();
         await fallback.Reports.RenderHtmlAsync(report, "https://saved.example.test", default);
         Assert.AreEqual("https://saved.example.test", fallback.Renderer.ApplicationUrl);
