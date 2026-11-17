@@ -75,4 +75,25 @@ public sealed class NoticeRequestBaseTests
         Assert.AreEqual(0, (await fixture.Data.Store.ReadAllAsync<ReportDelivery>()).Length);
     }
 
+    [TestMethod]
+    public async Task TrustedForwardedHttpsOriginIsCapturedWithoutTheQueueRoute()
+    {
+        await using var fixture = new PublicNoticeWebFixture(configuredUrl: false, trustedProxy: true);
+        await fixture.StartAsync("/lensarr");
+        var batch = await PublicNoticeTestPlan.CreateAsync(fixture.Data, 2, secondRecipient: false);
+        var session = await fixture.Admin.GetFromJsonAsync<JsonElement>("api/v1/auth/session");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/reports/{batch.Id}/send?ignored=1") { Content = JsonContent.Create(new { }) };
+        request.Headers.Add("X-CSRF-TOKEN", session.GetProperty("csrf").GetString());
+        request.Headers.Add("X-Forwarded-Host", "library.example.test:8443");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        using var response = await fixture.Admin.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        var delivery = (await fixture.Data.Store.ReadAllAsync<ReportDelivery>()).Single();
+        var mail = fixture.Protection.ReadMail(delivery.NoticeContentCiphertext);
+        StringAssert.Contains(mail.Html, "https://library.example.test:8443/lensarr/notice/#");
+        StringAssert.Contains(mail.Text, "https://library.example.test:8443/lensarr/notice/#");
+        Assert.IsFalse(mail.Text.Contains("api/v1", StringComparison.Ordinal));
+        Assert.IsFalse(mail.Text.Contains("ignored=1", StringComparison.Ordinal));
+    }
+
 }
