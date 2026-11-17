@@ -99,13 +99,24 @@ public sealed class PublicNoticePrivacyTests
         var batch = await PublicNoticeTestPlan.CreateAsync(fixture, items: 5);
         await fixture.Reports.QueueAsync(batch.Id, "admin", default);
         var delivery = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(row => row.PersonId == "first");
-        Assert.IsNull(delivery.PublicNoticeGrantId);
+        Assert.IsNotNull(delivery.PublicNoticeGrantId);
+        var grants = await fixture.Store.ReadAllAsync<PublicNoticeGrant>();
+        var items = await fixture.Store.ReadAllAsync<PublicNoticeItem>();
+        var originalGrants = System.Text.Json.JsonSerializer.Serialize(grants);
+        var originalItems = System.Text.Json.JsonSerializer.Serialize(items);
+        var originalMail = delivery.NoticeContentCiphertext;
+        Assert.AreEqual(2, grants.Length);
+        Assert.AreEqual(5, grants.Single(grant => grant.Id == delivery.PublicNoticeGrantId).TotalItems);
         await fixture.Store.WriteAsync(delivery with { Status = DeliveryStatus.Uncertain });
         var person = (await fixture.Store.ReadAsync<Person>("first"))!;
         await fixture.Store.WriteAsync(person with { AllowedLibraryIds = ["*"] });
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.RetryAsync(delivery.Id, "admin", default));
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
-        Assert.AreEqual(DeliveryStatus.Uncertain, (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!.Status);
+        Assert.AreEqual(originalGrants, System.Text.Json.JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeGrant>()));
+        Assert.AreEqual(originalItems, System.Text.Json.JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeItem>()));
+        var unchanged = (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!;
+        Assert.AreEqual(originalMail, unchanged.NoticeContentCiphertext);
+        Assert.AreEqual(delivery.PublicNoticeGrantId, unchanged.PublicNoticeGrantId);
+        Assert.AreEqual(DeliveryStatus.Uncertain, unchanged.Status);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 
