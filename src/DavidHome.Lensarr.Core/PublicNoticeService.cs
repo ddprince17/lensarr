@@ -95,7 +95,8 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <returns>The normalized trusted root including its path prefix.</returns>
     public static string ApplicationRoot(string applicationUrl)
     {
-        if (!Uri.TryCreate(applicationUrl?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+        if (string.IsNullOrWhiteSpace(applicationUrl) || applicationUrl.Length > 2000 || applicationUrl.Any(char.IsControl) ||
+            !Uri.TryCreate(applicationUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
             uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
         {
             throw new ReportingException("Configure a valid public application URL that recipients can reach before sending notices. No notice was queued.");
