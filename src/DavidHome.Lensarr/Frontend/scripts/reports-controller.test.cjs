@@ -18,6 +18,101 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
+
+test('Keep answer sends current versions once and updates only its committed row without a workspace reload', async (context) => {
+  const pending = deferred();
+  let calls = 0;
+  const controller = new ReportsController(
+    {
+      admin: true,
+      addController() {},
+      requestUpdate() {},
+      loadPage() {
+        assert.fail('No workspace reload');
+      },
+      run() {
+        assert.fail('No global busy operation');
+      },
+    },
+    {},
+  );
+  const row = {
+    id: 'keep',
+    batchId: 'plan',
+    itemKey: 'movie',
+    status: 'pending',
+    decisionVersion: 0,
+    planRevision: 3,
+    canDecide: true,
+  };
+  const other = { ...row, id: 'other' };
+  controller.state.keepRequests = [row, other];
+  controller.keepListing.state.items = [row, other];
+  controller.keepListing.state.page = 4;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls++;
+    assert.equal(url, '/api/v1/keep-requests/keep/decision');
+    assert.deepEqual(JSON.parse(options.body), {
+      decision: 'accepted',
+      expectedVersion: 0,
+      expectedPlanRevision: 3,
+    });
+    return pending.promise;
+  });
+  const request = controller.decideKeep('keep', 'accepted');
+  assert.equal(controller.state.keepDecisions.keep.saving, true);
+  assert.equal(await controller.decideKeep('keep', 'declined'), false);
+  assert.equal(calls, 1);
+  assert.equal(controller.state.keepRequests[0].status, 'pending');
+  const committed = {
+    ...row,
+    status: 'accepted',
+    decisionVersion: 1,
+    canDecide: false,
+    canChangeDecision: true,
+  };
+  pending.resolve(Response.json(committed));
+  assert.equal(await request, true);
+  assert.deepEqual(controller.state.keepRequests[0], committed);
+  assert.equal(controller.state.keepRequests[1], other);
+  assert.equal(controller.keepListing.state.page, 4);
+  assert.equal(controller.state.keepDecisions.keep.saving, false);
+  assert.match(controller.state.keepDecisions.keep.feedback, /Saved/);
+});
+
+test('Keep correction conflict retains the displayed answer and sends the explicit reason and displayed versions', async (context) => {
+  const controller = new ReportsController(
+    { admin: true, addController() {}, requestUpdate() {} },
+    {},
+  );
+  const row = {
+    id: 'keep',
+    status: 'accepted',
+    decisionVersion: 7,
+    planRevision: 4,
+    canChangeDecision: true,
+  };
+  controller.state.keepRequests = [row];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.deepEqual(JSON.parse(options.body), {
+      decision: 'declined',
+      expectedVersion: 7,
+      expectedPlanRevision: 4,
+      reason: 'Keep the manual protection instead',
+    });
+    return Response.json(
+      { error: 'This request changed. Refresh before deciding.' },
+      { status: 409 },
+    );
+  });
+  assert.equal(
+    await controller.decideKeep('keep', 'declined', 'Keep the manual protection instead'),
+    false,
+  );
+  assert.equal(controller.state.keepRequests[0], row);
+  assert.match(controller.state.keepDecisions.keep.error, /Refresh/);
+  assert.equal(controller.state.keepDecisions.keep.saving, false);
+});
 function setup(context, active, preview) {
   const controller = new ReportsController(
     { admin: true, addController() {}, requestUpdate() {} },
