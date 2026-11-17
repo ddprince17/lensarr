@@ -31,7 +31,7 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         console.log(JSON.stringify({ viewport, run, stage, elapsedMs, requestCount: requests.length - requestStart, requests: requests.slice(requestStart), latestRead: reads.at(-1) }));
         expect(elapsedMs).toBeLessThan(1000);
       };
-      for (const run of mode === 'large' ? ['cold', 'reload'] : ['cold']) {
+      for (const run of mode === 'large' || mode === 'waiting-cancel' ? ['cold', 'reload'] : ['cold']) {
         requests = [];
         let started = performance.now();
         await (run === 'reload' ? page.reload({ waitUntil: 'domcontentloaded' }) : page.goto(new URL('notice/', base).href, { waitUntil: 'domcontentloaded' }));
@@ -42,7 +42,6 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         expect((await context.cookies()).length).toBe(0);
         await expect(page.locator('lensarr-app')).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        await page.getByLabel('Search planned items').fill('unsubmitted draft');
         let requestStart = requests.length;
         started = performance.now();
         await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -101,6 +100,8 @@ const mask = value => token ? String(value).replaceAll(token, '[private]') : Str
         await post(route + '/notices', { confirmation: 'NOTICES SENT' });
         if (mode === 'waiting-cancel') {
           await expect(page.locator('#notice-expiry')).toContainText('Available until');
+          await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('No planned items match');
+          await page.getByLabel('Search planned items').fill('');
           await expect(page.getByRole('status', { name: 'Planned item status', exact: true })).toContainText('Showing 1–10 of ' + total);
           await expect(page.locator('[data-notice-item]')).toHaveCount(10);
           await page.getByRole('button', { name: 'Next', exact: true }).click();
