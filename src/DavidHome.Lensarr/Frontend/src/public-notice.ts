@@ -20,6 +20,9 @@ const expiry = element<HTMLParagraphElement>('#notice-expiry');
 const form = element<HTMLFormElement>('#notice-search-form');
 const search = element<HTMLInputElement>('#notice-search');
 const pagination = element<HTMLElement>('#notice-pagination');
+const pageSize = element<HTMLSelectElement>('#notice-page-size');
+const pageNumber = element<HTMLElement>('#notice-page-number');
+const pageCount = element<HTMLElement>('#notice-page-count');
 const previous = element<HTMLButtonElement>('#notice-previous');
 const next = element<HTMLButtonElement>('#notice-next');
 const retry = element<HTMLButtonElement>('#notice-retry');
@@ -36,6 +39,7 @@ let keepItem: NoticeEntry | null = null;
 let keepTrigger: HTMLElement | null = null;
 let keepRequest: AbortController | undefined;
 let keepBusy = false;
+let refreshAfterKeep = false;
 const storageKey = 'lensarr.private-notice:' + location.pathname;
 const fragmentParts = location.hash.slice(1).split('.');
 const fragment = fragmentParts[0] ?? '';
@@ -71,6 +75,7 @@ const relationshipLabels: Record<RequestRelationship, string> = {
   noMatchingRequest: 'No matching request',
 };
 let submittedSearch = '';
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let currentCursor: string | null = null;
 let nextCursor: string | null = null;
 let previousCursors: (string | null)[] = [];
@@ -91,19 +96,20 @@ function clearKeepForm(): void {
   keepSubmit.disabled = false;
   keepCancel.disabled = false;
 }
-function clearContent(): void {
-  clearKeepForm();
+function clearContent(preserveKeep = false): void {
+  if (!preserveKeep) clearKeepForm();
   keepHelp.textContent = '';
   list.replaceChildren();
   table.hidden = true;
   plan.textContent = '';
   count.textContent = '';
   expiry.textContent = '';
-  pagination.hidden = true;
+  if (!preserveKeep) pagination.hidden = true;
   previous.disabled = true;
   next.disabled = true;
 }
 function unavailable(): void {
+  clearTimeout(searchTimer);
   keepFeedback.textContent = '';
   generation++;
   pageRequest?.abort();
@@ -114,6 +120,7 @@ function unavailable(): void {
 function revoke(): void {
   keepFeedback.textContent = '';
   invalid = true;
+  clearTimeout(searchTimer);
   generation++;
   pageRequest?.abort();
   watchRequest?.abort();
@@ -219,6 +226,8 @@ function render(page: NoticePage, elapsed: number): void {
   table.hidden = false;
   form.hidden = false;
   pagination.hidden = false;
+  pageNumber.textContent = `Page ${previousCursors.length + 1}`;
+  pageCount.textContent = `${page.items.length} planned items on this page`;
   previous.disabled = previousCursors.length === 0;
   nextCursor = page.nextCursor;
   next.disabled = nextCursor === null;
@@ -239,13 +248,14 @@ async function loadPage(cursor: string | null): Promise<void> {
   const version = ++generation;
   pageRequest?.abort();
   pageRequest = new AbortController();
-  clearContent();
+  clearContent(true);
   status.textContent = 'Checking your planned items…';
   retry.hidden = true;
   currentCursor = cursor;
   const started = performance.now();
   const url = new URL('items', location.href);
   url.searchParams.set('filter', submittedFilter);
+  url.searchParams.set('pageSize', pageSize.value);
   if (submittedSearch) url.searchParams.set('search', submittedSearch);
   if (cursor) url.searchParams.set('cursor', cursor);
   try {
@@ -315,7 +325,10 @@ async function watch(): Promise<void> {
           revoke();
           return;
         }
-        if (event.includes('event: refresh')) void loadPage(currentCursor);
+        if (event.includes('event: refresh')) {
+          if (keepBusy) refreshAfterKeep = true;
+          else void loadPage(currentCursor);
+        }
       }
     }
     if (!invalid && !controller.signal.aborted) unavailable();
@@ -400,6 +413,7 @@ keepForm.addEventListener('submit', (event) => {
           ? 'Your keep request is pending administrator review. The notice deadline was not changed.'
           : `Your existing keep request is ${result.status}. It was not reset.`;
       clearKeepForm();
+      refreshAfterKeep = false;
       await loadPage(currentCursor);
       keepFeedback.focus();
     } catch (error) {
@@ -415,6 +429,10 @@ keepForm.addEventListener('submit', (event) => {
       keepBusy = false;
       keepSubmit.disabled = false;
       keepCancel.disabled = false;
+      if (refreshAfterKeep && !invalid) {
+        refreshAfterKeep = false;
+        void loadPage(currentCursor);
+      }
     }
   })();
 });
@@ -435,8 +453,28 @@ window.addEventListener('hashchange', () => {
   previousCursors = [];
   void loadPage(null).then(watch);
 });
+function applySearch(): void {
+  clearTimeout(searchTimer);
+  submittedSearch = search.value.trim();
+  previousCursors = [];
+  void loadPage(null);
+}
+search.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  submittedSearch = search.value.trim();
+  currentCursor = null;
+  nextCursor = null;
+  previousCursors = [];
+  generation++;
+  pageRequest?.abort();
+  previous.disabled = true;
+  next.disabled = true;
+  searchTimer = setTimeout(applySearch, 250);
+});
 filter.addEventListener('change', () => {
   if (!isFilter(filter.value)) return;
+  clearTimeout(searchTimer);
+  submittedSearch = search.value.trim();
   submittedFilter = filter.value;
   try {
     sessionStorage.setItem(filterStorageKey, submittedFilter);
@@ -448,10 +486,9 @@ filter.addEventListener('change', () => {
 });
 form.addEventListener('submit', (event) => {
   event.preventDefault();
-  submittedSearch = search.value.trim();
-  previousCursors = [];
-  void loadPage(null);
+  applySearch();
 });
+pageSize.addEventListener('change', applySearch);
 next.addEventListener('click', () => {
   if (!nextCursor) return;
   previousCursors.push(currentCursor);
@@ -461,6 +498,7 @@ previous.addEventListener('click', () => void loadPage(previousCursors.pop() ?? 
 retry.addEventListener('click', () => void loadPage(currentCursor).then(watch));
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    clearTimeout(searchTimer);
     generation++;
     pageRequest?.abort();
     clearContent();
@@ -473,6 +511,7 @@ window.addEventListener('pageshow', (event) => {
   }
 });
 window.addEventListener('pagehide', () => {
+  clearTimeout(searchTimer);
   keepProof = '';
   pageRequest?.abort();
   watchRequest?.abort();
