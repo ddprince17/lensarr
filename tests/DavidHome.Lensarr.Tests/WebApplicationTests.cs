@@ -90,6 +90,9 @@ public sealed class WebApplicationTests
         server.BeginErrorReadLine();
         admin = Client(adminCookies);
         var ready = false;
+        var readinessElapsed = Stopwatch.StartNew();
+        var readinessAttempts = 0;
+        HttpStatusCode? lastReadinessStatus = null;
         for (var i = 0; i < 150; i++)
         {
             if (server.HasExited)
@@ -98,7 +101,10 @@ public sealed class WebApplicationTests
             }
             try
             {
-                ready = (await admin.GetAsync("/ready")).IsSuccessStatusCode;
+                readinessAttempts++;
+                using var response = await admin.GetAsync("/ready");
+                lastReadinessStatus = response.StatusCode;
+                ready = response.IsSuccessStatusCode;
             }
             catch (HttpRequestException exception)
             {
@@ -113,7 +119,11 @@ public sealed class WebApplicationTests
             }
             await Task.Delay(200);
         }
-        Assert.IsTrue(ready, logs.ToString());
+        var childExited = server.HasExited;
+        var childState = childExited ? $"exited with code {server.ExitCode}" : "still running";
+        Assert.IsTrue(ready, $"Web fixture child {childState}; readiness probes={readinessAttempts}; " +
+            $"elapsed={readinessElapsed.ElapsedMilliseconds}ms; last HTTP status={lastReadinessStatus?.ToString() ?? "none"}." +
+            Environment.NewLine + logs);
         Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo.db")));
         Assert.IsTrue(File.Exists(Path.Combine(dataPath, "demo-identity.db")));
         Assert.IsTrue(Directory.Exists(Path.Combine(dataPath, "keys")));
