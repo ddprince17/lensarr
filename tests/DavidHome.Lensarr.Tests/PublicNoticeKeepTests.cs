@@ -15,7 +15,7 @@ public sealed class PublicNoticeKeepTests
         await fixture.Reports.QueueAsync(batch.Id, "admin", default);
         var mail = fixture.NoticeProtection.ReadMail((await fixture.Store.ReadAllAsync<ReportDelivery>()).Single().NoticeContentCiphertext);
         var probe = new KeepQueryProbe(fixture.NoticeQueries);
-        var service = new PublicNoticeKeepService(fixture.Store, probe, fixture.Gate, fixture.Coordinator, fixture.Cleanup, fixture.Clock);
+        var service = new PublicNoticeKeepService(fixture.Store, probe, fixture.Gate, fixture.Coordinator, fixture.Clock, fixture.KeepRequests);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => service.CreateAsync(mail.Token!, new string('X', 43), 0, "Please retain", default));
         await Assert.ThrowsExceptionAsync<ReportingException>(() => service.StateAsync(mail.Token!, new string('X', 43), 0, default));
         Assert.AreEqual(0, probe.InventoryReads);

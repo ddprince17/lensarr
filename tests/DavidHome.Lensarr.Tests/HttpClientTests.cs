@@ -310,6 +310,7 @@ public sealed class HttpClientTests
         services.AddLogging();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<IKeepRequestStore>(fixture.KeepRequests);
         services.AddSingleton<ILibraryAccessQueries>(new DavidHome.Lensarr.Storage.Sqlite.SqliteLibraryAccessQueries(fixture.DatabasePath));
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
@@ -394,6 +395,7 @@ public sealed class HttpClientTests
         var services = new ServiceCollection();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<IKeepRequestStore>(fixture.KeepRequests);
         services.AddSingleton<IPublicNoticeQueries>(fixture.NoticeQueries);
         services.AddSingleton<INoticeProtection>(fixture.NoticeProtection);
         services.AddSingleton(fixture.Catalog);

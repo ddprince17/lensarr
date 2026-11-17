@@ -281,7 +281,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         return json is null ? null : JsonSerializer.Deserialize<T>(json, ModelJson.Options);
     }
 
-    private static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
+    internal static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
         StoredChange change, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();

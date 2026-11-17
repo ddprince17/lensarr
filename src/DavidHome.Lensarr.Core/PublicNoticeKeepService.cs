@@ -6,7 +6,7 @@ namespace DavidHome.Lensarr.Core;
 
 /// <summary>Accepts only explicit, separately authorized requests for one unchanged frozen notice item.</summary>
 public sealed class PublicNoticeKeepService(IReportingStore store, IPublicNoticeQueries queries, OperationGate gate,
-    CleanupCoordinator coordinator, CleanupService cleanup, TimeProvider clock)
+    CleanupCoordinator coordinator, TimeProvider clock, IKeepRequestStore requests)
 {
     /// <summary>Validates a separate purpose-bound proof without treating a read bearer as write authority.</summary>
     /// <param name="grant">The issued immutable read grant.</param>
@@ -27,58 +27,36 @@ public sealed class PublicNoticeKeepService(IReportingStore store, IPublicNotice
     /// <summary>Creates one durable pending request without changing an existing decision, plan, delivery or deadline.</summary>
     public async Task<PublicKeepRequestResult> CreateAsync(string token, string proof, int position, string reason, CancellationToken ct)
     {
-        reason = (reason ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
-        if (reason.Length is < 3 or > 1000 || reason.Any(character => char.IsControl(character) && character is not ('\n' or '\r' or '\t')))
+        var result = await SubmitAsync(token, proof, [position], KeepReasons.Normalize(reason, true), false, ct).ConfigureAwait(false);
+        var item = result.Items.Single();
+        return new(item.Status, item.CreatedAt, item.AlreadySubmitted);
+    }
+
+    /// <summary>Atomically requests a bounded explicit frozen subset, preserving every existing request and terminal answer.</summary>
+    /// <param name="token">The read capability from the original email.</param>
+    /// <param name="proof">The independent memory-held keep proof.</param>
+    /// <param name="positions">Between one and one hundred explicit frozen ordinals.</param>
+    /// <param name="reason">An optional common explanation.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Every deduplicated per-item result or a generic failure without partial writes.</returns>
+    public Task<PublicKeepBulkResult> CreateBulkAsync(string token, string proof, int[] positions, string? reason, CancellationToken ct) =>
+        SubmitAsync(token, proof, positions, KeepReasons.Normalize(reason, false), true, ct);
+
+    private async Task<PublicKeepBulkResult> SubmitAsync(string token, string proof, int[] positions, string reason, bool bulk, CancellationToken ct)
+    {
+        if (positions is null || positions.Length is < 1 or > 100)
         {
-            throw new ReportingException("Explain why you would like to keep this item using 3 to 1,000 characters.");
+            throw new ReportingException("Select between one and 100 exact notice items.");
         }
         var hash = NoticeTokens.Hash(token) ?? throw Invalid();
         using var lease = await gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
-        var access = await queries.AccessAsync(hash, ct).ConfigureAwait(false) ?? throw Invalid();
-        using var claim = await coordinator.EnterAsync(access.Grant.BatchId, ct).ConfigureAwait(false);
-        var item = await RequiredAsync(token, proof, position, ct).ConfigureAwait(false);
-        var batch = await store.ReadAsync<CleanupBatch>(item.Access.Grant.BatchId, ct).ConfigureAwait(false) ?? throw Invalid();
-        await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
-        var id = Identity.For(item.Access.Grant.BatchId, item.Item.Item.ItemKey, item.Access.Grant.PersonId);
-        var existing = await store.ReadAsync<KeepRequest>(id, ct).ConfigureAwait(false);
-        if (existing is not null)
-        {
-            return Result(existing, true);
-        }
-        var now = clock.GetUtcNow();
-        if (!NoticeLinkLifetime.Active(item.Access, now) || !LibraryAccessRules.RequirementsAvailable(item.Access.Person, [item.Item.Item.AuthorizedLibraryIds], now))
+        var access = await queries.AccessAsync(hash, ct).ConfigureAwait(false);
+        if (access is null || !Authorized(access.Grant, proof) || !NoticeLinkLifetime.Active(access, clock.GetUtcNow()))
         {
             throw Invalid();
         }
-        var keep = new KeepRequest
-        {
-            Id = id,
-            BatchId = item.Access.Grant.BatchId,
-            PersonId = item.Access.Grant.PersonId,
-            ItemKey = item.Item.Item.ItemKey,
-            Reason = reason,
-            CreatedAt = now
-        };
-        var audit = new AuditEntry
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            At = now,
-            Actor = "notice-recipient",
-            Action = "keep-request.created",
-            Detail = JsonSerializer.Serialize(new
-            {
-                KeepRequestId = id,
-                keep.BatchId,
-                Revision = item.Access.Grant.Revision,
-                keep.PersonId,
-                keep.ItemKey,
-                Position = position,
-                Source = "private-notice"
-            }, ModelJson.Options)
-        };
-        ct.ThrowIfCancellationRequested();
-        await store.CommitAsync([ModelJson.Change(keep), ModelJson.Change(audit)], ct).ConfigureAwait(false);
-        return Result(keep, false);
+        using var claim = await coordinator.EnterAsync(access.Grant.BatchId, ct).ConfigureAwait(false);
+        return await requests.SubmitAsync(hash, proof, positions, reason, bulk, ct).ConfigureAwait(false);
     }
 
     private async Task<PublicNoticeKeepItem> RequiredAsync(string token, string proof, int position, CancellationToken ct)

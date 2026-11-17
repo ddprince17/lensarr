@@ -70,7 +70,7 @@ public sealed class PublicNoticeKeepBrowserTests
         Assert.AreEqual(prepared.NoticesCompletedAt, current.NoticesCompletedAt);
         CollectionAssert.AreEqual(prepared.NoticeRecipientIds, current.NoticeRecipientIds);
         Assert.AreEqual(JsonSerializer.Serialize(prepared.Targets), JsonSerializer.Serialize(current.Targets));
-        using var accepted = await fixture.PostAsync($"api/v1/keep-requests/{keep.Id}/decision", new { decision = "accepted" });
+        using var accepted = await fixture.PostAsync($"api/v1/keep-requests/{keep.Id}/decision", new { decision = "accepted", expectedVersion = keep.DecisionVersion, expectedPlanRevision = batch.Revision });
         accepted.EnsureSuccessStatusCode();
         Assert.AreEqual("accepted", (await fixture.Data.Store.ReadAsync<KeepRequest>(keep.Id))!.Status);
         Assert.IsTrue((await fixture.Data.Store.ReadAllAsync<Protection>()).Any(protection => protection.ItemKey == keep.ItemKey));

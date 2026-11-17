@@ -3,6 +3,8 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>A manual title exception or metadata rule that prevents cleanup while active.</summary>
 public record Protection : Entity
 {
+    /// <summary>Server-only provenance for a rule owned solely by one explicit keep decision.</summary>
+    public string? KeepRequestId { get; set; }
     /// <summary>The display name shown to the administrator or recipient.</summary>
     public string Name { get; set; } = "";
     /// <summary>The stable logical-title identifier, resolved through retained aliases.</summary>

@@ -36,35 +36,57 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
         var access = await AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);
-        if (access is null || position < 0 || position >= access.Grant.TotalItems)
+        if (access is null)
         {
             return null;
         }
-        var id = grantId + ":" + position.ToString("D10", CultureInfo.InvariantCulture);
-        var frozen = (await ReportingDb.ReadAsync<PublicNoticeItem>(connection, transaction,
-            "SELECT json FROM documents WHERE type='PublicNoticeItem' AND id=$id", ct, ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
         var plan = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
             "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", access.Grant.BatchId)).ConfigureAwait(false)).SingleOrDefault();
-        if (frozen is null || frozen.GrantId != grantId || frozen.Position != position || plan is null)
+        return (await VerifyKeepItemsAsync(connection, transaction, access, plan, [position], DateTimeOffset.UtcNow, ct).ConfigureAwait(false))?.SingleOrDefault();
+    }
+
+    internal static async Task<PublicNoticeKeepItem[]?> VerifyKeepItemsAsync(SqliteConnection connection, SqliteTransaction transaction,
+        PublicNoticeAccess access, CleanupBatch? plan, int[] positions, DateTimeOffset now, CancellationToken ct)
+    {
+        if (plan is null || positions.Length is < 1 or > 100 || positions.Any(position => position < 0 || position >= access.Grant.TotalItems) ||
+            positions.Distinct().Count() != positions.Length)
         {
             return null;
         }
-        if (access.Grant.KeepItemProofs.Length != access.Grant.TotalItems ||
-            !NoticeTokens.Equal(access.Grant.KeepItemProofs[position], NoticeTokens.KeepItemHash(frozen)))
+        var ids = positions.Select(position => access.Grant.Id + ":" + position.ToString("D10", CultureInfo.InvariantCulture)).ToArray();
+        var frozen = await ReportingDb.ReadAsync<PublicNoticeItem>(connection, transaction,
+            "SELECT json FROM documents WHERE type='PublicNoticeItem' AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", JsonSerializer.Serialize(ids))).ConfigureAwait(false);
+        if (frozen.Length != positions.Length || frozen.Select(item => item.Position).Distinct().Count() != positions.Length ||
+            frozen.Any(item => item.GrantId != access.Grant.Id || !positions.Contains(item.Position) ||
+                item.Id != access.Grant.Id + ":" + item.Position.ToString("D10", CultureInfo.InvariantCulture)))
         {
-            return new(access, frozen, false);
+            return null;
         }
-        var original = plan.Targets.SingleOrDefault(target => target.ItemKey == frozen.Item.ItemKey);
-        if (original is null || !NoticeRecipientReviewProof.MatchesIssued(original, frozen.Target))
+        var originals = plan.Targets.Where(target => frozen.Any(item => item.Item.ItemKey == target.ItemKey)).ToArray();
+        if (originals.Length != frozen.Length || originals.Select(target => target.ItemKey).Distinct().Count() != originals.Length)
         {
-            return new(access, frozen, false);
+            return null;
         }
-        var batch = plan with { Targets = [original] };
-        var inventory = await ReportingReports.InventoryAsync(connection, transaction, batch, ct, true).ConfigureAwait(false);
-        var report = ReportService.Build(batch, access.Person, inventory);
-        var current = report.Requested.Concat(report.Other).SingleOrDefault(item => item.ItemKey == frozen.Item.ItemKey);
-        return new(access, frozen, NoticeRecipientReviewProof.Matches(batch, inventory) && !report.IdentityVerificationFailed &&
-            current is not null && frozen.Item.AuthorizedLibraryIds.Intersect(current.AuthorizedLibraryIds, StringComparer.Ordinal).Any());
+        var issuedMatches = access.Grant.KeepItemProofs.Length == access.Grant.TotalItems && frozen.All(item =>
+            NoticeTokens.Equal(access.Grant.KeepItemProofs[item.Position], NoticeTokens.KeepItemHash(item)) &&
+            NoticeRecipientReviewProof.MatchesIssued(originals.Single(target => target.ItemKey == item.Item.ItemKey), item.Target));
+        if (!issuedMatches)
+        {
+            return frozen.Select(item => new PublicNoticeKeepItem(access, item, false)).ToArray();
+        }
+        var selected = plan with { Targets = [.. originals] };
+        var inventory = await ReportingReports.InventoryAsync(connection, transaction, selected, ct, true).ConfigureAwait(false);
+        var report = ReportService.Build(selected, access.Person, inventory, now: now);
+        var current = report.Requested.Concat(report.Other).ToDictionary(item => item.ItemKey, StringComparer.Ordinal);
+        var verified = NoticeRecipientReviewProof.Matches(selected, inventory) && !report.IdentityVerificationFailed;
+        var byPosition = frozen.ToDictionary(item => item.Position);
+        return positions.Select(position =>
+        {
+            var item = byPosition[position];
+            return new PublicNoticeKeepItem(access, item, verified && current.TryGetValue(item.Item.ItemKey, out var entitled) &&
+                item.Item.AuthorizedLibraryIds.Intersect(entitled.AuthorizedLibraryIds, StringComparer.Ordinal).Any());
+        }).ToArray();
     }
 
     /// <inheritdoc />
@@ -140,7 +162,7 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
         };
     }
 
-    private static async Task<PublicNoticeAccess?> AccessAsync(SqliteConnection connection, SqliteTransaction transaction, string grantId, CancellationToken ct)
+    internal static async Task<PublicNoticeAccess?> AccessAsync(SqliteConnection connection, SqliteTransaction transaction, string grantId, CancellationToken ct)
     {
         await using var command = ReportingDb.Command(connection, transaction, """
             SELECT g.json,p.json,json_extract(b.json,'$.status'),json_extract(b.json,'$.revision'),
