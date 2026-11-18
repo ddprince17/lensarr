@@ -11,6 +11,8 @@ public class ReportingException(string message, int statusCode = 400, Exception?
 {
     /// <summary>Optional typed notice routing, projected explicitly by the HTTP boundary; exception Data is never serialized.</summary>
     public NoticePreparationProblem? NoticePreparation { get; init; }
+    /// <summary>Safe selected-key conflict metadata for atomic administrator decisions.</summary>
+    public KeepDecisionConflict? KeepDecision { get; init; }
     /// <summary>The API HTTP status associated with this user-safe domain error.</summary>
     public int StatusCode { get; } = statusCode;
 }
