@@ -16,6 +16,8 @@ public sealed class CleanupReviewEvidenceTests
     [DataRow("fileChanged")]
     [DataRow("newCopy")]
     [DataRow("sharedFile")]
+    [DataRow("playback")]
+    [DataRow("aliasProtection")]
     public async Task IndexedSelectedMovieEvidencePreservesCanonicalSafety(string change)
     {
         await using var fixture = new TestFixture();
@@ -51,6 +53,26 @@ public sealed class CleanupReviewEvidenceTests
             };
             await fixture.Store.WriteAsync(extra);
             await fixture.Catalog.ReconcileAsync();
+        }
+        if (change == "playback")
+        {
+            var source = (await fixture.Store.ReadAsync<SourceItem>(batch.Targets[0].SourceItemIds[0]))!;
+            await fixture.Store.WriteAsync(new ExternalUser { Id = "viewer", ConnectionId = source.ConnectionId, ExternalId = "viewer", PersonId = "first", Name = "Viewer" });
+            await fixture.Store.WriteAsync(new UsageCounter
+            {
+                Id = "played",
+                ConnectionId = source.ConnectionId,
+                ExternalItemId = source.ExternalId,
+                ExternalUserId = "viewer",
+                PlayCount = 1,
+                LastPlayedAt = fixture.Now
+            });
+        }
+        else if (change == "aliasProtection")
+        {
+            var identity = (await fixture.Store.ReadAsync<ContentIdentity>(CleanupScopes.ParentKey(key)))!;
+            await fixture.Store.WriteAsync(identity with { Aliases = [.. identity.Aliases, "retained-title-alias"] });
+            await fixture.Store.WriteAsync(new Protection { Id = "alias-rule", Name = "Alias rule", ItemKey = "retained-title-alias" });
         }
         var current = await fixture.Cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), default);
         var indexed = await ReadAsync(fixture, batch);

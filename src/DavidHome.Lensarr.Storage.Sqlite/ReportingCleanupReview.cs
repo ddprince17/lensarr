@@ -9,11 +9,15 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingCleanupReview
 {
     internal static async Task<CleanupCandidate[]> ReadAsync(SqliteConnection connection, SqliteTransaction transaction,
-        CleanupBatch batch, DateTimeOffset now, CancellationToken ct)
+        CleanupBatch batch, DateTimeOffset now, CancellationToken ct, Action<DateTimeOffset>? timeBoundary = null)
     {
         CleanupService.Validate(batch.Policy);
         var keys = JsonSerializer.Serialize(batch.Targets.Select(target => target.ItemKey).Distinct());
-        ReportingTvPolicy.Configure(connection, batch.Policy, now);
+        ReportingTvPolicy.Configure(connection, batch.Policy, now, timeBoundary is null ? null : boundary =>
+        {
+            // Indexed dates have millisecond precision; expire conservatively before their rounded predicate boundary.
+            timeBoundary(boundary == DateTimeOffset.MaxValue ? boundary : boundary.AddMilliseconds(-1));
+        });
         await using var prepared = new PreparedCleanupReadiness(connection, transaction);
         await prepared.PrepareAsync("WITH visible AS (SELECT id,root,parent,kind,level,season,episode FROM reporting_tv_discovery " +
             "WHERE id IN (SELECT value FROM json_each($selected)))", command =>

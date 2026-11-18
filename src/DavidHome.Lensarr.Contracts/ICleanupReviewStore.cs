@@ -37,4 +37,16 @@ public interface ICleanupReviewStore
     /// <param name="ct">Worker cancellation.</param>
     /// <returns>False when cancellation, revision, replacement or expiry removed ownership.</returns>
     Task<bool> RenewAsync(CleanupReviewJob job, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct);
+    /// <summary>Captures exact current scope, canonical recipient bindings and safety generation in one read snapshot.</summary>
+    /// <param name="job">The unchanged live worker claim.</param>
+    /// <param name="now">The authoritative snapshot clock.</param>
+    /// <param name="ct">Worker cancellation.</param>
+    /// <returns>Coherent worker-only evidence, or null if ownership or plan binding was lost.</returns>
+    Task<CleanupReviewEvidence?> CaptureAsync(CleanupReviewJob job, DateTimeOffset now, CancellationToken ct);
+    /// <summary>Resumes one bounded page of one-time indexed eligible-header catch-up; lifecycle triggers cover concurrent changes.</summary>
+    /// <param name="limit">Between one and one hundred headers.</param>
+    /// <param name="now">The authoritative scheduling clock.</param>
+    /// <param name="ct">Worker cancellation.</param>
+    /// <returns>The processed header count; an empty phase or durable completion returns zero.</returns>
+    Task<int> CatchUpAsync(int limit, DateTimeOffset now, CancellationToken ct);
 }
