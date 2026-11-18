@@ -146,10 +146,11 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         var revokedIds = approvals.RevokedIds.ToHashSet(StringComparer.Ordinal);
         var scopeHash = NoticeRecipientAcknowledgementBinding.Scope(batch, requirements);
         var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
-        var existingNeedsReview = complete.Count(delivery => delivery.Status != DeliveryStatus.ReviewRequired &&
+        var completedStatuses = complete.Select(delivery =>
             NoticeRecipientDisposition.Classify(preparedBatch, delivery.PersonId, recipientMap.GetValueOrDefault(delivery.PersonId),
                 dispositions[delivery.PersonId].SystemIdentity, false, delivery, requirements, now, approvalByPerson.GetValueOrDefault(delivery.PersonId),
-                revokedIds.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, delivery.PersonId)), scopeHash, selectionHash).RequiresReview);
+                revokedIds.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, delivery.PersonId)), scopeHash, selectionHash)).ToArray();
+        var existingNeedsReview = completedStatuses.Count(status => status.DeliveryStatus != DeliveryStatus.ReviewRequired && status.RequiresReview);
         var result = new NoticeQueueResult(updates.Count(delivery => delivery.Status == DeliveryStatus.Queued),
             complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.SystemIdentity),
             complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.MissingEmail),
@@ -158,8 +159,8 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         {
             ExistingNeedsReview = existingNeedsReview,
             ExcludedNoSend = complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.AdministratorDecision),
-            HeldReview = complete.Count(delivery => delivery.Status == DeliveryStatus.ReviewRequired && delivery.PreparationReviewRequired),
-            HeldBlocked = complete.Count(delivery => delivery.Status == DeliveryStatus.ReviewRequired && !delivery.PreparationReviewRequired)
+            HeldReview = completedStatuses.Count(status => status.Disposition == "heldReview"),
+            HeldBlocked = completedStatuses.Count(status => status.Disposition == "heldBlocked")
         };
         var updatedDocuments = updates.Where(delivery => !expected.TryGetValue(delivery.Id, out var previous) ||
             ModelJson.Change(delivery).Json != ModelJson.Change(previous).Json).Select(ModelJson.Change).ToArray();
