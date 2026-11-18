@@ -53,7 +53,7 @@ public sealed class TvCleanupTests
         await using var fixture = new TestFixture();
         var root = await SeedAsync(fixture);
         var batch = await ReadyAsync(fixture, [CleanupScopes.Key(root, 1, 1)]);
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         if (stage == "execute")
         {
             await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
@@ -71,7 +71,7 @@ public sealed class TvCleanupTests
         });
         if (stage == "review")
         {
-            var blocked = await fixture.Workflow.ReviewAsync(batch.Id, default);
+            var blocked = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
             Assert.IsTrue(blocked.Items.All(item => !item.Eligible));
         }
         else if (stage == "queue")
@@ -154,7 +154,7 @@ public sealed class TvCleanupTests
         var batch = await ReadyAsync(fixture, [season]);
         await fixture.Store.WriteAsync(extra with { Id = Identity.For("plex", "newer"), ExternalId = "newer", EpisodeNumber = 10, Files = [new("/movies/Harbor/newer.mkv", 500)] });
         fixture.Plex.Snapshot = new() { CatalogComplete = true, Items = [.. await fixture.Store.ReadAllAsync<SourceItem>()] };
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         Assert.IsFalse(review.Items.Single().Eligible);
         Assert.AreEqual(0, fixture.Plex.Deletes);
     }
@@ -259,7 +259,7 @@ public sealed class TvCleanupTests
         await fixture.Store.WriteAsync(Connection(fixture, "plex") with { UnmonitorBeforeDelete = true });
         await fixture.Store.WriteAsync(Connection(fixture, "sonarr", ProviderKind.Sonarr) with { MediaServerConnectionId = "plex" });
         var batch = await ReadyAsync(fixture, [CleanupScopes.Key(root, 1, 1)]);
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         var monitoring = review.Items.Single().Actions.Single(action => action.Kind == "unmonitor");
         Assert.IsNotNull(monitoring.EpisodeMonitoring);
         CollectionAssert.AreEqual(new[] { 1 }, monitoring.EpisodeMonitoring.EpisodeIds);

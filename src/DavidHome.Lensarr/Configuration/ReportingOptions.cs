@@ -31,6 +31,10 @@ public sealed class ReportingOptions : IValidatableObject
     [Range(1, 720)]
     public int PermissionFreshnessHours { get; set; } = 24;
 
+    /// <summary>Provisional cleanup review preparation lead time; Reporting__CleanupReviewLeadHours, default 4, permitted 1–168.</summary>
+    [Range(1, 168)]
+    public int CleanupReviewLeadHours { get; set; } = 4;
+
     /// <summary>Total planned items displayed per email; Reporting__EmailItemLimit overrides the default ten.</summary>
     [Range(1, 100, ErrorMessage = "Reporting:EmailItemLimit must be between 1 and 100.")]
     public int EmailItemLimit { get; set; } = 10;

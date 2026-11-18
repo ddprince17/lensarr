@@ -19,19 +19,27 @@ export class LensDialog extends WorkspaceView {
         if (event.target === event.currentTarget) this.workspace.closeModal();
       }}
     >
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <section
+        class="modal ${this.workspace.modal === 'cleanupReview' ? 'modal-cleanup-review' : ''}"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+      >
         <div class="modal-header">
           <h2 id="modal-title">${this.heading}</h2>
           <button
             class="icon-button"
             aria-label="Close dialog"
+            ?data-modal-focus=${this.workspace.modal === 'cleanupReview'}
             ?disabled=${this.workspace.busy && this.workspace.modal !== 'media' && this.workspace.modal !== 'personActivity'}
             @click=${() => this.workspace.closeModal()}
           >
             ${icon('close')}
           </button>
         </div>
-        <div class="modal-body">
+        <div
+          class="modal-body ${this.workspace.modal === 'cleanupReview' ? 'modal-body-cleanup-review' : ''}"
+        >
           ${this.workspace.error ? html`<div class="error" role="alert">${this.workspace.error}</div>` : nothing}
           ${this.content}
         </div>

@@ -1,5 +1,9 @@
 import type { MediaFile } from './media-file';
 export interface CleanupAction {
+  position: number;
+  fileCount: number;
+  affectedSourceCount: number;
+  monitoringEpisodeCount: number;
   kind: 'delete' | 'unmonitor';
   connectionId: string;
   connectionName: string;

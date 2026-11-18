@@ -2,6 +2,7 @@ import type { Policy } from './policy';
 import type { Target } from './target';
 export interface Batch {
   id: string;
+  revision: number;
   name: string;
   policy: Policy;
   targets: Target[];

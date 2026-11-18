@@ -29,6 +29,8 @@ internal sealed class TestFixture : IAsyncDisposable
     public OperationGate Gate { get; } = new();
     public CleanupCoordinator Coordinator { get; } = new();
     public TimeProvider Clock { get; }
+    public SqliteCleanupReviewStore CleanupReviews => new(DatabasePath, Clock, NoticeChanges);
+    public CleanupReviewPreparationService ReviewPreparation => new(CleanupReviews, Sync, Cleanup, Clock);
     public CleanupWorkflowService Workflow { get; }
     public CleanupLifecycleService Lifecycle { get; }
     private IdentityFixture? identity;
@@ -82,8 +84,8 @@ internal sealed class TestFixture : IAsyncDisposable
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
         Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli, Sonarr, Radarr], runtime, SyncStatus, History, SamplingLogger, Diagnostics, clock: Clock);
-        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock);
-        Workflow = new CleanupWorkflowService(Store, Catalog, Cleanup, Sync, Gate, Coordinator, Clock);
+        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock, CleanupReviews);
+        Workflow = new CleanupWorkflowService(Store, Cleanup, CleanupReviews, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Clock,
             new ReadinessDeliveryService(Store, new SqliteReadinessOutbox(DatabasePath), Gate, Coordinator, Sender, runtime, Clock,
                 new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery),
@@ -93,6 +95,34 @@ internal sealed class TestFixture : IAsyncDisposable
             new SmtpDispatchSession(new SmtpDispatchLease(Store, Clock, runtime.SmtpDelivery), Clock, NullLogger<SmtpDispatchSession>.Instance, Diagnostics));
         PlexSetup = new PlexSetupService(new PlexAccountClient(accountClient), new PlexSetupSessions(setupCache, TimeProvider.System),
             new PlainSecrets(), TimeProvider.System, [Plex], NullLogger<PlexSetupService>.Instance, Diagnostics);
+    }
+
+    public async Task<CleanupExecutionReview> PrepareCleanupReviewAsync(string id, CancellationToken ct)
+    {
+        var batch = await Cleanup.RequiredAsync(id, ct);
+        if (batch.Status != BatchStatus.Ready || batch.DeleteAfter is null || batch.DeleteAfter > Clock.GetUtcNow())
+        {
+            throw new ReportingException("Complete notices and the waiting period before the final review.", 409);
+        }
+        var status = await CleanupReviews.RequestAsync(id, batch.Revision, null, true, Clock.GetUtcNow(), ct);
+        for (var attempt = 0; attempt < 25; attempt++)
+        {
+            var job = await CleanupReviews.TryClaimAsync(Guid.NewGuid().ToString("N"), Clock.GetUtcNow(), Clock.GetUtcNow().AddMinutes(2), ct);
+            if (job is null)
+            {
+                throw new ReportingException("The synthetic review fixture has no due claim.", 409);
+            }
+            if (!await ReviewPreparation.ProcessAsync(job, ct))
+            {
+                throw new ReportingException("The review changed while preparing. Request fresh checks.", 409);
+            }
+            if (job.BatchId == id)
+            {
+                status = await CleanupReviews.StatusAsync(id, Clock.GetUtcNow(), ct);
+                return await CleanupReviews.ManifestAsync(id, status.ReviewId!, batch.Revision, false, ct);
+            }
+        }
+        throw new InvalidOperationException("Synthetic review fixture exceeded its bounded claim limit.");
     }
 
     public async Task InitializeAsync()
@@ -144,7 +174,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public async Task PrepareExecutionAsync(string id, string actor = "admin", CancellationToken ct = default)
     {
         await Lifecycle.ProcessAsync(ct);
-        var review = await Workflow.ReviewAsync(id, ct);
+        var review = await PrepareCleanupReviewAsync(id, ct);
         await Workflow.QueueExecutionAsync(id, review.Id, actor, ct);
     }
 

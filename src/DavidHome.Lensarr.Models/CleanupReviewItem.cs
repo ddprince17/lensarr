@@ -3,6 +3,12 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>The current checks and exact configured actions for a captured plan title.</summary>
 public sealed record CleanupReviewItem
 {
+    /// <summary>The stable position inside this immutable review generation.</summary>
+    public int Position { get; init; }
+    /// <summary>The complete operation count, independently of its child page.</summary>
+    public int ActionCount { get; init; }
+    /// <summary>The complete frozen label count, independently of its child page.</summary>
+    public int EpisodeCount { get; init; }
     /// <summary>The title identity captured by the draft.</summary>
     public string ItemKey { get; init; } = "";
     /// <summary>The title displayed in the plan and final review.</summary>

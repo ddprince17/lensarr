@@ -77,7 +77,7 @@ public sealed class LibraryAccessLifecycleTests
         await fixture.Store.WriteAsync(person);
         Assert.IsNull(await fixture.PublicNotices.AccessAsync(token, default));
         Assert.IsTrue((await fixture.NoticeQueries.AccessAsync(grantId, default))!.Revoked);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.ReviewAsync(batch.Id, default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.PrepareCleanupReviewAsync(batch.Id, default));
         await fixture.Reports.SendQueuedAsync(default);
         Assert.AreEqual(1, fixture.Sender.Calls);
     }
