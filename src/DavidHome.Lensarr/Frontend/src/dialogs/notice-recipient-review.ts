@@ -28,7 +28,9 @@ export class NoticeRecipientReview extends ControllerView<ReportsController> {
     const reasons = Object.entries(summary.notNotifiedReasons ?? {});
     const notNotified =
       summary.notNotified ?? summary.heldReview + summary.heldBlocked + summary.excludable;
-    return html`<p>Send notices to ${summary.total} captured recipients for revision ${preparation.revision}?</p>
+    return html`<p>
+        Send notices to ${summary.total} captured recipients for revision ${preparation.revision}?
+      </p>
       <p>
         <strong>${summary.eligible} eligible</strong> will be queued.
         <strong>${notNotified} will not be notified.</strong>
