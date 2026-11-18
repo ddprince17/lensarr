@@ -46,8 +46,12 @@ internal static class ReportingReports
         return (built.Reports, batch, built.Snapshot, built.Impacts, people.HasMore, people.NextCursor);
     }
 
-    internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct)
+    internal static async Task<RecipientReport[]> CapturedAsync(string connectionString, string batchId, CancellationToken ct, string[]? personIds = null)
     {
+        if (personIds is { Length: < 1 or > 100 })
+        {
+            throw new ReportingException("Review at most one hundred exact captured recipients at a time.");
+        }
         await using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
@@ -56,8 +60,8 @@ internal static class ReportingReports
             "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
             ?? throw new ReportingException("Cleanup batch not found.", 404);
         var people = await ReportingDb.ReadAsync<Person>(connection, transaction,
-            "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids))", ct,
-            ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds))).ConfigureAwait(false);
+            "SELECT json FROM reporting_people WHERE id IN (SELECT value FROM json_each($ids)) AND ($scope IS NULL OR id IN (SELECT value FROM json_each($scope)))", ct,
+            ("$ids", JsonSerializer.Serialize(batch.NoticeRecipientIds)), ("$scope", personIds is null ? null : JsonSerializer.Serialize(personIds))).ConfigureAwait(false);
         return (await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false)).Reports;
     }
 
@@ -65,6 +69,14 @@ internal static class ReportingReports
         CleanupBatch batch, Person[] people, CancellationToken ct)
     {
         var inventory = await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
+        var snapshot = await RequestSnapshotAsync(connection, transaction, inventory, people, ct).ConfigureAwait(false);
+        var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
+        var impacts = ReportService.SharedImpacts(batch, snapshot);
+        return ([.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], snapshot, impacts);
+    }
+    private static async Task<LibrarySnapshot> RequestSnapshotAsync(SqliteConnection connection, SqliteTransaction transaction,
+        LibrarySnapshot inventory, Person[] people, CancellationToken ct)
+    {
         var resolvedTitleKeys = JsonSerializer.Serialize(inventory.Titles.Select(title => title.Key));
         var personKeys = JsonSerializer.Serialize(people.Select(person => person.Id));
         var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction, """
@@ -80,11 +92,29 @@ internal static class ReportingReports
             GROUP BY a.connection,json_extract(r.json,'$.externalUserId'),json_extract(r.json,'$.kind'),json_extract(r.json,'$.tmdbId'),json_extract(r.json,'$.tvdbId'),
               json_extract(r.json,'$.is4K'),json_extract(r.json,'$.seasons')
             """, ct, ("$people", personKeys), ("$titles", resolvedTitleKeys)).ConfigureAwait(false);
-        var snapshot = inventory with { Users = accounts, People = people, Requests = requests };
-        var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
-        var impacts = ReportService.SharedImpacts(batch, snapshot);
-        return ([.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], snapshot, impacts);
+        return inventory with { Users = accounts, People = people, Requests = requests };
     }
+
+    internal static async Task<NoticeQueueCapture> CaptureQueueAsync(string connectionString, string batchId, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var batch = (await ReportingDb.ReadAsync<CleanupBatch>(connection, transaction,
+            "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id", ct, ("$id", batchId)).ConfigureAwait(false)).SingleOrDefault()
+            ?? throw new ReportingException("Cleanup batch not found.", 404);
+        var settings = (await ReportingDb.ReadAsync<AppSettings>(connection, transaction,
+            "SELECT json FROM documents WHERE type='AppSettings' AND id='settings'", ct).ConfigureAwait(false)).SingleOrDefault() ?? new();
+        var deliveries = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction,
+            "SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision",
+            ct, ("$batch", batch.Id), ("$revision", batch.Revision)).ConfigureAwait(false);
+        var recipients = await ReportingNoticeRecipients.ReadAsync(connection, transaction, batch.NoticeRecipientIds, ct).ConfigureAwait(false);
+        var inventory = await InventoryAsync(connection, transaction, batch, ct, true).ConfigureAwait(false);
+        var snapshot = await RequestSnapshotAsync(connection, transaction, inventory, recipients.People, ct).ConfigureAwait(false);
+        return new(batch, settings, deliveries, snapshot.Connections, snapshot.Sources, snapshot.Titles, recipients.Accounts, recipients.People, snapshot.Requests);
+    }
+
     private static IReadOnlyDictionary<string, CachedImage[]> Artwork(RecipientReport report, CleanupBatch batch, LibrarySnapshot snapshot, IReadOnlyDictionary<string, string[]> impacts)
     {
         var result = new Dictionary<string, CachedImage[]>(StringComparer.Ordinal);

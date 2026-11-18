@@ -25,12 +25,20 @@ public sealed class SqliteReportingQueries : IReportingQueries, IPlaybackScopeQu
     }
 
     /// <inheritdoc />
+    public Task<NoticeRecipientFacts> NoticeRecipientFactsAsync(string personId, CancellationToken cancellationToken = default) =>
+        ReportingNoticeRecipients.ReadForPersonAsync(connectionString, personId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<NoticeQueueCapture> CaptureNoticeQueueAsync(string batchId, CancellationToken cancellationToken = default) =>
+        ReportingReports.CaptureQueueAsync(connectionString, batchId, cancellationToken);
+
+    /// <inheritdoc />
     public Task<bool> NoticeReviewSelectionVerifiedAsync(string batchId, CancellationToken cancellationToken = default) =>
         ReportingReports.IdentitiesVerifiedAsync(connectionString, batchId, cancellationToken, true);
 
     /// <inheritdoc />
-    public Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default) =>
-        ReportingReports.CapturedAsync(connectionString, batchId, cancellationToken);
+    public Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default, string[]? personIds = null) =>
+        ReportingReports.CapturedAsync(connectionString, batchId, cancellationToken, personIds);
 
     /// <inheritdoc />
     public async Task<bool> HasNoticeHistoryAsync(string batchId, CancellationToken cancellationToken = default)

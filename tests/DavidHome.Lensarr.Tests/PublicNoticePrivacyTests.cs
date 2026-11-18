@@ -107,7 +107,7 @@ public sealed class PublicNoticePrivacyTests
         var originalMail = delivery.NoticeContentCiphertext;
         Assert.AreEqual(2, grants.Length);
         Assert.AreEqual(5, grants.Single(grant => grant.Id == delivery.PublicNoticeGrantId).TotalItems);
-        await fixture.Store.WriteAsync(delivery with { Status = DeliveryStatus.Uncertain });
+        await fixture.Store.WriteAsync(delivery with { Status = DeliveryStatus.Failed });
         var person = (await fixture.Store.ReadAsync<Person>("first"))!;
         await fixture.Store.WriteAsync(person with { AllowedLibraryIds = ["*"] });
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.RetryAsync(delivery.Id, "admin", default));
@@ -116,7 +116,7 @@ public sealed class PublicNoticePrivacyTests
         var unchanged = (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!;
         Assert.AreEqual(originalMail, unchanged.NoticeContentCiphertext);
         Assert.AreEqual(delivery.PublicNoticeGrantId, unchanged.PublicNoticeGrantId);
-        Assert.AreEqual(DeliveryStatus.Uncertain, unchanged.Status);
+        Assert.AreEqual(DeliveryStatus.Failed, unchanged.Status);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 

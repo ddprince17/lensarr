@@ -11,6 +11,38 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class SmtpReportSenderTests
 {
+    [TestMethod]
+    public async Task ExplicitSmtpAcceptanceRemainsSuccessfulWhenQuitFailsAfterSubmission()
+    {
+        await using var fixture = new TestFixture();
+        using var certificate = SmtpTestCertificates.Create();
+        await using var server = new SmtpTlsFixture(certificate, "ssl", NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics)
+        {
+            FailQuitAfterAcceptance = true
+        };
+        var logger = new RecordingLogger<SmtpReportSender>();
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, logger);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await sender.SendAsync(new ReportDelivery
+        {
+            Id = "accepted-before-quit",
+            Recipient = "recipient@example.test",
+            Subject = "Synthetic acceptance test",
+            Html = "<p>Already accepted</p>"
+        }, new SmtpSettings
+        {
+            Host = "localhost",
+            Port = server.Port,
+            Security = "ssl",
+            AllowSelfSignedCertificates = true,
+            FromAddress = "sender@example.test"
+        }, timeout.Token);
+        await server.Completion;
+        Assert.IsTrue(server.Submitted);
+        Assert.IsTrue(server.QuitReceived);
+        Assert.IsNull(server.Failure, "The fixture rejected QUIT only after its positive final DATA response.");
+    }
+
     [DataTestMethod]
     [DataRow("starttls", false)]
     [DataRow("starttls", true)]
@@ -21,7 +53,7 @@ public sealed class SmtpReportSenderTests
         await using var fixture = new TestFixture();
         using var certificate = SmtpTestCertificates.Create();
         await using var server = new SmtpTlsFixture(certificate, security, NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics);
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance);
         var smtp = new SmtpSettings
         {
             Host = "localhost",
@@ -38,7 +70,7 @@ public sealed class SmtpReportSenderTests
         }
         else
         {
-            var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(delivery, smtp, timeout.Token));
+            var failure = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(delivery, smtp, timeout.Token));
             StringAssert.Contains(failure.Message, "TLS negotiation failed");
         }
         await server.Completion;
@@ -61,9 +93,9 @@ public sealed class SmtpReportSenderTests
             ? SmtpTestCertificates.Create(notBefore: DateTimeOffset.UtcNow.AddDays(-7), notAfter: DateTimeOffset.UtcNow.AddDays(-1))
             : SmtpTestCertificates.Create("other.example.test");
         await using var server = new SmtpTlsFixture(certificate, security, NullLogger<SmtpTlsFixture>.Instance, fixture.Diagnostics);
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(new()
+        var failure = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(new()
         {
             Recipient = "recipient@example.test"
         }, new()
@@ -86,14 +118,14 @@ public sealed class SmtpReportSenderTests
         await fixture.InitializeAsync();
         var secrets = new SecretProtector(new EphemeralDataProtectionProvider());
         var diagnostics = new ExceptionDiagnostics(fixture.Store, secrets, NullLogger<ExceptionDiagnostics>.Instance);
-        var sender = new SmtpReportSender(secrets, diagnostics);
+        var sender = new SmtpReportSender(secrets, diagnostics, NullLogger<SmtpReportSender>.Instance);
         const string password = "unsaved-smtp-password";
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var rejection = RejectAsync(listener, password, timeout.Token);
 
-        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(new()
+        var failure = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(new()
         {
             Recipient = "recipient@example.test",
             Subject = "Test email",
@@ -126,7 +158,7 @@ public sealed class SmtpReportSenderTests
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         var token = NoticeTokens.Create();
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, fixture.NoticeProtection);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance, fixture.NoticeProtection);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -136,7 +168,7 @@ public sealed class SmtpReportSenderTests
             Recipient = "recipient@example.test",
             NoticeContentCiphertext = fixture.NoticeProtection.ProtectMail(new("<p>Private notice</p>", "Private notice", token))
         };
-        var error = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(delivery, new()
+        var error = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(delivery, new()
         {
             Host = "127.0.0.1",
             Port = ((IPEndPoint)listener.LocalEndpoint).Port,
@@ -153,13 +185,13 @@ public sealed class SmtpReportSenderTests
     public async Task ConnectionRefusalIdentifiesTheServerPortAndSocketFailure()
     {
         await using var fixture = new TestFixture();
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance);
         using var reserved = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         var port = ((IPEndPoint)reserved.LocalEndPoint!).Port;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(new()
+        var failure = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(new()
         {
             Recipient = "recipient@example.test"
         }, new()
@@ -180,13 +212,13 @@ public sealed class SmtpReportSenderTests
     public async Task MissingStartTlsCapabilityExplainsTheSecurityMismatch()
     {
         await using var fixture = new TestFixture();
-        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics);
+        var sender = new SmtpReportSender(new PlainSecrets(), fixture.Diagnostics, NullLogger<SmtpReportSender>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var exchange = NoStartTlsAsync(listener, timeout.Token);
 
-        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => sender.SendAsync(new()
+        var failure = await Assert.ThrowsExceptionAsync<SmtpSubmissionException>(() => sender.SendAsync(new()
         {
             Recipient = "recipient@example.test"
         }, new()

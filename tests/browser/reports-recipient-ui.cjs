@@ -381,7 +381,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await expect(page.getByText('Configure recipients’ email', { exact: false })).toHaveCount(0);
     await expect(page.getByText('Email is not configured.', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Search recipients', { exact: true })).toHaveCount(0);
-    await expect(page.getByLabel('Search deliveries', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search names, emails or status', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Email acceptance', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Keep requests', exact: true })).toHaveCount(0);
     await expect(page.locator('.report-layout')).toHaveCount(0);
@@ -449,7 +449,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await expect(page.getByRole('alert')).toContainText('Active plans could not be loaded.');
     await expect(emptyState).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'View cleanup plans', exact: true })).toHaveCount(0);
-    await expect(page.getByLabel('Search deliveries', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Search names, emails or status', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Search recipients', { exact: true })).toHaveCount(0);
     expect(previewQueries.length).toBe(beforeNoPlans.previews);
     expect(auxiliaryQueries.filter(query => query === 'deliveries').length).toBe(beforeNoPlans.deliveries);

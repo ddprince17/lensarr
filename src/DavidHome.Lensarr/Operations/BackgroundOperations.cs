@@ -66,7 +66,6 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
                 Running = true;
                 await using var scope = _scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<CleanupLifecycleService>().ProcessAsync(stoppingToken);
-                await scope.ServiceProvider.GetRequiredService<ReportService>().SendQueuedAsync(stoppingToken);
                 if (DateTimeOffset.UtcNow >= nextPrune)
                 {
                     await scope.ServiceProvider.GetRequiredService<SyncHistoryService>().PruneAsync(stoppingToken);

@@ -4,14 +4,16 @@ using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
 using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
 
 namespace DavidHome.Lensarr.Notifications.Email;
 
 /// <summary>Submits removal notices through TLS SMTP with deterministic message identifiers.</summary>
 /// <param name="secrets">Persistent application secret protection.</param>
 /// <param name="diagnostics">Redacts SMTP credentials and the private bearer from failures.</param>
+/// <param name="logger">Credential-safe evidence when disconnect fails after known acceptance.</param>
 /// <param name="notices">Purpose-separated private mail protection; operational test/readiness messages have no private envelope.</param>
-public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnostics diagnostics, INoticeProtection? notices = null) : IReportSender
+public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnostics diagnostics, ILogger<SmtpReportSender> logger, INoticeProtection? notices = null) : IReportSender
 {
     private readonly ISecretProtector _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -24,13 +26,13 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
     {
         if (!MailboxAddress.TryParse(delivery.Recipient, out var recipient) || !MailboxAddress.TryParse(settings.FromAddress, out var from))
         {
-            throw new ReportingException("Configure valid recipient and sender email addresses.");
+            throw new SmtpSubmissionException("Configure valid recipient and sender email addresses.", false, reason: SmtpFailureReason.Configuration);
         }
         var security = settings.Security switch
         {
             "starttls" => SecureSocketOptions.StartTls,
             "ssl" => SecureSocketOptions.SslOnConnect,
-            _ => throw new ReportingException("SMTP requires STARTTLS or TLS on connect.")
+            _ => throw new SmtpSubmissionException("SMTP requires STARTTLS or TLS on connect.", false, reason: SmtpFailureReason.Configuration)
         };
         var message = new MimeMessage();
         message.MessageId = delivery.Id + "@lensarr.local";
@@ -56,7 +58,17 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
         }
         await ExecuteSmtpAsync(() => client.SendAsync(message, ct), settings, "message submission", noticeSecret, keepSecret).ConfigureAwait(false);
         // SMTP acceptance is persisted separately from delivery to an inbox.
-        await ExecuteSmtpAsync(() => client.DisconnectAsync(true, ct), settings, "disconnect", noticeSecret, keepSecret).ConfigureAwait(false);
+        try
+        {
+            await client.DisconnectAsync(true, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // SendAsync already returned a positive SMTP acceptance; a broken QUIT must never authorize resending it.
+            var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext, PlexAccountSecretCiphertext = noticeSecret };
+            logger.LogWarning(_diagnostics.Sanitize(exception, provider, keepSecret),
+                "SMTP accepted delivery {DeliveryId}; disconnect failed after acceptance. This notice must not be resent.", delivery.Id);
+        }
     }
 
     private async Task ExecuteSmtpAsync(Func<Task> operation, SmtpSettings settings, string step, string noticeSecret, string keepSecret)
@@ -71,6 +83,23 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
             var provider = new Connection { SecretCiphertext = settings.PasswordCiphertext, PlexAccountSecretCiphertext = noticeSecret };
             var diagnostic = _diagnostics.Sanitize(ex, provider, keepSecret);
             var message = _diagnostics.SanitizeText(FailureMessage(ex, settings, step), provider, keepSecret);
+            var command = ex as SmtpCommandException;
+            if (step != "message submission" || command is not null && (int)command.StatusCode is >= 400 and < 600 &&
+                command.ErrorCode is SmtpErrorCode.SenderNotAccepted or SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.MessageNotAccepted)
+            {
+                int? code = command is null ? null : (int)command.StatusCode;
+                var temporary = code is >= 400 and < 500 || code is null && ex is SocketException or IOException;
+                var reason = command?.ErrorCode switch
+                {
+                    SmtpErrorCode.SenderNotAccepted => SmtpFailureReason.Sender,
+                    SmtpErrorCode.RecipientNotAccepted => SmtpFailureReason.Recipient,
+                    SmtpErrorCode.MessageNotAccepted => SmtpFailureReason.Message,
+                    _ when step == "authentication" => SmtpFailureReason.Authentication,
+                    _ when ex is NotSupportedException => SmtpFailureReason.Configuration,
+                    _ => SmtpFailureReason.Connection
+                };
+                throw new SmtpSubmissionException(message, temporary, code, innerException: diagnostic, reason: reason);
+            }
             throw new ReportingException(message, 502, diagnostic);
         }
     }

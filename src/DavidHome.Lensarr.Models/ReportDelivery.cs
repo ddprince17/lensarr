@@ -3,6 +3,16 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>A persistent recipient notice with an SMTP acceptance or uncertain outcome.</summary>
 public record ReportDelivery : Entity
 {
+    /// <summary>The reviewed display name retained when the recipient cannot currently be resolved.</summary>
+    public string RecipientName { get; set; } = "";
+    /// <summary>The earliest automatic retry or freshness recheck, always within the existing notice lifetime.</summary>
+    public DateTimeOffset? NextAttemptAt { get; set; }
+    /// <summary>The unique durable SMTP attempt claim; never authorizes resending an uncertain attempt.</summary>
+    public string? SmtpClaimId { get; set; }
+    /// <summary>The structured, safe negative SMTP response code, when available.</summary>
+    public int? SmtpStatusCode { get; set; }
+    /// <summary>The safe failure category used for administrator guidance.</summary>
+    public SmtpFailureReason? SmtpFailureReason { get; set; }
     /// <summary>Frozen item permission alternatives for freshness checks before SMTP submission.</summary>
     public string[][] LibraryAccessRequirements { get; set; } = [];
     /// <summary>The stable cleanup plan identifier.</summary>
@@ -25,6 +35,8 @@ public record ReportDelivery : Entity
     public DeliveryStatus Status { get; set; }
     /// <summary>Durable SMTP claims; zero proves a newly prepared outbox has never been attempted, while null is unknown.</summary>
     public int? SmtpAttemptCount { get; set; }
+    /// <summary>The lifetime attempt count at the start of this explicitly authorized automatic cycle; lifetime history is never reset.</summary>
+    public int SmtpCycleStartAttemptCount { get; set; }
     /// <summary>The durable first SMTP claim, persisted before any provider action and never cleared on retry.</summary>
     public DateTimeOffset? SmtpAttemptedAt { get; set; }
     /// <summary>The explicit no-send reason, distinct from accepted delivery.</summary>

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 
@@ -20,6 +21,8 @@ public sealed class LibraryAccessLifecycleTests
         await fixture.Reports.QueueAsync(batch.Id, "admin", default);
         var delivery = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single();
         var token = PublicNoticeTestPlan.Token(fixture, delivery);
+        var grants = JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeGrant>(), ModelJson.Options);
+        var items = JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeItem>(), ModelJson.Options);
         var grantId = delivery.PublicNoticeGrantId!;
         Assert.IsNotNull(await fixture.PublicNotices.AccessAsync(token, default));
         var fingerprint = NoticeTokens.Preferences(person);
@@ -28,13 +31,31 @@ public sealed class LibraryAccessLifecycleTests
         Assert.IsFalse((await fixture.NoticeQueries.AccessAsync(grantId, default))!.Revoked);
         await fixture.Reports.SendQueuedAsync(default);
         Assert.AreEqual(0, fixture.Sender.Calls);
-        Assert.AreEqual(DeliveryStatus.Queued, (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!.Status);
+        var paused = (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!;
+        Assert.AreEqual(DeliveryStatus.Paused, paused.Status);
+        Assert.AreEqual(0, paused.SmtpAttemptCount);
+        Assert.IsNull(paused.SmtpClaimId);
+        Assert.IsNotNull(paused.NextAttemptAt);
+        Assert.AreEqual(delivery.NoticeContentCiphertext, paused.NoticeContentCiphertext);
         Assert.IsNull((await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticesCompletedAt);
         person.LibraryGrants = [new("plex:movies", clock.Now.AddHours(24))];
         await fixture.Store.WriteAsync(person);
         Assert.AreEqual(fingerprint, NoticeTokens.Preferences(person));
         Assert.IsNotNull(await fixture.PublicNotices.AccessAsync(token, default));
+        Assert.IsNull((await fixture.Store.ReadAsync<Person>(person.Id))!.LibraryAccessInvalidatedAt);
+        Assert.IsTrue(grants == JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeGrant>(), ModelJson.Options));
+        Assert.IsTrue(items == JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeItem>(), ModelJson.Options));
         await fixture.Reports.SendQueuedAsync(default);
+        Assert.AreEqual(0, fixture.Sender.Calls, "Fresh reads restore immediately; background submission retains its durable due time.");
+        clock.Now = paused.NextAttemptAt!.Value;
+        await fixture.Reports.SendQueuedAsync(default);
+        var accepted = (await fixture.Store.ReadAsync<ReportDelivery>(delivery.Id))!;
+        Assert.AreEqual(DeliveryStatus.Accepted, accepted.Status);
+        Assert.AreEqual(1, accepted.SmtpAttemptCount);
+        Assert.AreEqual(delivery.NoticeContentCiphertext, accepted.NoticeContentCiphertext);
+        Assert.AreEqual(delivery.PublicNoticeGrantId, accepted.PublicNoticeGrantId);
+        Assert.IsTrue(grants == JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeGrant>(), ModelJson.Options));
+        Assert.IsTrue(items == JsonSerializer.Serialize(await fixture.Store.ReadAllAsync<PublicNoticeItem>(), ModelJson.Options));
         Assert.AreEqual(1, fixture.Sender.Calls);
         batch = (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!;
         var deadline = batch.DeleteAfter;

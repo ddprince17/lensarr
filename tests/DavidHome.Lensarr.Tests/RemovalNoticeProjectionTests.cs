@@ -236,7 +236,7 @@ public sealed class RemovalNoticeProjectionTests
         var deliveries = await fixture.Store.ReadAllAsync<ReportDelivery>();
         Assert.AreEqual(DeliveryStatus.Accepted, deliveries.Single(delivery => delivery.Id == "Accepted").Status);
         Assert.AreEqual(DeliveryStatus.Uncertain, deliveries.Single(delivery => delivery.Id == "Uncertain").Status);
-        Assert.AreEqual(DeliveryStatus.Sending, deliveries.Single(delivery => delivery.Id == "Sending").Status);
+        Assert.AreEqual(DeliveryStatus.Uncertain, deliveries.Single(delivery => delivery.Id == "Sending").Status, "An ownerless historical Sending row must remain non-retryable and recover conservatively.");
         Assert.IsNull((await fixture.Store.ReadAsync<CleanupBatch>("attempted"))!.NoticesCompletedAt);
     }
 

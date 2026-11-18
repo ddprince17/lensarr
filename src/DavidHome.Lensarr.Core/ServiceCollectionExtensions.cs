@@ -23,6 +23,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<SyncStatus>();
         services.AddSingleton<IProgress<ProviderReadProgress>>(provider => provider.GetRequiredService<SyncStatus>());
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(provider => provider.GetRequiredService<ReportingRuntime>().SmtpDelivery);
+        services.AddScoped<SmtpDispatchLease>();
+        services.AddScoped<SmtpDispatchSession>();
+        services.AddScoped<ReadinessDeliveryService>();
         services.AddSingleton<IExceptionDiagnostics, ExceptionDiagnostics>();
         services.AddSingleton<SyncHistoryService>();
         services.AddSingleton<CatalogService>();

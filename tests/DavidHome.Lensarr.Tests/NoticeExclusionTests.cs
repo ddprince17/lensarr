@@ -18,6 +18,8 @@ public sealed class NoticeExclusionTests
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 
@@ -36,6 +38,8 @@ public sealed class NoticeExclusionTests
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
     }
 
     [TestMethod]
@@ -167,6 +171,8 @@ public sealed class NoticeExclusionTests
         Assert.AreEqual(status, (await fixture.Store.ReadAsync<ReportDelivery>(original.Id))!.Status);
         Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 
@@ -195,9 +201,13 @@ public sealed class NoticeExclusionTests
         await using var command = connection.CreateCommand();
         command.CommandText = "CREATE TRIGGER reject_exclusion BEFORE INSERT ON documents WHEN new.type='ReportDelivery' AND json_extract(new.json,'$.status')='excluded' BEGIN SELECT RAISE(ABORT,'synthetic exclusion rollback'); END";
         await command.ExecuteNonQueryAsync();
-        await Assert.ThrowsExceptionAsync<SqliteException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        Assert.AreEqual(409, failure.StatusCode);
+        Assert.IsInstanceOfType<SqliteException>(failure.InnerException);
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
         Assert.IsFalse((await fixture.Store.ReadAllAsync<AuditEntry>()).Any(entry => entry.Action == "notice.recipient.excluded"));
     }
 
@@ -222,6 +232,8 @@ public sealed class NoticeExclusionTests
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 

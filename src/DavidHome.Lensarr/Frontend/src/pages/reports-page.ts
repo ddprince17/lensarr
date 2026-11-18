@@ -1,10 +1,10 @@
+import '../components/notice-deliveries';
 import '../components/listing-search';
 import '../components/listing-pagination';
 import { html, nothing } from 'lit';
 import { ControllerView } from '../components/controller-view';
 import type { ReportsController } from '../controllers/reports-controller';
 import { avatar } from '../templates/avatar';
-import { badge } from '../templates/badge';
 import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
@@ -241,62 +241,12 @@ export class ReportsPage extends ControllerView<ReportsController> {
               </section>`
     }
     ${
-      this.workspace.admin &&
-      this.controller.hasActivePlanSelection &&
-      this.controller.deliveryListing.state.items.length
-        ? html`<section class="card mt-6">
-            <div class="card-header">
-              <h2>Email acceptance</h2>
-              <span class="muted text-xs">SMTP acceptance does not confirm inbox delivery</span>
-            </div>
-            <listing-search
-              label="Search deliveries"
-              .listing=${this.controller.deliveryListing}
-              .revision=${this.revision}
-            ></listing-search>
-            <div class="table-wrap">
-              <table class="deliveries-table" aria-label="Email acceptance">
-                <thead>
-                  <tr>
-                    <th>Recipient</th>
-                    <th>Status</th>
-                    <th>Accepted</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this.controller.deliveryListing.state.items.map(
-                    (d) =>
-                      html`<tr>
-                        <td>${d.recipient}</td>
-                        <td>${badge(d.status)}</td>
-                        <td>${date(d.sentAt)}</td>
-                        <td class="whitespace-normal">
-                          ${d.error || '—'}${['failed', 'uncertain'].includes(d.status) ? html`<button class="button small mt-2" ?disabled=${this.workspace.busy || this.workspace.session!.demo} @click=${() => this.controller.retryDelivery(d.id)}>Retry notice</button>` : nothing}
-                        </td>
-                      </tr>`,
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <listing-pagination
-              label="Deliveries"
-              .listing=${this.controller.deliveryListing}
-              .revision=${this.revision}
-            ></listing-pagination>
-          </section>`
-        : this.workspace.admin && this.controller.hasActivePlanSelection
-          ? html`<listing-search
-                label="Search deliveries"
-                .listing=${this.controller.deliveryListing}
-                .revision=${this.revision}
-              ></listing-search
-              ><listing-pagination
-                label="Deliveries"
-                .listing=${this.controller.deliveryListing}
-                .revision=${this.revision}
-              ></listing-pagination>`
-          : nothing
+      this.workspace.admin && this.controller.hasActivePlanSelection
+        ? html`<notice-deliveries
+            .controller=${this.controller}
+            .revision=${this.revision}
+          ></notice-deliveries>`
+        : nothing
     }
     ${
       !this.workspace.admin || this.controller.hasActivePlanSelection

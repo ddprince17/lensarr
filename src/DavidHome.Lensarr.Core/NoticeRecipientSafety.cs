@@ -4,8 +4,72 @@ using DavidHome.Lensarr.Models;
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Preserves captured obligations except explicit audited no-send decisions for never-attempted recipients.</summary>
-internal static class NoticeRecipientSafety
+public static class NoticeRecipientSafety
 {
+    /// <summary>Revalidates a prepared queue against current scoped canonical facts; never changes recipients or delivery obligations.</summary>
+    public static IReadOnlyDictionary<string, Person> ValidatePreparedQueue(CleanupBatch batch, ReportDelivery[] prepared, ReportDelivery[] complete,
+        Connection[] connections, ExternalUser[] accounts, Person[] profiles, DateTimeOffset now)
+    {
+        var evidence = Classify(connections, accounts, profiles);
+        if (RequiresReview(batch, evidence))
+        {
+            throw new ReportingException("Captured recipient identity or library access changed during preparation. Review recipients and delivery history; nothing was queued.", 409);
+        }
+        if (batch.NoticeRecipientIds.Any(id => TemporarilyUnavailable(id, evidence, now, batch)))
+        {
+            throw new ReportingException("Captured permissions need fresh verification. No message or waiting deadline was changed.", 409);
+        }
+        if (complete.Any(delivery => delivery.BatchId != batch.Id || delivery.BatchRevision != batch.Revision ||
+                !batch.NoticeRecipientIds.Contains(delivery.PersonId)) || complete.GroupBy(delivery => delivery.PersonId).Any(group => group.Count() != 1))
+        {
+            throw new ReportingException("Existing notice records do not match the exact captured recipients. Review delivery history; nothing was changed.", 409);
+        }
+        foreach (var exclusion in batch.NoticeExclusions)
+        {
+            var delivery = complete.SingleOrDefault(delivery => delivery.Id == exclusion.DeliveryId);
+            if (!ReviewedExclusion(batch, exclusion.PersonId, evidence) || delivery is null || delivery.Status != DeliveryStatus.Excluded ||
+                delivery.ExclusionReason != exclusion.Reason || delivery.ExcludedAt != exclusion.At ||
+                delivery.SmtpAttemptCount != 0 || delivery.SmtpAttemptedAt is not null || delivery.SmtpClaimId is not null || delivery.SentAt is not null)
+            {
+                throw new ReportingException("A no-send decision lacks current proven identity, address or never-attempted evidence. Review recipients; nothing was changed.", 409);
+            }
+        }
+        foreach (var delivery in prepared)
+        {
+            if (delivery.Id != Identity.For(batch.Id, batch.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture), delivery.PersonId) ||
+                delivery.BatchId != batch.Id || delivery.BatchRevision != batch.Revision || !batch.NoticeRecipientIds.Contains(delivery.PersonId) ||
+                delivery.Status is not (DeliveryStatus.Queued or DeliveryStatus.Excluded) || delivery.SmtpAttemptCount != 0 ||
+                delivery.SmtpAttemptedAt is not null || delivery.SmtpClaimId is not null || delivery.SentAt is not null)
+            {
+                throw new ReportingException("A prepared notice no longer has an untouched captured recipient binding. Refresh delivery history; nothing was queued.", 409);
+            }
+            if (delivery.Status == DeliveryStatus.Excluded)
+            {
+                if (!batch.NoticeExclusions.Any(exclusion => exclusion.DeliveryId == delivery.Id))
+                {
+                    throw new ReportingException("An exclusion is missing its explicit reviewed ledger. Nothing was queued.", 409);
+                }
+                continue;
+            }
+            if (!evidence.People.TryGetValue(delivery.PersonId, out var person) || person.MergedIntoId is not null || person.IsSystemIdentity ||
+                !person.ReportEnabled || !person.LibraryAccessConfirmed ||
+                PersonEmail.Normalize(person.Email) != delivery.Recipient || delivery.NoticeContentCiphertext.Length == 0 ||
+                !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
+                !LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now))
+            {
+                throw new ReportingException("A captured recipient's current identity, email, permissions or privacy preferences changed during rendering. Review People and prepare the notice again; nothing was queued.", 409);
+            }
+        }
+        return evidence.People;
+    }
+
+    /// <summary>Verifies current captured obligations for a readiness claim inside the caller's coherent snapshot.</summary>
+    public static bool ReadinessAllowed(CleanupBatch batch, Connection[] connections, ExternalUser[] accounts, Person[] people, DateTimeOffset now)
+    {
+        var evidence = Classify(connections, accounts, people);
+        return !RequiresReview(batch, evidence) && !batch.NoticeRecipientIds.Any(id => TemporarilyUnavailable(id, evidence, now, batch));
+    }
+
     internal static async Task<NoticeRecipientEvidence> PeopleAsync(IReportingStore store, CancellationToken ct)
     {
         var people = await store.ReadAllAsync<Person>(ct).ConfigureAwait(false);

@@ -77,6 +77,29 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
                 ON documents(type, json_extract(json, '$.connectionId'));
             CREATE INDEX IF NOT EXISTS document_sync_order
                 ON documents(json_extract(json, '$.queuedAt') DESC, id DESC) WHERE type='SyncRun';
+            CREATE INDEX IF NOT EXISTS document_notice_due
+                ON documents(coalesce(julianday(json_extract(json,'$.nextAttemptAt')),0),id)
+                WHERE type='ReportDelivery' AND json_extract(json,'$.status') IN ('queued','deferred','paused');
+            CREATE INDEX IF NOT EXISTS document_notice_sending
+                ON documents(id) WHERE type='ReportDelivery' AND json_extract(json,'$.status')='sending';
+            CREATE INDEX IF NOT EXISTS document_notice_progress
+                ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.batchRevision'),julianday(json_extract(json,'$.createdAt')) DESC,id)
+                WHERE type='ReportDelivery';
+            CREATE INDEX IF NOT EXISTS document_notice_failed
+                ON documents(json_extract(json,'$.batchId'),json_extract(json,'$.batchRevision'),id)
+                WHERE type='ReportDelivery' AND json_extract(json,'$.status')='failed';
+            CREATE INDEX IF NOT EXISTS document_notice_created
+                ON documents(julianday(json_extract(json,'$.createdAt')) DESC,id) WHERE type='ReportDelivery';
+            CREATE INDEX IF NOT EXISTS document_readiness_queue
+                ON documents(json_extract(json,'$.status'),id) WHERE type='CleanupReadyNotification';
+            CREATE INDEX IF NOT EXISTS document_person_merge
+                ON documents(json_extract(json,'$.mergedIntoId'),id) WHERE type='Person';
+            CREATE INDEX IF NOT EXISTS document_account_person
+                ON documents(json_extract(json,'$.personId'),id) WHERE type='ExternalUser';
+            CREATE INDEX IF NOT EXISTS document_account_system_profile
+                ON documents(json_extract(json,'$.systemProfileId'),id) WHERE type='ExternalUser';
+            CREATE INDEX IF NOT EXISTS document_account_external
+                ON documents(json_extract(json,'$.externalId'),id) WHERE type='ExternalUser';
 
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -282,14 +305,14 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     }
 
     internal static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
-        StoredChange change, CancellationToken cancellationToken)
+        StoredChange change, CancellationToken cancellationToken, bool insertOnly = false)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = change.Json is null
             ? "DELETE FROM documents WHERE type=$type AND id=$id"
             : "INSERT INTO documents(type,id,json,updated_at) VALUES($type,$id,$json,$at) " +
-              "ON CONFLICT(type,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at";
+              (insertOnly ? "" : "ON CONFLICT(type,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at");
         command.Parameters.AddWithValue("$type", change.Type);
         command.Parameters.AddWithValue("$id", change.Id);
         if (change.Json is not null)

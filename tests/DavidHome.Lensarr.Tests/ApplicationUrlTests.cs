@@ -116,7 +116,9 @@ public sealed class ApplicationUrlTests
         await fixture.Store.WriteAsync(new AppSettings { ApplicationUrl = "https://saved.example.test", Smtp = new() { Host = "smtp.example.test" } });
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
         await fixture.SeedAsync(fixture.Movie("plex"));
-        var title = (await fixture.Catalog.ReadAsync()).Titles.Single();
+        var snapshot = await fixture.Catalog.ReadAsync();
+        var title = snapshot.Titles.Single();
+        var frozen = CleanupScopes.Build(title, title.Sources, title.Leaves, snapshot.Connections, CleanupScopeKind.WholeTitle, null, null);
         await fixture.Store.WriteAsync(new Person
         {
             Id = "recipient",
@@ -133,7 +135,11 @@ public sealed class ApplicationUrlTests
             NoticesStartedAt = fixture.Clock.GetUtcNow(),
             Revision = 1,
             NoticeRecipientIds = ["recipient"],
-            Targets = [new() { ItemKey = title.Key, Title = title.Title }]
+            Targets = [new CleanupTarget
+            {
+                ItemKey = frozen.Key, Title = frozen.Title, ScopeKind = frozen.ScopeKind, LibraryIds = frozen.LibraryIds,
+                Fingerprint = frozen.Fingerprint, SourceItemIds = [.. frozen.Sources.Select(source => source.Id)], AssetKeys = frozen.AssetKeys
+            }]
         });
         var report = new RecipientReport("batch", "recipient", "Recipient", null, null, [], [], []);
 
@@ -150,11 +156,15 @@ public sealed class ApplicationUrlTests
         Assert.AreEqual("https://saved.example.test", fallback.Renderer.ApplicationUrl);
     }
 
-    private static SettingsController Controller(TestFixture fixture, ReportingRuntime runtime) =>
-        new(fixture.Gate, fixture.Store, fixture.Cleanup, new PlainSecrets(), runtime, fixture.Sender)
+    private static SettingsController Controller(TestFixture fixture, ReportingRuntime runtime)
+    {
+        var dispatch = new SmtpDispatchLease(fixture.Store, fixture.Clock, runtime.SmtpDelivery);
+        var session = new SmtpDispatchSession(dispatch, fixture.Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<SmtpDispatchSession>.Instance, fixture.Diagnostics);
+        return new(fixture.Gate, fixture.Store, fixture.Cleanup, new PlainSecrets(), runtime, fixture.Sender, dispatch, session)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
+    }
 
     private static JsonElement Response(IActionResult result) => JsonSerializer.SerializeToElement(((OkObjectResult)result).Value, ModelJson.Options);
 }

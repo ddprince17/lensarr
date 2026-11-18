@@ -71,7 +71,7 @@ public sealed class SmtpSettingsTests
         var response = (OkObjectResult)await controller.TestSmtpAsync(new(Draft(password), " recipient@example.test "), cancellation.Token);
 
         Assert.AreEqual(1, fixture.Sender.Calls);
-        Assert.AreEqual(cancellation.Token, received);
+        Assert.IsTrue(received.CanBeCanceled, "The sender receives the supervised caller/deadline cancellation token.");
         var smtp = fixture.Sender.Settings!;
         Assert.AreEqual("smtp.draft.example.test", smtp.Host);
         Assert.AreEqual(465, smtp.Port);
@@ -160,9 +160,50 @@ public sealed class SmtpSettingsTests
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
     }
 
-    private static SettingsController Controller(TestFixture fixture, ISecretProtector? secrets = null, bool demo = false) =>
-        new(fixture.Gate, fixture.Store, fixture.Cleanup, secrets ?? new PlainSecrets(), new ReportingRuntime(demo), fixture.Sender)
+    [TestMethod]
+    public async Task BlockedExplicitTestHoldsOnlySmtpLeaseAndCallerCancellationStopsTransportWithoutCreatingNoticeState()
+    {
+        await using var fixture = new TestFixture();
+        await fixture.InitializeAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Sender.Send = ct =>
+        {
+            entered.TrySetResult();
+            return release.Task.WaitAsync(ct);
+        };
+        using var cancellation = new CancellationTokenSource();
+        var sending = Controller(fixture).TestSmtpAsync(new(Draft(), "recipient@example.test"), cancellation.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using (await fixture.Gate.EnterAsync().WaitAsync(TimeSpan.FromSeconds(1)))
+            {
+                Assert.IsNotNull(await fixture.Store.ReadAsync<AppSettings>("settings"));
+            }
+            var busy = await Assert.ThrowsExceptionAsync<ReportingException>(() => Controller(fixture).TestSmtpAsync(new(Draft(), "recipient@example.test"), default));
+            Assert.AreEqual(429, busy.StatusCode);
+            Assert.AreEqual(1, fixture.Sender.Calls);
+            cancellation.Cancel();
+            await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => sending);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<CleanupReadyNotification>()).Length);
+    }
+
+    private static SettingsController Controller(TestFixture fixture, ISecretProtector? secrets = null, bool demo = false)
+    {
+        var runtime = new ReportingRuntime(demo) { SmtpDelivery = new() { MinimumIntervalSeconds = 0 } };
+        var dispatch = new SmtpDispatchLease(fixture.Store, fixture.Clock, runtime.SmtpDelivery);
+        var session = new SmtpDispatchSession(dispatch, fixture.Clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<SmtpDispatchSession>.Instance, fixture.Diagnostics);
+        return new(fixture.Gate, fixture.Store, fixture.Cleanup, secrets ?? new PlainSecrets(), runtime, fixture.Sender, dispatch, session)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
+    }
 }

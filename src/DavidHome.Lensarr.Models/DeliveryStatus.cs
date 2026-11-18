@@ -16,5 +16,9 @@ public enum DeliveryStatus
     /// <summary>Cancellation durably suppressed this delivery before its send claim.</summary>
     Cancelled,
     /// <summary>An explicit audited no-send decision before any SMTP attempt; never accepted or delivered.</summary>
-    Excluded
+    Excluded,
+    /// <summary>A proven temporary SMTP rejection waiting for its bounded retry time.</summary>
+    Deferred,
+    /// <summary>Current authorization or permission freshness prevents a send; no SMTP call was made.</summary>
+    Paused
 }

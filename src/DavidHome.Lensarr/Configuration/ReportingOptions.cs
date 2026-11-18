@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using DavidHome.Lensarr.Models;
 
 namespace DavidHome.Lensarr.Configuration;
 
@@ -34,11 +35,28 @@ public sealed class ReportingOptions : IValidatableObject
     [Range(1, 100, ErrorMessage = "Reporting:EmailItemLimit must be between 1 and 100.")]
     public int EmailItemLimit { get; set; } = 10;
 
+    /// <summary>Host-managed global SMTP pacing and retry bounds, configurable through Reporting__SmtpDelivery__ fields.</summary>
+    [Required]
+    public SmtpDeliveryOptions SmtpDelivery { get; set; } = new();
+
     /// <summary>Rejects unsupported public URL overrides before starting the application.</summary>
     /// <param name="validationContext">The host options validation context.</param>
     /// <returns>Validation failures for a nonempty override with an unsupported URL shape.</returns>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        var deliveryErrors = new List<ValidationResult>();
+        if (SmtpDelivery is not null)
+        {
+            Validator.TryValidateObject(SmtpDelivery, new ValidationContext(SmtpDelivery), deliveryErrors, validateAllProperties: true);
+            foreach (var error in deliveryErrors)
+            {
+                yield return new ValidationResult("Reporting:SmtpDelivery: " + error.ErrorMessage, error.MemberNames);
+            }
+            if (SmtpDelivery.MaximumRetryDelaySeconds < SmtpDelivery.RetryDelaySeconds)
+            {
+                yield return new ValidationResult("Reporting:SmtpDelivery:MaximumRetryDelaySeconds must be at least RetryDelaySeconds.", [nameof(SmtpDelivery)]);
+            }
+        }
         if (!string.IsNullOrWhiteSpace(ApplicationUrl) &&
             (!Uri.TryCreate(ApplicationUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
                 uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0))

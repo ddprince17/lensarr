@@ -5,6 +5,18 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
 public interface IReportingQueries
 {
+    /// <summary>Reads one recipient's current canonical/alias account classification without the whole directory.</summary>
+    /// <param name="personId">The captured recipient identifier.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Scoped current identity evidence without connection credentials.</returns>
+    Task<NoticeRecipientFacts> NoticeRecipientFactsAsync(string personId, CancellationToken cancellationToken = default);
+
+    /// <summary>Captures one coherent bounded notice preparation snapshot without playback history.</summary>
+    /// <param name="batchId">The captured plan identifier.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Exact plan/configuration/delivery baselines plus scoped recipient and target facts.</returns>
+    Task<NoticeQueueCapture> CaptureNoticeQueueAsync(string batchId, CancellationToken cancellationToken = default);
+
     /// <summary>Reads only the indexed outbox evidence for one captured notice revision.</summary>
     /// <param name="batchId">The exact captured plan.</param>
     /// <param name="revision">The exact captured notice revision.</param>
@@ -14,8 +26,9 @@ public interface IReportingQueries
     /// <summary>Builds current reports for the existing captured set with one shared bounded inventory read.</summary>
     /// <param name="batchId">The unchanged plan.</param>
     /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <param name="personIds">Optional exact subset of at most one hundred captured people; null retains the recipient-review workflow's complete set.</param>
     /// <returns>Reports for retained captured profiles only.</returns>
-    Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default);
+    Task<RecipientReport[]> CapturedNoticeReportsAsync(string batchId, CancellationToken cancellationToken = default, string[]? personIds = null);
     /// <summary>Checks the complete frozen selection proof before explicit recipient recapture.</summary>
     /// <param name="batchId">The unchanged plan.</param>
     /// <param name="cancellationToken">Caller cancellation.</param>

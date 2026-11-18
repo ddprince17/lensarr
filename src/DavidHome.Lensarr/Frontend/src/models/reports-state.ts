@@ -1,3 +1,5 @@
+import type { NoticeDeliverySummary } from './notice-delivery-summary';
+import type { NoticeRetryReview } from './notice-retry-review';
 import type { NoticeRecipientReview } from './notice-recipient-review';
 import type { Batch } from './batch';
 import type { Delivery } from './delivery';
@@ -18,6 +20,11 @@ export interface ReportsState {
   batchSelectionNotice: string;
   selectedReport: string;
   deliveries: Delivery[];
+  deliverySummary: NoticeDeliverySummary | null;
+  failedReview: NoticeRetryReview | null;
+  failedReviewAfter: string | null;
+  nextFailedAfter: string | null;
+  remainingFailedCount: number;
   keepRequests: KeepRequest[];
   keepDecisions: Record<string, { saving: boolean; error: string; feedback: string }>;
   keepItem: KeepItem | null;

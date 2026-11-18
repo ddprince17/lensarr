@@ -90,6 +90,7 @@ internal sealed class StartupApplicationFixture : IAsyncDisposable
         if (RunBackgroundOperations)
         {
             builder.Services.AddHostedService(services => services.GetRequiredService<BackgroundOperations>());
+            builder.Services.AddHostedService<NoticeDeliveryWorker>();
         }
         builder.Services.AddControllersWithViews().AddJsonOptions(options =>
         {

@@ -23,4 +23,8 @@ public sealed record CleanupReadyNotification : Entity
     public DateTimeOffset? SentAt { get; set; }
     /// <summary>Safe recovery instructions when delivery did not complete.</summary>
     public string? Error { get; set; }
+    /// <summary>The SMTP-only claim that owns this submission; lost claims are never automatically resent.</summary>
+    public string? SmtpClaimId { get; set; }
+    /// <summary>The durable claim time recorded before any transport I/O.</summary>
+    public DateTimeOffset? SmtpAttemptedAt { get; set; }
 }
