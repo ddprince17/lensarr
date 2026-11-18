@@ -76,20 +76,6 @@ export class ReportsPage extends ControllerView<ReportsController> {
                     ${icon('reports')}Send notices
                   </button>`
                 : nothing
-            }${
-              this.controller.state.selectedBatchVerified &&
-              this.controller.state.selectedBatchStatus === 'notices'
-                ? html`<button
-                    class="button"
-                    ?disabled=${this.workspace.busy}
-                    @click=${(event: Event) => {
-                      const trigger = event.currentTarget as HTMLElement;
-                      void this.workspace.run(() => this.controller.reviewRecipients(trigger));
-                    }}
-                  >
-                    Review recipients
-                  </button>`
-                : nothing
             }`
         : nothing,
     )}

@@ -150,6 +150,17 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await route.fulfill({ response, json: { ...summary, smtpConfigured: true } });
   });
 
+  await page.route('**/api/v1/reports/*/preparation', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    json: {
+      revision: 1,
+      summary: { total: 13, eligible: 13, heldReview: 0, heldBlocked: 0, excludable: 0, existing: 0, existingNeedsReview: 0 },
+      canQueue: true,
+      blocker: null,
+    },
+  }));
+
   await page.route('**/api/v1/reports/*/send', route => {
     errors.push('Unexpected notice send request.');
     return route.abort();
@@ -202,7 +213,8 @@ module.exports = async function verifyReportsRecipientUi(page) {
     });
     await planPicker.selectOption('plan-100');
     await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
     await firstPageResponse;
     const recipientRows = page.locator('.report-select');
     await expect(recipientRows).toHaveCount(6);
@@ -214,6 +226,14 @@ module.exports = async function verifyReportsRecipientUi(page) {
 
     await page.setViewportSize({ width: 1440, height: 1000 });
     const search = page.getByLabel('Search recipients', { exact: true });
+    await page.getByRole('button', { name: 'Send notices', exact: true }).click();
+    const reviewDialog = page.getByRole('dialog', { name: 'Review captured recipients', exact: true });
+    await expect(reviewDialog).toContainText('13 captured');
+    await expect(reviewDialog.getByRole('button', { name: 'Send to 13 eligible', exact: true })).toBeVisible();
+    await reviewDialog.getByRole('button', { name: 'Review changes', exact: true }).click();
+    await expect(search).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
+
     await search.evaluate(element => { element.dataset.persist = 'reports-search'; });
     await search.click();
     const firstSearchStarted = Date.now();
