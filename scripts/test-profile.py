@@ -120,7 +120,19 @@ def discover(settings_path, directory, label):
     return methods, display_counter(result.stdout.decode(), methods)
 
 
+def validate_project_defaults(optional_method):
+    project = ROOT / 'tests/DavidHome.Lensarr.Tests/DavidHome.Lensarr.Tests.csproj'
+    command = ['dotnet', 'msbuild', str(project), '-nologo', '-getProperty:RunSettingsFilePath']
+    default = subprocess.check_output(command, stderr=subprocess.PIPE).decode().strip()
+    if not default or Path(default).resolve() != UNIT_SETTINGS.resolve():
+        raise ValueError('Plain dotnet test must default to the checked-in unit settings')
+    explicit = subprocess.check_output(command + ['-p:VSTestTestCaseFilter=FullyQualifiedName=' + optional_method], stderr=subprocess.PIPE).decode().strip()
+    if explicit:
+        raise ValueError('Explicit on-demand filters must not intersect the default unit filter')
+
+
 def inventory(profiles, destination):
+    validate_project_defaults(profiles['tooling'][0])
     expected = {method for methods in profiles.values() for method in methods}
     with tempfile.TemporaryDirectory(prefix='lensarr-test-discovery-') as temporary:
         directory = Path(temporary)
@@ -141,7 +153,7 @@ def inventory(profiles, destination):
         if combined != all_cases:
             raise ValueError('Profile DataRows do not partition full discovery')
     destination.mkdir(parents=True, exist_ok=True)
-    report = {'methodCount': len(expected), 'caseCount': all_cases.total(), 'methodSetsDisjoint': True, 'caseCounterUnionMatches': True, 'profiles': records}
+    report = {'methodCount': len(expected), 'caseCount': all_cases.total(), 'methodSetsDisjoint': True, 'caseCounterUnionMatches': True, 'plainUnitDefaultVerified': True, 'explicitFilterOverrideVerified': True, 'profiles': records}
     (destination / 'inventory.json').write_text(json.dumps(report, indent=2) + '\n')
     print('Discovery: ' + ', '.join(profile + '=' + str(records[profile]['caseCount']) + ' cases/' + str(records[profile]['methodCount']) + ' methods' for profile in PROFILES))
     return counters
