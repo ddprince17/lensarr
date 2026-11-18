@@ -17,6 +17,7 @@ import { navigation } from '../models/navigation';
 import type { Session } from '../models/session';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { WorkspaceStatus } from '../models/workspace-status';
+import type { KeepDecisionEdit } from '../models/keep-decision-edit';
 import { WorkspaceService } from '../services/workspace-service';
 import { requesterPerson } from '../services/requester-person';
 import { LightDomElement } from './light-dom-element';
@@ -36,6 +37,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       'mobileNav',
       'days',
       'modal',
+      'keepDecisionEdit',
       'status',
     ].map((key) => [key, { state: true }]),
   );
@@ -48,6 +50,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   mobileNav = false;
   days = '30';
   modal: ModalName | null = null;
+  private keepDecisionEdit: KeepDecisionEdit | null = null;
   status: WorkspaceStatus | null = null;
   readonly theme = new ThemeController(this);
   private readonly workspaceService = new WorkspaceService();
@@ -95,6 +98,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.mobileNav = false;
     this.error = '';
     this.modal = null;
+    this.keepDecisionEdit = null;
     if (this.startup.state?.ready && this.session?.authenticated) void this.loadPage();
   };
 
@@ -102,6 +106,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     if (this.session?.authenticated) {
       this.session = { ...this.session, authenticated: false };
       this.modal = null;
+      this.keepDecisionEdit = null;
       this.people.clearSelection();
       this.error = 'Your session expired. Sign in again.';
     }
@@ -139,6 +144,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.addEventListener('session-expired', this.expired);
     window.addEventListener('keydown', this.keydown);
     window.addEventListener('application-preparing', this.preparing);
+    this.addEventListener('keep-decision-edit', this.keepDecisionRequested);
     void this.initialize();
     this.timer = window.setInterval(() => {
       if (this.startup.state?.ready && this.session?.authenticated && !this.modal && !this.busy)
@@ -155,6 +161,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.removeEventListener('session-expired', this.expired);
     window.removeEventListener('keydown', this.keydown);
     window.removeEventListener('application-preparing', this.preparing);
+    this.removeEventListener('keep-decision-edit', this.keepDecisionRequested);
     this.startup.disconnect();
   }
 
@@ -193,6 +200,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.session = await this.workspaceService.logout();
     this.people.clearSelection();
     this.modal = null;
+    this.keepDecisionEdit = null;
   }
 
   async poll(): Promise<void> {
@@ -329,6 +337,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     if (name === 'media') await import('../dialogs/media-detail');
     if (name === 'person') await import('../dialogs/person-form');
     if (name === 'recipientReview') await import('../dialogs/notice-recipient-review');
+    if (name === 'keepDecision') await import('../dialogs/keep-decision-form');
     if (name === 'cleanupNotices') await import('../dialogs/cleanup-notice-plan');
     if (name === 'cleanupReview') await import('../dialogs/cleanup-execution-review');
     if (name === 'cleanupCancel') await import('../dialogs/cleanup-cancel');
@@ -337,18 +346,29 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.modal = name;
     this.error = '';
     await this.updateComplete;
-    this.querySelector<HTMLElement>(
-      '[role=dialog] input, [role=dialog] select, [role=dialog] button',
-    )?.focus();
+    const initialFocus =
+      this.querySelector<HTMLElement>('[role=dialog] [data-modal-focus]') ??
+      this.querySelector<HTMLElement>(
+        '[role=dialog] input, [role=dialog] select, [role=dialog] button',
+      );
+    initialFocus?.focus();
   }
 
   closeModal(): void {
     if (this.busy && this.modal !== 'media' && this.modal !== 'personActivity') return;
+    const closing = this.modal;
     ++this.modalEpoch;
     this.modal = null;
+    if (closing === 'keepDecision') this.keepDecisionEdit = null;
     this.error = '';
     this.lastFocus?.focus();
   }
+
+  private readonly keepDecisionRequested = (event: Event): void => {
+    const detail = (event as CustomEvent<KeepDecisionEdit>).detail;
+    this.keepDecisionEdit = detail;
+    void this.openModal('keepDecision', detail.returnFocus);
+  };
 
   confirm(title: string, description: string, text: string, action: () => Promise<void>): void {
     Object.assign(this.confirmation.state, {
@@ -586,6 +606,15 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           .controller=${this.reports}
           .revision=${revision}
         ></keep-request-form>`;
+        break;
+      case 'keepDecision':
+        heading = 'Change keep decision';
+        content = html`<keep-decision-form
+          .workspace=${this}
+          .revision=${revision}
+          .request=${this.keepDecisionEdit?.request ?? null}
+          .onSave=${this.keepDecisionEdit?.onSave}
+        ></keep-decision-form>`;
         break;
       default:
         heading = this.confirmation.state.confirmTitle;

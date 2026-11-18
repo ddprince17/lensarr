@@ -8,6 +8,7 @@ export type ModalName =
   | 'protection'
   | 'media'
   | 'keep'
+  | 'keepDecision'
   | 'recipientReview'
   | 'cleanupNotices'
   | 'cleanupReview'

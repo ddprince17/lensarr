@@ -5,6 +5,7 @@ import { checkbox } from '../templates/checkbox';
 import { field } from '../templates/field';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
+import type { KeepRequest } from '../models/keep-request';
 
 export class CleanupPage extends ControllerView<CleanupController> {
   render() {
@@ -126,6 +127,8 @@ export class CleanupPage extends ControllerView<CleanupController> {
       .admin=${this.workspace.admin}
       .busy=${this.workspace.busy}
       .onDecision=${(id: string, decision: string) => this.controller.decideKeep(id, decision)}
+      .onEditDecision=${(request: KeepRequest, decision: string, reason: string) =>
+        this.controller.changeKeepDecision(request, decision, reason)}
     ></keep-requests-table>`;
   }
 }

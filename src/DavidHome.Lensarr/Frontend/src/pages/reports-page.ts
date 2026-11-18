@@ -11,6 +11,7 @@ import { icon } from '../templates/icon';
 
 import type { Report } from '../models/report';
 import type { ReportItem } from '../models/report-item';
+import type { KeepRequest } from '../models/keep-request';
 import { apiUrl } from '../utils/api-url';
 import { date, size, titleCase } from '../utils/formatting';
 export class ReportsPage extends ControllerView<ReportsController> {
@@ -424,6 +425,15 @@ export class ReportsPage extends ControllerView<ReportsController> {
       .decisions=${this.controller.state.keepDecisions}
       .onRefresh=${() => this.controller.refreshKeepRequests()}
       .onDecision=${(id: string, decision: string, reason?: string) => this.controller.decideKeep(id, decision, reason)}
+      .onEditDecision=${async (request: KeepRequest, decision: string, reason: string) => {
+        const saved = await this.controller.decideKeep(request.id, decision, reason);
+        if (!saved) {
+          throw new Error(
+            this.controller.state.keepDecisions[request.id]?.error ||
+              'The keep decision could not be saved. Refresh the requests and try again.',
+          );
+        }
+      }}
     ></keep-requests-table>`;
   }
 }
