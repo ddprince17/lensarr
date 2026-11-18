@@ -254,7 +254,7 @@ public sealed class PreservationTitleTests
     }
 
     private static PreservationController Rules(TestFixture fixture, HttpClient http) => new(fixture.Gate, fixture.Store, new(false),
-        fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries)
+        fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries, new ProtectionRemovalService(fixture.Store, fixture.Gate, fixture.Clock))
     {
         ControllerContext = new()
         {

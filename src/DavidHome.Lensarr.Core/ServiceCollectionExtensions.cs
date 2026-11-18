@@ -18,6 +18,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<PublicNoticeService>();
         services.AddScoped<PublicNoticeKeepService>();
         services.AddScoped<KeepDecisionService>();
+        services.AddScoped<ProtectionRemovalService>();
         services.AddSingleton<OperationGate>();
         services.AddSingleton<CleanupCoordinator>();
         services.AddSingleton<SyncStatus>();

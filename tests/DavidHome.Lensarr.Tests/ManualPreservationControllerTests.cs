@@ -24,7 +24,7 @@ public sealed class ManualPreservationControllerTests
         await fixture.SeedAsync(fixture.Movie("plex") with { Genres = ["Family"] }, fixture.Movie("plex", "2", "456"));
         using var http = new HttpClient(new ResponseHandler(_ => throw new InvalidOperationException("Copy and paste must not call OpenAI.")));
         var controller = new PreservationController(fixture.Gate, fixture.Store, new(true), fixture.Catalog, fixture.Cleanup,
-            new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries);
+            new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries, new ProtectionRemovalService(fixture.Store, fixture.Gate, fixture.Clock));
         var exported = (ManualAiExport)((OkObjectResult)await controller.ExportAiPromptsAsync(new(Prompt), default)).Value!;
         var response = Reply(exported, 1, new
         {
