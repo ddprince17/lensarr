@@ -38,6 +38,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<CleanupWorkflowService>();
         services.AddScoped<CleanupLifecycleService>();
         services.AddScoped<ReportService>();
+        services.AddScoped<NoticeRecipientResolutionService>();
         services.AddScoped<PersonAccountService>();
         services.AddScoped<LibraryAccessService>();
         services.AddScoped<PersonPreferenceService>();

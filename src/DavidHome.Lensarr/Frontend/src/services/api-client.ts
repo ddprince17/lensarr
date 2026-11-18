@@ -41,6 +41,7 @@ export async function api<T>(
     throw new ApiRequestError(
       response.status,
       error.error || error.detail || error.title || `Request failed (${response.status}).`,
+      error.noticePreparation,
     );
   }
   const text = await response.text();

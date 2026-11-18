@@ -13,7 +13,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, NoticeChangeSignal? signal = null) : INoticeOutbox
 {
     /// <inheritdoc />
-    public Task QueuePreparedAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct) =>
+    public Task<NoticeQueueResult> QueuePreparedAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct) =>
         new SqliteNoticeQueueWriter(path, clock ?? TimeProvider.System, signal).CommitAsync(expectedBatch, expectedSettings, expectedDeliveries, changes, ct);
 
     /// <inheritdoc />
@@ -60,6 +60,7 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
         var people = (await ReportingDb.ReadAsync<Person>(connection, transaction,
             "SELECT json FROM documents WHERE type='Person' AND id IN (SELECT value FROM json_each($ids))", ct,
             ("$ids", JsonSerializer.Serialize(expected.Select(delivery => delivery.PersonId).Distinct()))).ConfigureAwait(false)).ToDictionary(person => person.Id, StringComparer.Ordinal);
+        var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, batch, ct).ConfigureAwait(false);
         var accesses = new List<PublicNoticeAccess>();
         foreach (var delivery in expected)
         {
@@ -72,8 +73,12 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
             {
                 throw new ReportingException(NoticeRetryRules.Message(blocker), 409);
             }
+            var acknowledged = current.RecipientAcknowledgementId is { } acknowledgementId && people.TryGetValue(current.PersonId, out var approvedPerson) &&
+                NoticeRecipientAcknowledgementBinding.Valid(approvals.Items.SingleOrDefault(approval => approval.Id == acknowledgementId),
+                    approvals.RevokedIds.Contains(acknowledgementId), currentBatch, approvedPerson, current.RecipientAcknowledgementScope ?? "", now);
             if (!people.TryGetValue(current.PersonId, out var person) || person.MergedIntoId is not null || person.IsSystemIdentity ||
-                person.LibraryAccessInvalidatedAt >= currentBatch.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= currentBatch.NoticesStartedAt ||
+                current.RecipientAcknowledgementId is not null && !acknowledged ||
+                !acknowledged && (person.LibraryAccessInvalidatedAt >= currentBatch.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= currentBatch.NoticesStartedAt) ||
                 !NoticeTokens.Equal(current.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
                 !PersonEmail.SameMailbox(person.Email, current.Recipient) || !LibraryAccessRules.RequirementsAvailable(person, current.LibraryAccessRequirements, now))
             {
@@ -83,7 +88,8 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
             {
                 var access = await SqlitePublicNoticeQueries.AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);
                 if (access is null || access.Grant.PersonId != current.PersonId || access.Grant.BatchId != batch.Id ||
-                    access.Grant.Revision != batch.Revision || !NoticeLinkLifetime.Active(access, now))
+                    access.Grant.Revision != batch.Revision || access.Grant.RecipientAcknowledgementId != current.RecipientAcknowledgementId ||
+                    access.Grant.RecipientAcknowledgementScope != current.RecipientAcknowledgementScope || !NoticeLinkLifetime.Active(access, now))
                 {
                     throw new ReportingException("The captured private notice is no longer available. Nothing was queued.", 409);
                 }
@@ -272,10 +278,11 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT b.json,(SELECT max(json_extract(d.json,'$.sentAt')) FROM documents d
+            SELECT b.json,(SELECT max(CASE WHEN json_extract(d.json,'$.status')='accepted' THEN json_extract(d.json,'$.sentAt')
+                    WHEN json_extract(d.json,'$.status')='excluded' THEN json_extract(d.json,'$.excludedAt') END) FROM documents d
                 WHERE d.type='ReportDelivery' AND json_extract(d.json,'$.batchId')=b.id
                     AND json_extract(d.json,'$.batchRevision')=json_extract(b.json,'$.revision')
-                    AND json_extract(d.json,'$.status')='accepted'
+                    AND json_extract(d.json,'$.status') IN ('accepted','excluded')
                     AND json_extract(d.json,'$.personId') IN (SELECT value FROM json_each(b.json,'$.noticeRecipientIds'))) AS accepted_at
             FROM documents b WHERE b.type='CleanupBatch' AND b.id>$after
                 AND json_extract(b.json,'$.status')='notices' AND json_extract(b.json,'$.noticesCompletedAt') IS NULL
@@ -334,7 +341,8 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
         if (current.PublicNoticeGrantId is { } grantId)
         {
             var access = await SqlitePublicNoticeQueries.AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);
-            if (access is null || !NoticeLinkLifetime.Active(access, now))
+            if (access is null || access.Grant.RecipientAcknowledgementId != current.RecipientAcknowledgementId ||
+                access.Grant.RecipientAcknowledgementScope != current.RecipientAcknowledgementScope || !NoticeLinkLifetime.Active(access, now))
             {
                 return null;
             }

@@ -28,6 +28,8 @@ public static class SqliteServiceCollectionExtensions
         services.AddSingleton<ITvHierarchyQueries>(_ => new SqliteTvHierarchyQueries(path));
         services.AddSingleton<IDocumentListing>(_ => new SqliteDocumentListing(path));
         services.AddSingleton<INoticeOutbox>(provider => new SqliteNoticeOutbox(path, provider.GetRequiredService<TimeProvider>(), provider.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
+        services.AddSingleton<INoticeRecipientResolutions>(provider => new SqliteNoticeRecipientResolutions(path,
+            provider.GetRequiredService<TimeProvider>(), provider.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton<INoticeDeliveryQueries>(_ => new SqliteNoticeDeliveryQueries(path));
         services.AddSingleton<IReadinessOutbox>(_ => new SqliteReadinessOutbox(path));
         services.AddSingleton(_ => new SqliteReportingQueries(path));

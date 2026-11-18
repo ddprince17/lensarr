@@ -89,7 +89,7 @@ public sealed class NoticeQueueAtomicTests
     [DataRow("withdrawal")]
     [DataRow("source")]
     [DataRow("identity")]
-    public async Task ChangesDuringGateFreeRenderingRejectAllPreparedEnvelopesAndCapabilities(string change)
+    public async Task GateFreeRenderingKeepsGlobalConflictsAtomicAndHoldsOnlyRecipientLocalChanges(string change)
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
@@ -138,12 +138,31 @@ public sealed class NoticeQueueAtomicTests
                     change == "withdrawal" ? person with { LibraryAccessInvalidatedAt = fixture.Now } : person with { MergedIntoId = "second" });
             }
             release.TrySetResult();
-            var error = await Assert.ThrowsExceptionAsync<ReportingException>(() => queue);
-            Assert.AreEqual(409, error.StatusCode);
-            Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
-            Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
-            Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
-            Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action == "reports.queued"));
+            if (change is "privacy" or "withdrawal" or "identity")
+            {
+                var result = await queue;
+                Assert.AreEqual(1, result.Queued);
+                var held = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(delivery => delivery.PersonId == "first");
+                Assert.AreEqual(DeliveryStatus.ReviewRequired, held.Status);
+                Assert.AreEqual(0, held.SmtpAttemptCount);
+                Assert.IsNull(held.SmtpClaimId);
+                Assert.IsNull(held.PublicNoticeGrantId);
+                Assert.AreEqual("", held.NoticeContentCiphertext);
+                Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+                Assert.IsTrue((await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).All(grant => grant.PersonId == "second"));
+                Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+                Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
+                Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action == "reports.queued"));
+            }
+            else
+            {
+                var error = await Assert.ThrowsExceptionAsync<ReportingException>(() => queue);
+                Assert.AreEqual(409, error.StatusCode);
+                Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+                Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+                Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
+                Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action == "reports.queued"));
+            }
             Assert.AreEqual(0, fixture.Sender.Calls);
         }
         finally

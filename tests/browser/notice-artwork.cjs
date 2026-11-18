@@ -20,7 +20,7 @@ const {
     const previews = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("response", (response) => {
-      if (new URL(response.url()).pathname.endsWith("/preview"))
+      if (new URL(response.url()).pathname.endsWith("/recipient-status"))
         previews.push(response.url());
       if (new URL(response.url()).pathname.includes("/artwork/cached/"))
         images.push({

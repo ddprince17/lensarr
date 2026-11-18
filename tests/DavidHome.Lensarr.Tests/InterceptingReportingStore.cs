@@ -8,6 +8,11 @@ internal sealed class InterceptingReportingStore(IReportingStore store) : IRepor
     internal Func<StoredChange[], CancellationToken, Task>? BeforeCommit { get; set; }
     internal Func<Connection[], Connection[]>? ConnectionOrder { get; set; }
 
+    public Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity
+    {
+        return store.ReadManyAsync<T>(ids, cancellationToken);
+    }
+
     public Task InitializeAsync(CancellationToken cancellationToken = default) => store.InitializeAsync(cancellationToken);
     public async Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity
     {

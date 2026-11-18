@@ -1,6 +1,9 @@
 import type { NoticeDeliverySummary } from './notice-delivery-summary';
 import type { NoticeRetryReview } from './notice-retry-review';
-import type { NoticeRecipientReview } from './notice-recipient-review';
+import type { NoticePreparationProblem } from './notice-preparation-problem';
+import type { NoticePreparation } from './notice-preparation';
+import type { NoticeHeldReview } from './notice-held-review';
+import type { NoticeRecipientSummary } from './notice-recipient-summary';
 import type { Batch } from './batch';
 import type { Delivery } from './delivery';
 import type { KeepItem } from './keep-item';
@@ -8,7 +11,15 @@ import type { KeepRequest } from './keep-request';
 import type { Report } from './report';
 import type { NoticeQueueResult } from './notice-queue-result';
 export interface ReportsState {
-  recipientReview: NoticeRecipientReview | null;
+  recipientReview: NoticePreparation | null;
+  recipientSummary: NoticeRecipientSummary | null;
+  preparationProblem: NoticePreparationProblem | null;
+  preparationMessage: string;
+  heldReview: NoticeHeldReview | null;
+  heldPersonId: string;
+  heldReason: string;
+  heldError: string;
+  heldSaving: boolean;
   queueSummary: NoticeQueueResult | null;
   reports: Report[];
   smtpConfigured: boolean;

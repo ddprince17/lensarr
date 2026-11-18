@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using Microsoft.AspNetCore.Antiforgery;
@@ -27,7 +28,25 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger, IEx
         _logger.Log(status >= 500 ? LogLevel.Error : LogLevel.Warning, diagnostic,
             "Request {Method} failed with HTTP {StatusCode}. Trace {TraceId}.", httpContext.Request.Method, status, httpContext.TraceIdentifier);
         httpContext.Response.StatusCode = status;
-        await httpContext.Response.WriteAsJsonAsync(new { error = message, traceId = httpContext.TraceIdentifier }, cancellationToken);
+        if (exception is ReportingException { NoticePreparation: { } preparation })
+        {
+            await httpContext.Response.WriteAsJsonAsync(new
+            {
+                error = message,
+                traceId = httpContext.TraceIdentifier,
+                noticePreparation = new
+                {
+                    kind = JsonNamingPolicy.CamelCase.ConvertName(preparation.Kind.ToString()),
+                    reason = JsonNamingPolicy.CamelCase.ConvertName(preparation.Reason.ToString()),
+                    personId = preparation.PersonId,
+                    action = JsonNamingPolicy.CamelCase.ConvertName(preparation.Action.ToString())
+                }
+            }, cancellationToken);
+        }
+        else
+        {
+            await httpContext.Response.WriteAsJsonAsync(new { error = message, traceId = httpContext.TraceIdentifier }, cancellationToken);
+        }
         return true;
     }
 }

@@ -8,6 +8,11 @@ internal sealed class ImportBarrierStore(IReportingStore store) : IReportingStor
     internal Func<CancellationToken, Task>? BeforeSnapshotCommit { get; set; }
     internal Func<CancellationToken, Task>? AfterSnapshotCommit { get; set; }
 
+    public Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity
+    {
+        return store.ReadManyAsync<T>(ids, cancellationToken);
+    }
+
     public Task InitializeAsync(CancellationToken cancellationToken = default) => store.InitializeAsync(cancellationToken);
     public Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity => store.ReadAllAsync<T>(cancellationToken);
     public Task<T?> ReadAsync<T>(string id, CancellationToken cancellationToken = default) where T : Entity => store.ReadAsync<T>(id, cancellationToken);

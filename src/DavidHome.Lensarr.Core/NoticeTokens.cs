@@ -30,7 +30,9 @@ public static class NoticeTokens
     /// <param name="grant">The issued read grant and new keep scope.</param>
     /// <param name="proof">The independent untrusted write proof.</param>
     /// <returns>The purpose-bound hash, or null for invalid or legacy scope.</returns>
-    public static string? KeepHash(PublicNoticeGrant grant, string proof) => Hash(proof) is not null && grant.KeepItemProofs.Length == grant.TotalItems &&
+    public static string? KeepHash(PublicNoticeGrant grant, string proof)
+    {
+        var original = Hash(proof) is not null && grant.KeepItemProofs.Length == grant.TotalItems &&
         grant.TotalItems > 0 && grant.KeepItemProofs.All(value => value.Length == 64 && value.All(Uri.IsHexDigit))
         ? CleanupActions.Hash(new
         {
@@ -47,6 +49,14 @@ public static class NoticeTokens
             grant.KeepItemProofs,
             Proof = proof
         }) : null;
+        return original is null || grant.RecipientAcknowledgementId is null ? original : CleanupActions.Hash(new
+        {
+            Domain = "lensarr.notice.keep-recipient-acknowledgement.v1",
+            Original = original,
+            grant.RecipientAcknowledgementId,
+            grant.RecipientAcknowledgementScope
+        });
+    }
 
     /// <summary>Fingerprints one exact issued item including its ordinal, content, scope and opaque physical proof.</summary>
     /// <param name="item">The immutable private notice entry.</param>

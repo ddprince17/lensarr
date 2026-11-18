@@ -21,6 +21,25 @@ public static class NoticeLinkLifetime
         {
             return false;
         }
+        if (grant.RecipientAcknowledgementId is not null)
+        {
+            var batch = access.AcknowledgedPlan ?? new CleanupBatch
+            {
+                Id = grant.BatchId,
+                Revision = access.Revision,
+                Status = access.Status,
+                NoticesStartedAt = access.NoticesStartedAt,
+                NoticeDays = access.NoticeDays,
+                NoticeRecipientIds = access.RecipientCaptured ? [access.Person.Id] : [],
+                CancellationRequestedAt = access.Cancelled ? now : null
+            };
+            if (access.Acknowledgement?.Id != grant.RecipientAcknowledgementId ||
+                !NoticeRecipientAcknowledgementBinding.Valid(access.Acknowledgement, access.AcknowledgementRevoked, batch, access.Person,
+                    grant.RecipientAcknowledgementScope ?? "", now))
+            {
+                return false;
+            }
+        }
         if (!LibraryAccessRules.RequirementsAvailable(access.Person, grant.LibraryAccessRequirements, now))
         {
             return false;

@@ -11,7 +11,7 @@ public sealed class NoticeRecipientReviewTests
     [DataTestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task FirstVerifiedOrAddedScopesBlockOldCaptureUntilExplicitReviewWithoutChangingObligations(bool firstVerified)
+    public async Task FirstVerifiedOrAddedScopesRequireInformedReviewWithoutChangingObligations(bool firstVerified)
     {
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         await using var fixture = new TestFixture(clock);
@@ -44,7 +44,11 @@ public sealed class NoticeRecipientReviewTests
             clock.GetUtcNow(), TimeSpan.FromHours(24));
         Assert.AreEqual(clock.GetUtcNow(), reconciled.LibraryAccessInvalidatedAt);
         await fixture.Store.WriteAsync(reconciled);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var statuses = await fixture.Queries.NoticeRecipientStatusesAsync(batch.Id, new(), clock.GetUtcNow());
+        Assert.AreEqual("heldReview", statuses.Items.Single(row => row.PersonId == "first").Disposition);
+        Assert.IsTrue(statuses.Items.Single(row => row.PersonId == "first").RequiresReview);
+        Assert.AreEqual(1, statuses.Summary.Eligible, "The independent stable recipient remains eligible under partial preparation.");
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         var review = await fixture.Reports.ReviewRecipientsAsync(batch.Id, default);
         Assert.IsTrue(review.CanPrepare, review.Blocker);
         Assert.AreEqual("accessChanged", review.Recipients.Single(entry => entry.PersonId == "first").Reason);

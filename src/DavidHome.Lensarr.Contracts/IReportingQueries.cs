@@ -5,6 +5,12 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Database-selected reporting pages, independent of full document snapshots.</summary>
 public interface IReportingQueries
 {
+    /// <summary>Pages captured recipient dispositions and authorized detail in one coherent bounded read.</summary>
+    Task<NoticeRecipientPage> NoticeRecipientStatusesAsync(string batchId, ListingRequest request, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>Reads compact preparation counts without rendering mail or returning recipient records.</summary>
+    Task<NoticePreparationSummary> NoticePreparationAsync(string batchId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
     /// <summary>Reads one recipient's current canonical/alias account classification without the whole directory.</summary>
     /// <param name="personId">The captured recipient identifier.</param>
     /// <param name="cancellationToken">Caller cancellation.</param>

@@ -67,7 +67,10 @@ public sealed class TautulliSystemNoticeTests
         Assert.IsFalse((await fixture.Store.ReadAsync<Person>("first"))!.IsSystemIdentity);
         Assert.IsNull(await fixture.PublicNotices.AccessAsync(affectedToken, default), "Restored visibility must not revive the old private capability.");
         Assert.IsNotNull(await fixture.PublicNotices.AccessAsync(genuineToken, default));
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var originalMail = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Select(ModelJson.Change).ToArray();
+        var repeat = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(0, repeat.Queued);
+        CollectionAssert.AreEqual(originalMail, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Select(ModelJson.Change).ToArray());
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default));
 
         current.Status = BatchStatus.Waiting;

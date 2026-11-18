@@ -8,5 +8,7 @@ public enum NoticeExclusionReason
     /// <summary>The canonical profile is proven to contain only provider system identities.</summary>
     SystemIdentity,
     /// <summary>The report-enabled human recipient has no usable email address.</summary>
-    MissingEmail
+    MissingEmail,
+    /// <summary>An explicitly confirmed never-notified obligation excluded by an administrator with an audit reason.</summary>
+    AdministratorDecision
 }

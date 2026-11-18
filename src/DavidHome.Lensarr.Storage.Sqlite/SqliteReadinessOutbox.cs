@@ -61,7 +61,11 @@ public sealed class SqliteReadinessOutbox(string path) : IReadinessOutbox
                 """, ct, ("$ids", ids)).ConfigureAwait(false);
             var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction,
                 "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);
-            if (!NoticeRecipientSafety.ReadinessAllowed(plan, connections, accounts, people, now))
+            var deliveries = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction,
+                "SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision", ct,
+                ("$batch", plan.Id), ("$revision", plan.Revision)).ConfigureAwait(false);
+            var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, plan, ct).ConfigureAwait(false);
+            if (!NoticeRecipientSafety.ReadinessWithBindings(plan, connections, accounts, people, deliveries, approvals, now))
             {
                 return null;
             }

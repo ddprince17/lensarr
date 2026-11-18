@@ -1,8 +1,21 @@
+using System.Text.Json.Serialization;
+
 namespace DavidHome.Lensarr.Models;
 
 /// <summary>A persistent recipient notice with an SMTP acceptance or uncertain outcome.</summary>
 public record ReportDelivery : Entity
 {
+    /// <summary>An explicit new-recipient approval reference; null retains all original capture rules without fallback.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientAcknowledgementId { get; init; }
+    /// <summary>The complete domain-separated frozen scope bound to that explicit approval.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientAcknowledgementScope { get; init; }
+
+    /// <summary>A safe reason for a body-free never-attempted preparation hold.</summary>
+    public string? PreparationReason { get; set; }
+    /// <summary>Whether the current held obligation needs explicit current-facts approval rather than another unsupported retry.</summary>
+    public bool PreparationReviewRequired { get; set; }
     /// <summary>The reviewed display name retained when the recipient cannot currently be resolved.</summary>
     public string RecipientName { get; set; } = "";
     /// <summary>The earliest automatic retry or freshness recheck, always within the existing notice lifetime.</summary>

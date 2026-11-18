@@ -5,6 +5,13 @@ namespace DavidHome.Lensarr.Contracts;
 /// <summary>Transactional persistence for application documents; mutations serialize concurrent writers.</summary>
 public interface IReportingStore
 {
+    /// <summary>Reads at most four thousand exact document IDs using the typed primary key; never scans all retained documents.</summary>
+    /// <typeparam name="T">The stored entity type.</typeparam>
+    /// <param name="ids">Exact distinct internal document identifiers.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Only existing documents matching these IDs.</returns>
+    Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity;
+
     /// <summary>Initializes the schema and rejects databases created by a newer schema version.</summary>
     /// <param name="cancellationToken">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>A task that completes when the operation finishes.</returns>

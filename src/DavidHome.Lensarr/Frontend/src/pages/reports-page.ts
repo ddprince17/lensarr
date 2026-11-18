@@ -14,11 +14,38 @@ import type { ReportItem } from '../models/report-item';
 import { apiUrl } from '../utils/api-url';
 import { date, size, titleCase } from '../utils/formatting';
 export class ReportsPage extends ControllerView<ReportsController> {
+  private recipientAction(action: string): { href: string; label: string } | null {
+    const actions: Record<string, { href: string; label: string }> = {
+      openPeople: { href: '#people', label: 'Review people' },
+      openSettings: { href: '#settings', label: 'Open settings' },
+      openCleanup: { href: '#cleanup', label: 'Review cleanup plan' },
+    };
+    return actions[action] ?? null;
+  }
+  private recipientReason(reason: string): string {
+    const labels: Record<string, string> = {
+      accessChanged: 'Access changed since capture; review current access.',
+      identityChanged: 'Captured identity changed; review the plan.',
+      identityUnverified: 'Identity cannot be verified; review the plan.',
+      noticesDisabled: 'Removal notices are disabled for this person.',
+      accessStale: 'Library access needs a fresh verification.',
+      accessUnavailable: 'Library access is not currently verified.',
+      frozenSelectionUnauthorized: 'Current access does not cover the selected items.',
+      missingEmail: 'No usable email address.',
+      systemIdentity: 'Provider system identity.',
+      administratorNoSend: 'An administrator recorded No Send.',
+      exclusionChanged: 'A recorded exclusion changed; review deliveries.',
+      approvalRevoked: 'A previous approval is no longer valid; review deliveries.',
+      eligible: 'Current access verified.',
+    };
+    return labels[reason] ?? 'Review current recipient facts.';
+  }
   render() {
     const noActivePlans = this.controller.hasConfirmedNoActivePlans;
-    const report = this.controller.reportListing.state.items.find(
+    const selected = this.controller.reportListing.state.items.find(
       (x) => `${x.batchId}:${x.personId}` === this.controller.state.selectedReport,
     );
+    const report = selected?.report;
     return html`${heading(
       'Give people a heads-up',
       this.workspace.admin
@@ -44,13 +71,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                 ? html`<button
                     class="button primary"
                     ?disabled=${this.workspace.busy || this.workspace.session!.demo}
-                    @click=${() =>
-                      this.workspace.confirm(
-                        'Send these notices?',
-                        'This queues eligible captured recipients. Proven provider system profiles and recipients without a usable email are excluded before any send and recorded in Activity Logs. If everyone is excluded, the plan stays in Notices for review. Sending does not authorize deletion.',
-                        'SEND NOTICES',
-                        () => this.controller.sendNotices(),
-                      )}
+                    @click=${(event: Event) => void this.workspace.run(() => this.controller.reviewRecipients(event.currentTarget as HTMLElement))}
                   >
                     ${icon('reports')}Send notices
                   </button>`
@@ -73,6 +94,27 @@ export class ReportsPage extends ControllerView<ReportsController> {
         : nothing,
     )}
     ${
+      this.workspace.admin && this.controller.state.preparationProblem
+        ? html`<div class="notice" role="alert">
+            <p>${this.controller.state.preparationMessage}</p>
+            ${this.recipientAction(this.controller.state.preparationProblem.action) ? html`<a class="button small" href=${this.recipientAction(this.controller.state.preparationProblem.action)!.href}>${this.recipientAction(this.controller.state.preparationProblem.action)!.label}</a>` : nothing}${this.controller.state.preparationProblem.action === 'refreshPlan' ? html`<button class="button small" @click=${() => void this.workspace.run(() => this.workspace.loadPage())}>Refresh plan</button>` : nothing}${
+              this.controller.state.preparationProblem.action === 'reviewDeliveries'
+                ? html`<button
+                    class="button small"
+                    @click=${() => {
+                      const target = document.querySelector<HTMLElement>('notice-deliveries');
+                      target?.scrollIntoView({ block: 'start' });
+                      target?.focus();
+                    }}
+                  >
+                    Review deliveries
+                  </button>`
+                : nothing
+            }
+          </div>`
+        : nothing
+    }
+    ${
       this.workspace.admin && !noActivePlans && this.controller.state.queueSummary
         ? html`<div class="notice" role="status" aria-label="Notice preparation summary">
             <p>
@@ -82,7 +124,13 @@ export class ReportsPage extends ControllerView<ReportsController> {
               without a usable email excluded. ${this.controller.state.queueSummary.alreadyPrepared}
               notices were already prepared and were not resent.
             </p>
-            ${this.controller.state.queueSummary.reviewRequired ? html`<p>Everyone was excluded. The plan remains in Notices. Review recipients or explicitly confirm external notices from the plan; no waiting period or deletion was authorized.</p>` : html`<p>Excluded does not mean delivered. The waiting period starts only after the required human notices are accepted.</p>`}
+            <p>
+              ${this.controller.state.queueSummary.heldReview} held for review;
+              ${this.controller.state.queueSummary.heldBlocked} held for an eligibility issue;
+              ${this.controller.state.queueSummary.excludedNoSend} marked Not notified.
+              ${this.controller.state.queueSummary.existingNeedsReview} existing deliveries need
+              review. Held or excluded does not mean delivered.
+            </p>
             <a href="#settings">Open Settings for the Activity log</a>
             <button
               class="button small ml-3"
@@ -160,6 +208,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                               class="report-select ${this.controller.state.selectedReport === `${r.batchId}:${r.personId}` ? 'active' : ''}"
                               @click=${() => {
                                 this.controller.state.selectedReport = `${r.batchId}:${r.personId}`;
+                                this.controller.state.heldReview = null;
                               }}
                             >
                               <div class="flex items-center gap-3">
@@ -167,10 +216,9 @@ export class ReportsPage extends ControllerView<ReportsController> {
                                 <div>
                                   <div class="text-xs font-medium">${r.name}</div>
                                   <div class="muted text-xs mt-1">
-                                    ${r.requested.length} related
-                                    ${r.requested.length === 1 ? 'item' : 'items'} ·
-                                    ${r.other.length} other
+                                    ${r.report ? html`${r.report.requested.length} related items · ${r.report.other.length} other` : 'Preview unavailable'}
                                   </div>
+                                  ${r.disposition && r.disposition !== 'eligible' ? html`<div class="field-help">${r.reason === 'administratorNoSend' ? 'Not notified' : r.disposition === 'excludable' ? 'Excluded at send' : r.disposition === 'existing' ? 'Existing delivery' : 'Needs attention'}: ${this.recipientReason(r.reason)}</div>` : nothing}
                                 </div>
                               </div>
                             </button>`,
@@ -191,6 +239,72 @@ export class ReportsPage extends ControllerView<ReportsController> {
                   ></listing-pagination>
                 </div>
                 <section class="card report-paper">
+                  ${
+                    selected && this.workspace.admin && this.recipientAction(selected.action)
+                      ? html`<div class="notice">
+                          <p>${this.recipientReason(selected.reason)}</p>
+                          <a
+                            class="button small"
+                            href=${this.recipientAction(selected.action)!.href}
+                            >${this.recipientAction(selected.action)!.label}</a
+                          >
+                        </div>`
+                      : nothing
+                  }
+                  ${
+                    selected && this.workspace.admin && (selected.canApprove || selected.canExclude)
+                      ? html` <div class="notice">
+                          <p>${this.recipientReason(selected.reason)}</p>
+                          ${
+                            this.controller.state.heldReview &&
+                            this.controller.state.heldPersonId === selected.personId
+                              ? html`
+                                  <p>
+                                    ${this.controller.state.heldReview.authorizedItems} of
+                                    ${this.controller.state.heldReview.totalItems} planned items
+                                    currently authorized.
+                                  </p>
+                                  ${this.controller.state.heldReview.blocker ? html`<p role="alert">${this.controller.state.heldReview.blocker}</p>` : nothing}
+                                  ${this.controller.state.heldReview.canApprove ? html`<button class="button small" ?disabled=${this.controller.state.heldSaving} @click=${() => void this.controller.resolveHeld(selected.personId, false)}>Approve current facts</button>` : nothing}
+                                  ${
+                                    this.controller.state.heldReview.canExclude
+                                      ? html`<label for="held-no-send-reason"
+                                            >Reason for No Send</label
+                                          ><textarea
+                                            id="held-no-send-reason"
+                                            maxlength="1000"
+                                            .value=${this.controller.state.heldReason}
+                                            @input=${(event: Event) => {
+                                              this.controller.state.heldReason = (
+                                                event.target as HTMLTextAreaElement
+                                              ).value;
+                                            }}
+                                          ></textarea>
+                                          <p>
+                                            No Send records that this recipient was not notified. It
+                                            does not mean delivery or acceptance.
+                                          </p>
+                                          <button
+                                            class="button small"
+                                            ?disabled=${this.controller.state.heldSaving}
+                                            @click=${() => void this.controller.resolveHeld(selected.personId, true)}
+                                          >
+                                            Confirm No Send
+                                          </button>`
+                                      : nothing
+                                  }
+                                  ${this.controller.state.heldError ? html`<p role="alert">${this.controller.state.heldError}</p>` : nothing}
+                                `
+                              : html`<button
+                                  class="button small"
+                                  @click=${() => void this.workspace.run(() => this.controller.openHeldReview(selected.personId))}
+                                >
+                                  Review recipient
+                                </button>`
+                          }
+                        </div>`
+                      : nothing
+                  }
                   ${
                     report
                       ? html`<div class="flex items-center justify-between gap-3">
@@ -243,6 +357,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
     ${
       this.workspace.admin && this.controller.hasActivePlanSelection
         ? html`<notice-deliveries
+            tabindex="-1"
             .controller=${this.controller}
             .revision=${this.revision}
           ></notice-deliveries>`

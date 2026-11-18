@@ -4,4 +4,8 @@ export interface NoticeQueueResult {
   excludedMissingEmail: number;
   alreadyPrepared: number;
   reviewRequired: boolean;
+  heldReview: number;
+  heldBlocked: number;
+  excludedNoSend: number;
+  existingNeedsReview: number;
 }
