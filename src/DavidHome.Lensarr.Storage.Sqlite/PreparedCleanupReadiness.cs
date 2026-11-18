@@ -25,6 +25,7 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
             " CASE WHEN p.id IN (SELECT id FROM visible) THEN 1 ELSE 0 END candidate" +
             " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await ReportingCleanupOwnership.PrepareAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
     internal async Task PrepareDescendantsAsync(string keysJson, CancellationToken ct, params (string Name, object? Value)[] parameters)
@@ -52,6 +53,7 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
             " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies,0 candidate" +
             " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id",
             ct, [.. parameters, ("$keys", keysJson), ("$unknown", ReportingTvPolicy.UnknownMask)]).ConfigureAwait(false);
+        await ReportingCleanupOwnership.PrepareAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()

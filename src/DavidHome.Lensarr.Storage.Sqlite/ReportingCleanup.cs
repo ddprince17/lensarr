@@ -78,6 +78,9 @@ internal static class ReportingCleanup
                     PageSize = 100,
                     Search = null
                 }, cursor, ct).ConfigureAwait(false);
+            var ownership = page.Items.Length == 0 ? new Dictionary<string, CleanupPlanConflict>() :
+                (await SqliteCleanupPlanOwnership.CheckAsync(connection, transaction, page.Items.Select(metric => metric.Item).ToArray(), ct).ConfigureAwait(false))
+                .ToDictionary(conflict => conflict.ItemKey);
             foreach (var metric in page.Items)
             {
                 var title = metric.Item;
@@ -109,6 +112,11 @@ internal static class ReportingCleanup
                     }
                 }, connections, protections,
                     settings, policy, keep, cursor.AsOf, [.. duplicates], uncertain, partial);
+                if (ownership.TryGetValue(title.Key, out var conflict))
+                {
+                    assessed = assessed with { Eligible = false, ActivePlan = conflict, Reasons = [.. assessed.Reasons,
+                        conflict.IndexReady ? "This scope already belongs to an active cleanup plan." : "Existing plan ownership is still being indexed."] };
+                }
                 var search = request.Search?.Trim();
                 if (!request.ShowBlocked && !assessed.Eligible && !(request.IncludeSeriesParents && title.Kind == MediaKind.Series && assessed.Eligibility.PolicyEligible != false) || !string.IsNullOrEmpty(search) &&
                     !string.Join(' ', new[] { title.Title, title.Year?.ToString(), title.Kind.ToString() }.Concat(assessed.Reasons).Concat(assessed.Warnings))

@@ -37,7 +37,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         {
             throw new ReportingException("Configure email in Settings before requesting a readiness email. The in-app ready queue is always available.");
         }
-        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
+        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch.Id).ConfigureAwait(false);
         if (batch.Targets.Any(target => !preview.Any(candidate => candidate.Eligible &&
             candidate.Metrics.Item.Key == target.ItemKey && candidate.Metrics.Item.Fingerprint == target.Fingerprint)))
         {
@@ -210,7 +210,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
     private async Task<CleanupExecutionReview> BuildReviewAsync(CleanupBatch batch, CancellationToken ct)
     {
         await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
-        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
+        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch.Id).ConfigureAwait(false);
         var snapshot = await catalog.ReadAsync(ct).ConfigureAwait(false);
         var items = new List<CleanupReviewItem>();
         foreach (var target in batch.Targets)

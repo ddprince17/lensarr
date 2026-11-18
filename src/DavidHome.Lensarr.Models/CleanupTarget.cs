@@ -23,6 +23,8 @@ public record CleanupTarget
     public string Title { get; set; } = "";
     /// <summary>A hash of approved metadata, source identities and normalized physical file inventory.</summary>
     public string Fingerprint { get; set; } = "";
+    /// <summary>Frozen authoritative physical-reference identities; never exposed as ownership error details.</summary>
+    public string[] FileReferenceKeys { get; set; } = [];
     /// <summary>The stable source documents represented by this logical title or approved target.</summary>
     public string[] SourceItemIds { get; set; } = [];
     /// <summary>Normalized physical file identities; verified shared assets are counted once.</summary>

@@ -480,7 +480,7 @@ public sealed class CleanupWorkflowTests
         {
             operations.Enqueue((_, _) => Task.CompletedTask);
         }
-        var controller = new DavidHome.Lensarr.Controllers.CleanupController(fixture.Store, operations, fixture.Cleanup, fixture.Queries, fixture.Listings, fixture.Workflow, fixture.Lifecycle)
+        var controller = new DavidHome.Lensarr.Controllers.CleanupController(fixture.Store, operations, fixture.Cleanup, fixture.Queries, fixture.Listings, fixture.Workflow, fixture.Lifecycle, fixture.Ownership)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], "test")) } }
         };

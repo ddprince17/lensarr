@@ -9,6 +9,8 @@ public record CleanupCandidate(
     bool Eligible,
     string[] Reasons)
 {
+    /// <summary>One owning plan and total owner count, or truthful initial indexing status.</summary>
+    public CleanupPlanConflict? ActivePlan { get; init; }
     /// <summary>Informational history limitations that do not prevent reviewing or deleting an otherwise eligible title.</summary>
     public string[] Warnings { get; init; } = [];
     /// <summary>Own and inherited policy decisions, separate from independent inventory and operation checks.</summary>

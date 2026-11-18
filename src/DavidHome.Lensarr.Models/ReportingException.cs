@@ -9,6 +9,8 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="innerException">The original failure for diagnostics; its message must not be exposed to callers.</param>
 public class ReportingException(string message, int statusCode = 400, Exception? innerException = null) : Exception(message, innerException)
 {
+    /// <summary>Optional bounded administrator ownership conflicts; never contains physical paths.</summary>
+    public CleanupPlanConflict[]? CleanupPlans { get; init; }
     /// <summary>Optional typed notice routing, projected explicitly by the HTTP boundary; exception Data is never serialized.</summary>
     public NoticePreparationProblem? NoticePreparation { get; init; }
     /// <summary>Safe selected-key conflict metadata for atomic administrator decisions.</summary>

@@ -106,6 +106,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         await using var transaction = connection.BeginTransaction();
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, PublicNoticeStorage.Schema, cancellationToken).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, CleanupOwnershipSchema.Sql, cancellationToken).ConfigureAwait(false);
         EndPreparation("database-schema", schemaTimer);
         var reportingTimer = BeginPreparation("reporting-indexes");
         await using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");

@@ -14,7 +14,7 @@ namespace DavidHome.Lensarr.Controllers;
 [Route("api/v{version:apiVersion}/cleanup")]
 [Authorize(Policy = "admin")]
 public sealed class CleanupController(IReportingStore store, BackgroundOperations operations, CleanupService cleanup,
-    IReportingQueries queries, IDocumentListing listings, CleanupWorkflowService workflow, CleanupLifecycleService lifecycle) : ReportingControllerBase
+    IReportingQueries queries, IDocumentListing listings, CleanupWorkflowService workflow, CleanupLifecycleService lifecycle, ICleanupPlanOwnership ownership) : ReportingControllerBase
 {
     /// <summary>Evaluates criteria without creating a plan or changing media.</summary>
     [HttpPost("preview")]
@@ -23,7 +23,7 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
         var page = await queries.CleanupAsync(policy, request, ct);
         return Ok(new
         {
-            items = page.Items.Select(candidate => new { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings, candidate.Eligibility }),
+            items = page.Items.Select(candidate => new { item = ApiResponseMapping.TitleDto(candidate.Metrics, true), candidate.Eligible, candidate.Reasons, candidate.Warnings, candidate.Eligibility, candidate.ActivePlan }),
             page.HasMore,
             page.NextCursor,
             page.PageSize
@@ -51,9 +51,17 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
                 candidate.Reasons,
                 candidate.Warnings,
                 candidate.Eligibility,
+                candidate.ActivePlan,
                 fingerprint = candidate.Metrics.Item.Fingerprint
             })
         });
+    }
+
+    /// <summary>Returns a bounded administrator-only list of active plans owning one effective proposed scope.</summary>
+    [HttpGet("ownership/plans")]
+    public async Task<IActionResult> OwnersAsync([FromQuery] string itemKey, [FromQuery] string? cursor, CancellationToken ct, [FromQuery] int pageSize = 25)
+    {
+        return Ok(await ownership.OwnersAsync(itemKey, new ListingRequest { Cursor = cursor, PageSize = pageSize }, ct));
     }
 
     /// <summary>Returns a bounded active or historical plan page.</summary>

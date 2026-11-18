@@ -1,0 +1,34 @@
+using DavidHome.Lensarr.Models;
+
+namespace DavidHome.Lensarr.Contracts;
+
+/// <summary>Indexed active ownership with atomic explicit draft creation.</summary>
+public interface ICleanupPlanOwnership
+{
+    /// <summary>Checks exact effective proposed scopes in one bounded query; never scans plan documents.</summary>
+    /// <param name="scopes">Existing canonical creation scopes, including all currently selected copies.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <param name="excludeBatchId">The current plan only when evaluating its own existing review.</param>
+    /// <returns>Only conflicts, or truthful not-ready entries for all requested scopes.</returns>
+    Task<CleanupPlanConflict[]> CheckAsync(CatalogTitle[] scopes, CancellationToken ct, string? excludeBatchId = null);
+
+    /// <summary>Commits a new draft, its ownership and creation audit atomically, or rejects the entire selection.</summary>
+    /// <param name="batch">The exact newly resolved draft.</param>
+    /// <param name="scopes">The canonical scopes used to construct the draft.</param>
+    /// <param name="actor">Authenticated administrator identity.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    Task CreateAsync(CleanupBatch batch, CatalogTitle[] scopes, string actor, CancellationToken ct);
+
+    /// <summary>Reads one revision-bound administrator owner page for an exact effective scope.</summary>
+    /// <param name="itemKey">The canonical movie or TV scope.</param>
+    /// <param name="request">Bounded result size and opaque continuation.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Only administrator plan links and revisions.</returns>
+    Task<CursorPage<CleanupPlanOwner>> OwnersAsync(string itemKey, ListingRequest request, CancellationToken ct);
+
+    /// <summary>Resumes one bounded initial active-header page; lifecycle triggers cover concurrent changes.</summary>
+    /// <param name="limit">One to one hundred active headers.</param>
+    /// <param name="ct">Worker cancellation.</param>
+    /// <returns>True once durable initial preparation is complete.</returns>
+    Task<bool> CatchUpAsync(int limit, CancellationToken ct);
+}
