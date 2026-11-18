@@ -15,8 +15,10 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     if (data.width < 900) await page.getByRole('button', { name: 'Toggle navigation', exact: true }).click();
     const directoryRequests = [];
+    const preparationRequests = [];
     page.on('response', response => {
       if (new URL(response.url()).pathname.endsWith('/recipient-status')) directoryRequests.push(response.status());
+      if (new URL(response.url()).pathname.endsWith('/preparation')) preparationRequests.push(response.status());
     });
     const navigationStart = Date.now();
     await page.getByRole('link', { name: 'Removal notices', exact: true }).click();
@@ -25,6 +27,23 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await expect(page.getByRole('heading', { name: 'Recipients', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Send notices', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Review captured recipients', exact: true });
+    if (data.configurationConflict) {
+      await expect(dialog).toContainText('2 eligible');
+      const summaryReads = preparationRequests.length;
+      const responsePending = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/send') && response.request().method() === 'POST');
+      await dialog.getByRole('button', { name: 'Send to 2 eligible', exact: true }).click();
+      const response = await responsePending;
+      expect(response.status()).toBe(409);
+      const problem = await response.json();
+      expect(problem.noticePreparation).toEqual({ kind: 'preparationConflict', reason: 'configurationChanged', personId: null, action: 'openSettings' });
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Open settings', exact: true })).toBeVisible();
+      await expect(page.getByRole('alert').filter({ has: page.getByRole('link', { name: 'Open settings', exact: true }) })).toContainText('Configuration changed during notice preparation.');
+      expect(preparationRequests.length).toBe(summaryReads);
+      console.log(JSON.stringify({ realHttpConflict: 409, action: problem.noticePreparation.action, recipientReviewReopened: false, preparationReads: summaryReads }));
+      await context.close();
+      return;
+    }
     await expect(dialog).toContainText('100 captured');
     await expect(dialog).toContainText('97 eligible');
     await expect(dialog).toContainText('1 held for review');

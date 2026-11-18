@@ -528,6 +528,7 @@ export class ReportsController extends FeatureController<ReportsState> {
         if (error.noticePreparation.kind === 'recipientReview') {
           await this.reviewRecipients();
         } else {
+          if (this.workspace.modal === 'recipientReview') this.workspace.modal = null;
           this.state.preparationProblem = error.noticePreparation;
           this.state.preparationMessage = error.message;
         }

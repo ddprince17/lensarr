@@ -29,6 +29,41 @@ public sealed class RecipientPreparationBrowserTests
         await fixture.Data.Store.WriteAsync(second with { Email = null });
         var missing = (await fixture.Data.Store.ReadAsync<Person>("recipient-99"))!;
         await fixture.Data.Store.WriteAsync(missing with { MergedIntoId = "second" });
+        await RunBrowserAsync(fixture, width);
+        var deliveries = await fixture.Data.Store.ReadAllAsync<ReportDelivery>();
+        Assert.AreEqual(97, deliveries.Count(delivery => delivery.Status == DeliveryStatus.Queued));
+        Assert.AreEqual(2, deliveries.Count(delivery => delivery.Status == DeliveryStatus.Excluded));
+        Assert.AreEqual(0, fixture.Data.Sender.Calls);
+    }
+
+    [TestMethod]
+    public async Task ConfigurationConflictClosesSummaryAndOffersSettingsWithoutReopeningRecipientReview()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt in with tests/browser.runsettings after building the frontend.");
+        }
+        var renderer = new FakeReportRenderer();
+        await using var fixture = new PublicNoticeWebFixture { RendererOverride = renderer };
+        await fixture.StartAsync();
+        await PublicNoticeTestPlan.CreateAsync(fixture.Data, 1);
+        renderer.BeforeRender = async () =>
+        {
+            var settings = (await fixture.Data.Store.ReadAsync<AppSettings>("settings"))!;
+            await fixture.Data.Store.WriteAsync(settings with { ApplicationUrl = "https://changed.example.test" });
+        };
+
+        await RunBrowserAsync(fixture, 1440, configurationConflict: true);
+
+        Assert.AreEqual(0, (await fixture.Data.Store.ReadAllAsync<ReportDelivery>()).Length);
+        Assert.AreEqual(0, (await fixture.Data.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(0, (await fixture.Data.Store.ReadAllAsync<PublicNoticeItem>()).Length);
+        Assert.IsFalse((await fixture.Data.Store.ReadAllAsync<AuditEntry>()).Any(entry => entry.Action == "reports.queued"));
+        Assert.AreEqual(0, fixture.Data.Sender.Calls);
+    }
+
+    private async Task RunBrowserAsync(PublicNoticeWebFixture fixture, int width, bool configurationConflict = false)
+    {
         var start = new ProcessStartInfo("node")
         {
             WorkingDirectory = fixture.Root,
@@ -41,15 +76,11 @@ public sealed class RecipientPreparationBrowserTests
         using var browser = Process.Start(start)!;
         var output = browser.StandardOutput.ReadToEndAsync();
         var error = browser.StandardError.ReadToEndAsync();
-        await browser.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { origin = fixture.BaseUrl.TrimEnd('/'), width }));
+        await browser.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { origin = fixture.BaseUrl.TrimEnd('/'), width, configurationConflict }));
         browser.StandardInput.Close();
         await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
         TestContext.WriteLine(await output);
         TestContext.WriteLine(await error);
         Assert.AreEqual(0, browser.ExitCode);
-        var deliveries = await fixture.Data.Store.ReadAllAsync<ReportDelivery>();
-        Assert.AreEqual(97, deliveries.Count(delivery => delivery.Status == DeliveryStatus.Queued));
-        Assert.AreEqual(2, deliveries.Count(delivery => delivery.Status == DeliveryStatus.Excluded));
-        Assert.AreEqual(0, fixture.Data.Sender.Calls);
     }
 }

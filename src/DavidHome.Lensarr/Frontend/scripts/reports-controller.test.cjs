@@ -504,15 +504,15 @@ test('Explicit clear and fresh page loading reset the last empty visual context'
 test('Only typed recipient review conflicts open preparation; configuration conflicts retain the server action', async (context) => {
   const opened = [];
   const calls = [];
-  const controller = new ReportsController(
-    {
-      admin: true,
-      addController() {},
-      requestUpdate() {},
-      openModal: async (name) => opened.push(name),
-    },
-    {},
-  );
+  const workspace = {
+    admin: true,
+    modal: 'recipientReview',
+    busy: true,
+    addController() {},
+    requestUpdate() {},
+    openModal: async (name) => opened.push(name),
+  };
+  const controller = new ReportsController(workspace, {});
   controller.state.selectedBatch = 'plan';
   let kind = 'preparationConflict';
   context.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -547,6 +547,7 @@ test('Only typed recipient review conflicts open preparation; configuration conf
   });
   await assert.rejects(controller.sendNotices(), /Current server explanation/);
   assert.deepEqual(opened, []);
+  assert.equal(workspace.modal, null);
   assert.equal(controller.state.preparationProblem.action, 'openSettings');
   assert.equal(controller.state.preparationMessage, 'Current server explanation');
   kind = 'recipientReview';

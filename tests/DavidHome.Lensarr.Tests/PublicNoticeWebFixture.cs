@@ -42,6 +42,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
     internal INoticeProtection Protection => application.Services.GetRequiredService<INoticeProtection>();
     internal IServiceProvider Services => application.Services;
     internal bool RunNoticeDelivery { get; init; }
+    internal IReportRenderer? RendererOverride { get; init; }
 
     internal PublicNoticeWebFixture(TimeProvider? clock = null, int emailItemLimit = 10, bool configuredUrl = true, bool trustedProxy = false)
     {
@@ -82,6 +83,10 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
         builder.Services.AddMediaPlatformIntegrations();
         builder.Services.AddSingleton<IReportSender>(Data.Sender);
         builder.Services.AddScoped<IReportRenderer, RazorReportRenderer>();
+        if (RendererOverride is not null)
+        {
+            builder.Services.AddSingleton(RendererOverride);
+        }
         builder.Services.AddApplicationIdentity(IdentityPath, false);
         builder.Services.AddNoticeSessionIsolation();
         builder.Services.AddSingleton(Startup);
