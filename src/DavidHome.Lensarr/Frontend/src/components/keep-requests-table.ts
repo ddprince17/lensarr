@@ -33,11 +33,8 @@ export class KeepRequestsTable extends LightDomElement {
   decisions: ReportsState['keepDecisions'] = {};
   onDecision: (id: string, decision: string, reason?: string) => Promise<boolean> = async () =>
     false;
-  onEditDecision: (
-    request: KeepRequest,
-    decision: string,
-    reason: string,
-  ) => Promise<void> = async () => {};
+  onEditDecision: (request: KeepRequest, decision: string, reason: string) => Promise<void> =
+    async () => {};
   onRefresh: () => Promise<void> = async () => {};
 
   private async save(row: KeepRequest, decision: string, reason?: string): Promise<void> {

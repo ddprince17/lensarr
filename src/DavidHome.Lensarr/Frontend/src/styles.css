@@ -1438,7 +1438,7 @@ tbody tr:hover {
 .keep-requests-table td:nth-child(6) {
   width: 220px;
 }
-.keep-requests-table td[data-label="Decision"] .table-actions > button {
+.keep-requests-table td[data-label='Decision'] .table-actions > button {
   white-space: nowrap;
 }
 .keep-decision-form label {
@@ -1539,7 +1539,7 @@ tbody tr:hover {
   .keep-requests-table td:nth-child(6) {
     width: 100%;
   }
-  .keep-requests-table td[data-label]:not([data-label="Decision"]) {
+  .keep-requests-table td[data-label]:not([data-label='Decision']) {
     display: grid;
     grid-template-columns: 76px minmax(0, 1fr);
     column-gap: 10px;
@@ -1549,7 +1549,7 @@ tbody tr:hover {
     color: var(--muted);
     font-size: 10px;
   }
-  .keep-requests-table td[data-label="Decision"]::before {
+  .keep-requests-table td[data-label='Decision']::before {
     display: block;
     margin-bottom: 5px;
   }

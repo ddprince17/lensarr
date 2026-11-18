@@ -13,7 +13,8 @@ export class KeepDecisionForm extends WorkspaceView {
   };
 
   request: KeepRequest | null = null;
-  onSave: (request: KeepRequest, decision: string, reason: string) => Promise<void> = async () => {};
+  onSave: (request: KeepRequest, decision: string, reason: string) => Promise<void> =
+    async () => {};
   answer = 'declined';
   reason = '';
   saving = false;
@@ -30,7 +31,13 @@ export class KeepDecisionForm extends WorkspaceView {
     event.preventDefault();
     const request = this.request;
     const reason = this.reason.trim();
-    if (!request || this.saving || this.workspace.busy || reason.length < 3 || reason.length > 1000) {
+    if (
+      !request ||
+      this.saving ||
+      this.workspace.busy ||
+      reason.length < 3 ||
+      reason.length > 1000
+    ) {
       return;
     }
 
