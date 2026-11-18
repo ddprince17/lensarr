@@ -86,7 +86,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(keepReads).toBe(readsBeforeModal);
     const form = dialog.getByRole('form');
     await expect(form.getByLabel('New answer', { exact: true })).toBeFocused();
-    await expect(dialog).toContainText('lid40');
+    await expect(dialog).toContainText('first asked to keep');
     await expect(dialog).toContainText('The Old Guard 2');
     await expect(dialog).toContainText('Current answer: Keep title');
     await expect(dialog).toContainText('Other rules and the original waiting period remain.');
