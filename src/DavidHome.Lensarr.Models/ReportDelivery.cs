@@ -38,6 +38,9 @@ public record ReportDelivery : Entity
     public string Subject { get; set; } = "";
     /// <summary>Escaped recipient notice HTML, including only entitled planned content.</summary>
     public string Html { get; set; } = "";
+    /// <summary>Plain-text alternative for transient operational messages; never persisted with recipient notices.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Always)]
+    public string? PlainTextBody { get; init; }
     /// <summary>The protected HTML/text notice envelope, including any private bearer link.</summary>
     public string NoticeContentCiphertext { get; set; } = "";
     /// <summary>The recipient preferences captured before rendering; explicit retries cannot silently expand the notice.</summary>

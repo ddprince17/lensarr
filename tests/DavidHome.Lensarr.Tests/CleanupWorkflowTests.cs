@@ -1,4 +1,5 @@
 using DavidHome.Lensarr.Models;
+using MimeKit;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Notifications.Email;
 using DavidHome.Lensarr.Operations;
@@ -299,15 +300,17 @@ public sealed class CleanupWorkflowTests
         await using var fixture = new TestFixture(clock);
         var batch = await ReadyAsync(fixture);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default));
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         var connection = (await fixture.Store.ReadAsync<Connection>("plex"))!;
         await fixture.Store.WriteAsync(connection with { BaseUrl = "http://different.example.test" });
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
         await fixture.Store.WriteAsync(connection);
-        await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
-        await fixture.Workflow.ReleaseQueuedAsync(batch.Id, default);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
-        var second = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
+        await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
+        await fixture.Workflow.ReleaseQueuedAsync(batch.Id, review.Id, default);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
+        var second = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         clock.Now = clock.Now.AddMinutes(16);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, second.Id, "admin", default));
         Assert.AreEqual(0, fixture.Plex.Deletes);
@@ -471,7 +474,7 @@ public sealed class CleanupWorkflowTests
     {
         await using var fixture = new TestFixture();
         var batch = await ReadyAsync(fixture);
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         using var services = new ServiceCollection().BuildServiceProvider();
         var startup = new StartupState(TimeProvider.System);
         startup.Finish("ready");
@@ -532,5 +535,12 @@ public sealed class CleanupWorkflowTests
         Assert.AreEqual("administrator@example.test", notifications.Single().Recipient);
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, fixture.Plex.Deletes);
+        using var messageStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(server.Message));
+        var message = MimeMessage.Load(messageStream);
+        StringAssert.Contains(message.HtmlBody, "max-width:680px");
+        StringAssert.Contains(message.HtmlBody, "#315c4b");
+        StringAssert.Contains(message.HtmlBody, "Cleanup ready for review");
+        StringAssert.Contains(message.TextBody, "Sign in to Lensarr to review the current titles and operations.");
+        StringAssert.Contains(message.TextBody, "No deletion will start until you explicitly confirm it.");
     }
 }

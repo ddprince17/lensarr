@@ -5,8 +5,8 @@ using DavidHome.Lensarr.Models;
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Separates notice consent, waiting, readiness and one-use final execution authorization.</summary>
-public sealed class CleanupWorkflowService(IReportingStore store, CatalogService catalog, CleanupService cleanup,
-    SyncService sync, OperationGate gate, CleanupCoordinator coordinator, TimeProvider clock)
+public sealed class CleanupWorkflowService(IReportingStore store, CleanupService cleanup, ICleanupReviewStore reviews,
+    OperationGate gate, CleanupCoordinator coordinator, TimeProvider clock)
 {
     /// <summary>Enters the notice stage without authorizing deletion or unmonitoring.</summary>
     public async Task<CleanupBatch> StartNoticesAsync(string id, string actor, CancellationToken ct,
@@ -37,7 +37,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         {
             throw new ReportingException("Configure email in Settings before requesting a readiness email. The in-app ready queue is always available.");
         }
-        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch.Id).ConfigureAwait(false);
+        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
         if (batch.Targets.Any(target => !preview.Any(candidate => candidate.Eligible &&
             candidate.Metrics.Item.Key == target.ItemKey && candidate.Metrics.Item.Fingerprint == target.Fingerprint)))
         {
@@ -125,126 +125,15 @@ public sealed class CleanupWorkflowService(IReportingStore store, CatalogService
         return batch;
     }
 
-    /// <summary>Refreshes provider imports and creates a short-lived exact final action review.</summary>
-    public async Task<CleanupExecutionReview> ReviewAsync(string id, CancellationToken ct)
+    /// <summary>Consumes one current immutable review using only short indexed metadata checks.</summary>
+    public Task QueueExecutionAsync(string id, string reviewId, string actor, CancellationToken ct)
     {
-        using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
-        var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
-        RequireReady(batch);
-        await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
-        await sync.RefreshUnlockedAsync(ct, "administrator", "cleanup-review").ConfigureAwait(false);
-        await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
-        var review = await BuildReviewAsync(batch, ct).ConfigureAwait(false);
-        await store.WriteAsync(review, ct).ConfigureAwait(false);
-        return review;
+        return reviews.ConsumeAsync(id, reviewId, actor, clock.GetUtcNow(), ct);
     }
 
-    /// <summary>Consumes one current review and captures its precise actions for queued execution.</summary>
-    public async Task<CleanupBatch> QueueExecutionAsync(string id, string reviewId, string actor, CancellationToken ct)
+    /// <summary>Abandons only the matching queued attempt while retaining its consumed authorization marker.</summary>
+    public Task ReleaseQueuedAsync(string id, string reviewId, CancellationToken ct)
     {
-        using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
-        var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
-        RequireReady(batch);
-        var review = await store.ReadAsync<CleanupExecutionReview>(reviewId, ct).ConfigureAwait(false);
-        if (review is null || review.ConsumedAt is not null || review.BatchId != id || review.BatchRevision != batch.Revision || review.ExpiresAt <= clock.GetUtcNow())
-        {
-            throw new ReportingException("This final review expired. Review the current plan again.", 409);
-        }
-        var current = await BuildReviewAsync(batch, ct).ConfigureAwait(false);
-        if (review.Stamp != current.Stamp)
-        {
-            throw new ReportingException("The titles, checks or configured operations changed. Refresh the final review.", 409);
-        }
-        if (!review.Items.Any(item => item.Eligible))
-        {
-            throw new ReportingException("No titles currently qualify for deletion. Review the reasons or cancel this plan.", 409);
-        }
-        using var claim = await coordinator.EnterAsync(id, ct).ConfigureAwait(false);
-        await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
-        batch.ExecutionReviewId = review.Id;
-        batch.ExecutionConfirmedAt = clock.GetUtcNow();
-        batch.ExecutionConfirmedBy = actor;
-        batch.Status = BatchStatus.Queued;
-        foreach (var target in batch.Targets)
-        {
-            target.ExecutionIncluded = review.Items.Single(item => item.ItemKey == target.ItemKey).Eligible;
-            target.Actions = [.. review.Items.Single(item => item.ItemKey == target.ItemKey).Actions.Select(action => action with { })];
-        }
-        review.ConsumedAt = clock.GetUtcNow();
-        await store.CommitAsync([ModelJson.Change(batch), ModelJson.Change(review), ModelJson.Change(new AuditEntry
-        {
-            At = clock.GetUtcNow(), Actor = actor, Action = "batch.execution.confirmed", Detail = id
-        })], ct).ConfigureAwait(false);
-        return batch;
-    }
-
-    /// <summary>Abandons authorization when the bounded execution queue cannot accept the request.</summary>
-    public async Task ReleaseQueuedAsync(string id, CancellationToken ct)
-    {
-        using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
-        var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
-        if (batch.Status == BatchStatus.Queued)
-        {
-            batch.Status = BatchStatus.Ready;
-            batch.ExecutionReviewId = null;
-            batch.ExecutionConfirmedAt = null;
-            batch.ExecutionConfirmedBy = null;
-            foreach (var target in batch.Targets)
-            {
-                target.Actions = [];
-                target.ExecutionIncluded = false;
-            }
-            batch.WorkflowMessage = "The operation queue was full. Review and confirm again when it is available.";
-            await store.WriteAsync(batch, ct).ConfigureAwait(false);
-        }
-    }
-
-    private void RequireReady(CleanupBatch batch)
-    {
-        if (batch.Status != BatchStatus.Ready || batch.NoticesCompletedAt is null || batch.DeleteAfter is null || batch.DeleteAfter > clock.GetUtcNow())
-        {
-            throw new ReportingException("Complete notices and the waiting period before the final review.", 409);
-        }
-    }
-
-    private async Task<CleanupExecutionReview> BuildReviewAsync(CleanupBatch batch, CancellationToken ct)
-    {
-        await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
-        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch.Id).ConfigureAwait(false);
-        var snapshot = await catalog.ReadAsync(ct).ConfigureAwait(false);
-        var items = new List<CleanupReviewItem>();
-        foreach (var target in batch.Targets)
-        {
-            var candidate = preview.FirstOrDefault(candidate => candidate.Metrics.Item.Key == target.ItemKey);
-            var reasons = candidate?.Reasons.ToList() ?? ["Title is no longer available."];
-            if (candidate is not null && candidate.Metrics.Item.Fingerprint != target.Fingerprint)
-            {
-                reasons.Add("The title or its files changed after this plan was created. Create a new draft.");
-            }
-            var actions = candidate is null ? [] : await cleanup.ActionsAsync(candidate.Metrics.Item, snapshot, reasons, ct).ConfigureAwait(false);
-            items.Add(new CleanupReviewItem
-            {
-                ItemKey = target.ItemKey,
-                Title = target.Title,
-                Kind = candidate?.Metrics.Item.Kind ?? MediaKind.Movie,
-                ScopeKind = target.ScopeKind,
-                EpisodeLabels = target.EpisodeLabels,
-                FileCount = candidate?.Metrics.Item.AssetKeys.Length ?? 0,
-                EstimatedBytes = candidate?.Metrics.Item.EstimatedBytes,
-                Fingerprint = candidate?.Metrics.Item.Fingerprint,
-                Eligible = candidate is not null && candidate.Eligible && reasons.Count == 0,
-                Reasons = [.. reasons.Distinct()],
-                Actions = actions
-            });
-        }
-        return new CleanupExecutionReview
-        {
-            BatchId = batch.Id,
-            BatchRevision = batch.Revision,
-            CreatedAt = clock.GetUtcNow(),
-            ExpiresAt = clock.GetUtcNow().AddMinutes(15),
-            Items = [.. items],
-            Stamp = CleanupActions.Hash(items.Select(item => new { item.ItemKey, item.Fingerprint, item.Eligible, item.Reasons, Actions = CleanupActions.Stamp(item.Actions) }))
-        };
+        return reviews.ReleaseAsync(id, reviewId, clock.GetUtcNow(), ct);
     }
 }

@@ -108,7 +108,7 @@ test('Declining a keep request reports the saved outcome without claiming an act
   assert.equal(await controller.decideKeep('keep', 'declined', 'Use the separate rule'), true);
   assert.equal(
     controller.state.keepDecisions.keep.feedback,
-    'Saved. Keep request declined. Separate preservation rules are unchanged.',
+    'Saved. Keep request declined. Any independent preservation rules, if present, are unchanged.',
   );
 });
 

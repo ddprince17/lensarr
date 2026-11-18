@@ -9,7 +9,7 @@ internal static class ReportingTvPolicy
 {
     internal const long UnknownMask = (long)(CleanupPolicyFailure.PlaybackDateUnknown | CleanupPolicyFailure.SizeUnknown);
 
-    internal static void Configure(SqliteConnection connection, CleanupPolicy policy, DateTimeOffset now)
+    internal static void Configure(SqliteConnection connection, CleanupPolicy policy, DateTimeOffset now, Action<DateTimeOffset>? timeBoundary = null)
     {
         connection.CreateFunction("tv_now", () => ReportingDb.Date(now), isDeterministic: true);
         connection.CreateFunction("tv_scope_root", (string key) => CleanupScopes.ParentKey(key), isDeterministic: true);
@@ -19,6 +19,7 @@ internal static class ReportingTvPolicy
             var facts = new CleanupPolicyFacts(kind == "movie" ? MediaKind.Movie : MediaKind.Series,
                 Date(added) ?? DateTimeOffset.MinValue, Date(last), checked((int)(recorded ?? 0)),
                 provider is null ? null : checked((int)provider.Value), resume > 0, size);
+            timeBoundary?.Invoke(CleanupReviewFreshness.PolicyUntil(facts, policy, now));
             return (long)CleanupPolicyRules.Failures(facts, policy, now);
         }, isDeterministic: true);
     }

@@ -3,6 +3,14 @@ namespace DavidHome.Lensarr.Models;
 /// <summary>One reviewed provider operation, with a persisted intent and honest outcome.</summary>
 public sealed record CleanupAction
 {
+    /// <summary>The stable operation position inside its captured item.</summary>
+    public int Position { get; init; }
+    /// <summary>The full file count without embedding file pages.</summary>
+    public int FileCount { get; init; }
+    /// <summary>The full affected-source count without embedding membership arrays.</summary>
+    public int AffectedSourceCount { get; init; }
+    /// <summary>The exact manager episode count without embedding manager addresses.</summary>
+    public int MonitoringEpisodeCount { get; init; }
     /// <summary>Delete or unmonitor.</summary>
     public string Kind { get; init; } = "";
     /// <summary>The exact configured connection receiving this operation.</summary>

@@ -14,6 +14,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     private readonly IReportingInitializationProgress? _progress;
     private readonly DavidHome.Lensarr.Core.NoticeChangeSignal? _noticeChanges;
     private readonly string _connectionString;
+    private readonly int _cleanupReviewLeadHours;
     private readonly SemaphoreSlim _writer = new(1, 1);
 
     /// <summary>Creates a SQLite store for the configured database path; directories are created if needed.</summary>
@@ -21,9 +22,15 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     /// <param name="logger">Optional application logging for reporting preparation.</param>
     /// <param name="progress">Optional database-free startup progress.</param>
     /// <param name="noticeChanges">Optional committed-state notifications for public notice views.</param>
-    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null, IReportingInitializationProgress? progress = null, DavidHome.Lensarr.Core.NoticeChangeSignal? noticeChanges = null)
+    /// <param name="cleanupReviewLeadHours">Validated host-managed provisional preparation lead time.</param>
+    public SqliteReportingStore(string path, ILogger<SqliteReportingStore>? logger = null, IReportingInitializationProgress? progress = null, DavidHome.Lensarr.Core.NoticeChangeSignal? noticeChanges = null, int cleanupReviewLeadHours = 4)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (cleanupReviewLeadHours is < 1 or > 168)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cleanupReviewLeadHours));
+        }
+        _cleanupReviewLeadHours = cleanupReviewLeadHours;
         _logger = logger;
         _progress = progress;
         _noticeChanges = noticeChanges;
@@ -107,6 +114,10 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, PublicNoticeStorage.Schema, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, CleanupOwnershipSchema.Sql, cancellationToken).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, CleanupReviewSchema.Sql, cancellationToken).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction,
+            "UPDATE cleanup_review_config SET lead_hours=$hours WHERE id=1", cancellationToken,
+            ("$hours", _cleanupReviewLeadHours)).ConfigureAwait(false);
         EndPreparation("database-schema", schemaTimer);
         var reportingTimer = BeginPreparation("reporting-indexes");
         await using var indexed = ReportingDb.Command(connection, transaction, "SELECT version FROM reporting_state WHERE id=1");

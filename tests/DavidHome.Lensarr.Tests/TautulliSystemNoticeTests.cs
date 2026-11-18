@@ -81,7 +81,7 @@ public sealed class TautulliSystemNoticeTests
         Assert.AreEqual(BatchStatus.Waiting, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.Status);
         current.Status = BatchStatus.Ready;
         await fixture.Store.WriteAsync(current);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.ReviewAsync(batch.Id, default));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.PrepareCleanupReviewAsync(batch.Id, default));
         current.Status = BatchStatus.Queued;
         current.ExecutionReviewId = "old-review";
         current.ExecutionConfirmedAt = clock.GetUtcNow();

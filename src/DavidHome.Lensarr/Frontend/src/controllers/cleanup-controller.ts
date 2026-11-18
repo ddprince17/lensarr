@@ -19,7 +19,7 @@ import type { PeopleController } from './people-controller';
 import type { ReportsController } from './reports-controller';
 import type { MediaController } from './media-controller';
 import type { CleanupSummary } from '../models/cleanup-summary';
-import type { CleanupExecutionReview } from '../models/cleanup-execution-review';
+import type { CleanupReviewItem } from '../models/cleanup-review-item';
 import type { KeepBulkDecisionResult } from '../models/keep-bulk-decision-result';
 import type { KeepDecision } from '../models/keep-decision';
 import { ApiRequestError } from '../models/api-request-error';
@@ -49,7 +49,6 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
   readonly batchListing: PagedListing<Batch>;
   readonly historyListing: PagedListing<Batch>;
-  private reviewRequest?: AbortController;
   private readonly policyDecisions = new Map<string, MediaDiscoveryHit>();
   readonly tvSelections = new Map<string, TvNode>();
   readonly selectionIssues = new Map<string, string[]>();
@@ -77,7 +76,15 @@ export class CleanupController extends FeatureController<CleanupState> {
       noticeDays: 7,
       readyEmail: '',
       notifyByEmail: false,
-      executionReview: null,
+      reviewStatus: null,
+      reviewItems: null,
+      reviewItemCursors: [null],
+      reviewItemPageIndex: 0,
+      reviewItemsLoading: false,
+      expandedReviewItem: null,
+      reviewActions: {},
+      reviewEpisodes: {},
+      reviewFiles: {},
       reviewLoading: false,
       executionConfirmation: '',
       keepRequests: [],
@@ -514,45 +521,94 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.workspace.notify('External notices confirmed. The selected waiting period has started.');
   }
 
-  async openExecutionReview(batch: Batch): Promise<void> {
-    this.state.actionBatch = batch;
-    this.state.executionReview = null;
-    this.state.executionConfirmation = '';
-    await this.workspace.openModal('cleanupReview');
-    if (this.workspace.modal === 'cleanupReview') await this.refreshExecutionReview();
+  private reviewFlow?: Promise<import('./cleanup-review-flow').CleanupReviewFlow>;
+
+  private loadReviewFlow() {
+    return (this.reviewFlow ??= import('./cleanup-review-flow').then(
+      ({ CleanupReviewFlow }) => new CleanupReviewFlow(this.workspace, this.state),
+    ));
   }
 
-  async refreshExecutionReview(): Promise<void> {
+  async openExecutionReview(batch: Batch): Promise<void> {
     this.cancelReview();
+    this.state.actionBatch = batch;
+    this.state.reviewStatus = null;
+    this.state.reviewItems = null;
+    this.state.reviewItemCursors = [null];
+    this.state.reviewItemPageIndex = 0;
+    this.state.reviewActions = {};
+    this.state.reviewEpisodes = {};
+    this.state.reviewFiles = {};
+    this.state.expandedReviewItem = null;
     this.state.executionConfirmation = '';
-    const request = (this.reviewRequest = new AbortController());
-    this.state.reviewLoading = true;
-    this.workspace.error = '';
-    try {
-      const review = await api<CleanupExecutionReview>(
-        `/cleanup/batches/${this.state.actionBatch!.id}/review`,
-        'POST',
-        undefined,
-        request.signal,
-      );
-      if (!request.signal.aborted && this.workspace.modal === 'cleanupReview')
-        this.state.executionReview = review;
-    } catch (error) {
-      if (!request.signal.aborted) this.workspace.error = (error as Error).message;
-    } finally {
-      if (!request.signal.aborted) this.state.reviewLoading = false;
+    await this.workspace.openModal('cleanupReview');
+    if (this.workspace.modal === 'cleanupReview') {
+      const flow = await this.loadReviewFlow();
+      if (this.workspace.modal === 'cleanupReview') await flow.start(false);
     }
   }
 
-  cancelReview() {
-    this.reviewRequest?.abort();
+  async refreshExecutionReview(): Promise<void> {
+    this.state.executionConfirmation = '';
+    await (await this.loadReviewFlow()).start(true);
+  }
+
+  cancelReview(): void {
+    void this.reviewFlow?.then((flow) => flow.cancel());
     this.state.reviewLoading = false;
+    this.state.reviewItemsLoading = false;
+  }
+
+  previousReviewItems(): void {
+    void this.loadReviewFlow().then((flow) => flow.previousItems());
+  }
+
+  nextReviewItems(): void {
+    void this.loadReviewFlow().then((flow) => flow.nextItems());
+  }
+
+  toggleReviewItem(item: CleanupReviewItem): void {
+    void this.loadReviewFlow().then((flow) => flow.toggleItem(item));
+  }
+
+  previousReviewActions(position: number): void {
+    void this.loadReviewFlow().then((flow) => flow.previousActions(position));
+  }
+
+  nextReviewActions(position: number): void {
+    void this.loadReviewFlow().then((flow) => flow.nextActions(position));
+  }
+
+  previousReviewEpisodes(position: number): void {
+    void this.loadReviewFlow().then((flow) => flow.previousEpisodes(position));
+  }
+
+  nextReviewEpisodes(position: number): void {
+    void this.loadReviewFlow().then((flow) => flow.nextEpisodes(position));
+  }
+
+  toggleReviewFiles(itemPosition: number, actionPosition: number): void {
+    void this.loadReviewFlow().then((flow) => flow.toggleFiles(itemPosition, actionPosition));
+  }
+
+  previousReviewFiles(itemPosition: number, actionPosition: number): void {
+    void this.loadReviewFlow().then((flow) => flow.previousFiles(itemPosition, actionPosition));
+  }
+
+  nextReviewFiles(itemPosition: number, actionPosition: number): void {
+    void this.loadReviewFlow().then((flow) => flow.nextFiles(itemPosition, actionPosition));
   }
 
   async executeBatch(): Promise<void> {
+    const status = this.state.reviewStatus;
+    if (!status?.canConfirm || !status.reviewId) {
+      throw new Error(
+        'The current review is not ready to confirm. Refresh checks and wait for the current review to finish.',
+      );
+    }
     await api(`/cleanup/batches/${this.state.actionBatch!.id}/execute`, 'POST', {
       confirmation: this.state.executionConfirmation,
-      reviewId: this.state.executionReview!.id,
+      reviewId: status.reviewId,
     });
     this.workspace.modal = null;
     this.workspace.notify(

@@ -33,12 +33,13 @@ public static class SqliteServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>(), provider.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton<INoticeDeliveryQueries>(_ => new SqliteNoticeDeliveryQueries(path));
         services.AddSingleton<IReadinessOutbox>(_ => new SqliteReadinessOutbox(path));
+        services.AddSingleton<ICleanupReviewStore>(_ => new SqliteCleanupReviewStore(path, _.GetRequiredService<TimeProvider>(), _.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton(_ => new SqliteReportingQueries(path));
         services.AddSingleton<IReportingQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPlaybackScopeQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPersonDuplicateQueries>(_ => new SqlitePersonDuplicateQueries(path));
         services.AddSingleton<IMediaRequesterQueries>(_ => new SqliteMediaRequesterQueries(path));
         services.AddSingleton<ISyncHistoryStore>(_ => new SqliteSyncHistoryStore(path));
-        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>(), _.GetService<IReportingInitializationProgress>(), _.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
+        return services.AddSingleton<IReportingStore>(_ => new SqliteReportingStore(path, _.GetService<ILogger<SqliteReportingStore>>(), _.GetService<IReportingInitializationProgress>(), _.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>(), _.GetService<DavidHome.Lensarr.Core.ReportingRuntime>()?.CleanupReviewLeadHours ?? 4));
     }
 }

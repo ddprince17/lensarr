@@ -106,13 +106,6 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
         return Ok(await workflow.ConfirmNoticesAsync(id, Actor, ct));
     }
 
-    /// <summary>Refreshes evidence and returns exact configured deletion and monitoring operations.</summary>
-    [HttpPost("batches/{id}/review")]
-    public async Task<IActionResult> ReviewAsync(string id, CancellationToken ct)
-    {
-        return Ok(await workflow.ReviewAsync(id, ct));
-    }
-
     /// <summary>Consumes one fresh final review and queues its explicitly confirmed operations.</summary>
     [HttpPost("batches/{id}/execute")]
     public async Task<IActionResult> ExecuteAsync(string id, [FromBody] CleanupExecutionInput input, CancellationToken ct)
@@ -126,7 +119,7 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
         }
         catch (ReportingException)
         {
-            await workflow.ReleaseQueuedAsync(id, CancellationToken.None);
+            await workflow.ReleaseQueuedAsync(id, input.ReviewId, CancellationToken.None);
             throw;
         }
         return Accepted();

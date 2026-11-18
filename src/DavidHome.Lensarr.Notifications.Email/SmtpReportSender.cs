@@ -43,7 +43,11 @@ public sealed class SmtpReportSender(ISecretProtector secrets, IExceptionDiagnos
             (notices ?? throw new InvalidOperationException("Private notice mail protection is not configured.")).ReadMail(delivery.NoticeContentCiphertext);
         var noticeSecret = content?.Token is null ? "" : _secrets.Protect(content.Token);
         var keepSecret = content?.KeepProof is null ? "" : _secrets.Protect(content.KeepProof);
-        message.Body = new BodyBuilder { HtmlBody = content?.Html ?? delivery.Html, TextBody = content?.Text }.ToMessageBody();
+        message.Body = new BodyBuilder
+        {
+            HtmlBody = content?.Html ?? delivery.Html,
+            TextBody = content?.Text ?? delivery.PlainTextBody
+        }.ToMessageBody();
         using var client = new SmtpClient();
         client.Timeout = 60000;
         if (settings.AllowSelfSignedCertificates)

@@ -15,9 +15,10 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="diagnostics">Removes saved credentials before logging.</param>
 /// <param name="coordinator">Arbitrates cancellation acceptance and side-effect claims.</param>
 /// <param name="clock">The controllable workflow clock.</param>
+/// <param name="reviews">Immutable captured manifests loaded only in background execution.</param>
 /// <param name="ownership">Indexed exact-scope ownership and atomic creation.</param>
 public sealed class CleanupService(IReportingStore store, CatalogService catalog, AnalyticsService analytics,
-    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics, CleanupCoordinator coordinator, TimeProvider clock, ICleanupPlanOwnership ownership)
+    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics, CleanupCoordinator coordinator, TimeProvider clock, ICleanupReviewStore reviews, ICleanupPlanOwnership ownership)
 {
     private readonly ILogger<CleanupService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -295,12 +296,18 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             throw new ReportingException("A fresh final review and explicit deletion confirmation are required.", 409);
         }
         await NoticeRecipientSafety.EnsureAsync(_store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
-        var confirmedReview = await _store.ReadAsync<CleanupExecutionReview>(batch.ExecutionReviewId, ct).ConfigureAwait(false);
-        if (confirmedReview?.ConsumedAt is null || confirmedReview.BatchId != batch.Id || confirmedReview.BatchRevision != batch.Revision ||
-            batch.Targets.Any(target => !confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey && item.Eligible == target.ExecutionIncluded &&
-                CleanupActions.Stamp(item.Actions) == CleanupActions.Stamp(target.Actions))))
+        var confirmedReview = await reviews.ManifestAsync(batch.Id, batch.ExecutionReviewId, batch.Revision, true, ct).ConfigureAwait(false);
+        if (confirmedReview.Items.Length != batch.Targets.Count ||
+            batch.Targets.Any(target => !confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey &&
+                (!item.Eligible || item.Fingerprint == target.Fingerprint))))
         {
             throw new ReportingException("The recorded final authorization does not match this plan. A fresh review is required.", 409);
+        }
+        foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
+        {
+            var item = confirmedReview.Items.Single(item => item.ItemKey == target.ItemKey);
+            target.ExecutionIncluded = item.Eligible;
+            target.Actions = [.. item.Actions.Select(action => action with { })];
         }
         using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
         {

@@ -17,7 +17,7 @@ internal sealed class TvQueryObservation : IDisposable
     internal int Statements { get; private set; }
     internal int VmSteps { get; private set; }
 
-    internal unsafe TvQueryObservation(SqliteConnection connection, bool captureSql = false)
+    internal unsafe TvQueryObservation(SqliteConnection connection, bool captureSql = false, bool reviewMetadataOnly = false)
     {
         this.connection = connection;
         if (captureSql)
@@ -41,8 +41,11 @@ internal sealed class TvQueryObservation : IDisposable
         authorizer = (_, action, table, column, _, _) =>
         {
             Authorizations++;
-            return action == raw.SQLITE_READ && (IsName(table, "documents"u8) || IsName(table, "reporting_events"u8) && IsName(column, "json"u8))
-                ? raw.SQLITE_DENY : raw.SQLITE_OK;
+            var forbidden = reviewMetadataOnly
+                ? IsName(table, "cleanup_review_items"u8) || IsName(table, "cleanup_review_actions"u8) || IsName(table, "cleanup_review_files"u8) ||
+                  IsName(table, "cleanup_review_episode_labels"u8) || IsName(table, "cleanup_review_action_members"u8)
+                : IsName(table, "documents"u8) || IsName(table, "reporting_events"u8) && IsName(column, "json"u8);
+            return action == raw.SQLITE_READ && forbidden ? raw.SQLITE_DENY : raw.SQLITE_OK;
         };
         if (raw.sqlite3_set_authorizer(connection.Handle, authorizer, null) != raw.SQLITE_OK)
         {

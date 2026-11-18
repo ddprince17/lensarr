@@ -1,0 +1,304 @@
+.modal-cleanup-review {
+  display: flex;
+  flex-direction: column;
+  height: min(820px, 90vh);
+  max-height: 90vh;
+  overflow: hidden;
+}
+.modal-body-cleanup-review {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 20px 20px;
+}
+.modal-body-cleanup-review > cleanup-execution-review {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cleanup-review-dialog {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 0;
+}
+.cleanup-review-overview {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.cleanup-review-overview:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.cleanup-review-overview-heading,
+.cleanup-review-title,
+.cleanup-review-row-heading,
+.cleanup-review-action-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cleanup-review-count {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  margin: 0;
+}
+.cleanup-review-count strong {
+  color: var(--text);
+  font-size: 19px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.cleanup-review-count span,
+.cleanup-review-plan-name,
+.cleanup-review-facts,
+.cleanup-review-row-meta,
+.cleanup-review-scope {
+  color: var(--muted);
+  font-size: 12px;
+}
+.cleanup-review-plan-name {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-status-copy {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 7px;
+}
+.cleanup-review-facts > span {
+  overflow-wrap: anywhere;
+}
+.cleanup-review-consequence {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.cleanup-review-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px;
+  margin: 0;
+}
+.cleanup-review-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-row:last-child {
+  border-bottom: 0;
+}
+.cleanup-review-row h3 {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-title {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.cleanup-review-scope {
+  flex: 0 0 auto;
+  max-width: 45%;
+  text-align: right;
+}
+.cleanup-review-row-meta {
+  margin: 3px 0 7px;
+}
+.cleanup-review-reasons {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.cleanup-review-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--border);
+  background: var(--bg);
+}
+.cleanup-review-child + .cleanup-review-child,
+.cleanup-review-action + .cleanup-review-action {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.cleanup-review-child h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+.cleanup-review-child ul {
+  margin: 6px 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-action-heading {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.cleanup-review-files {
+  list-style: disc;
+}
+.cleanup-review-files li {
+  margin: 5px 0;
+}
+.cleanup-review-files li > span {
+  display: block;
+}
+.cleanup-review-files li > span + span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.cleanup-review-pager,
+.cleanup-review-child-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.cleanup-review-pager > div,
+.cleanup-review-child-pager > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cleanup-review-child-pager {
+  padding: 6px 0 0;
+  border-top: 0;
+}
+.cleanup-review-empty {
+  padding: 14px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cleanup-review-confirmation {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.9fr) minmax(0, 1.4fr);
+  align-items: end;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.cleanup-review-confirm-copy h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+}
+.cleanup-review-confirm-copy label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+.cleanup-review-confirm-copy input {
+  width: 100%;
+}
+.cleanup-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+.cleanup-review-actions .button {
+  min-height: 38px;
+}
+@media (max-width: 640px) {
+  .modal-cleanup-review {
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .modal-body-cleanup-review {
+    padding: 12px;
+  }
+  .cleanup-review-dialog {
+    gap: 8px;
+  }
+  .cleanup-review-overview {
+    padding-bottom: 8px;
+  }
+  .cleanup-review-count strong {
+    font-size: 17px;
+  }
+  .cleanup-review-consequence {
+    font-size: 11px;
+  }
+  .cleanup-review-items {
+    padding: 0 10px;
+  }
+  .cleanup-review-confirmation {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .cleanup-review-actions {
+    justify-content: stretch;
+  }
+  .cleanup-review-actions .button {
+    flex: 1 1 30%;
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .modal-cleanup-review {
+    height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .modal-body-cleanup-review {
+    padding: 9px;
+  }
+  .cleanup-review-overview-heading {
+    gap: 6px;
+  }
+  .cleanup-review-row-heading {
+    flex-wrap: wrap;
+  }
+  .cleanup-review-title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .cleanup-review-scope {
+    flex-basis: 100%;
+    max-width: none;
+    text-align: left;
+  }
+  .cleanup-review-pager {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .cleanup-review-actions .button {
+    flex-basis: 100%;
+  }
+}
