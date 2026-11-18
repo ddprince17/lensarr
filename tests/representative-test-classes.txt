@@ -1,5 +1,0 @@
-DavidHome.Lensarr.Tests.JellyfinRepeatPerformanceTests
-DavidHome.Lensarr.Tests.CleanupLoadBrowserTests
-DavidHome.Lensarr.Tests.PersonUnlinkPerformanceTests
-DavidHome.Lensarr.Tests.PeopleBulkBrowserTests
-DavidHome.Lensarr.Tests.PublicNoticeBrowserTests

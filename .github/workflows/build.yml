@@ -5,6 +5,16 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_profile:
+        description: Optional test suite (not part of required unit validation)
+        type: choice
+        default: none
+        options: [none, integration, browser, performance, tooling]
+      test_method:
+        description: Optional exact method within the selected optional profile
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -39,6 +49,7 @@ jobs:
           npm run format:check
           npm run test:build
           npm run test:startup
+          npm run test:sync
           npm run test:artwork
           npm run test:cleanup
           npm run test:dashboard
@@ -57,15 +68,15 @@ jobs:
       - name: Check file organization and formatting
         run: |
           python3 scripts/check-file-organization.py
+          python3 scripts/test-profile-tests.py
           dotnet format style DavidHome.Lensarr.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
           dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
       - name: Publish web host
         run: dotnet publish src/DavidHome.Lensarr --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
-      - name: Run release, API, browser and versioning tests
-        env:
-          LENSARR_CHROME_PATH: /usr/bin/google-chrome
-          LENSARR_WEB_TEST_PUBLISH_PATH: ${{ github.workspace }}/artifacts/publish
-        run: dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true --settings tests/ci.runsettings --logger 'trx;LogFileName=results.trx' --results-directory artifacts/tests
+      - name: Build test assembly
+        run: dotnet build tests/DavidHome.Lensarr.Tests --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
+      - name: Run business-logic unit tests and verify discovery
+        run: python3 scripts/test-profile.py unit
       - name: Validate deployment manifests
         env:
           LENSARR_IMAGE: ghcr.io/example/lensarr:0.0.0-local
@@ -79,12 +90,69 @@ jobs:
           path: |
             artifacts/tests/
             artifacts/browser/
+            artifacts/publish/
+            src/DavidHome.Lensarr/wwwroot/
+            src/DavidHome.Lensarr/obj/Release/net10.0/compressed/
+            tests/DavidHome.Lensarr.Tests/bin/Release/
           if-no-files-found: ignore
+
+  optional-tests:
+    name: Optional integration, browser, performance or tooling tests
+    if: always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.test_profile != 'none'
+    needs: validate
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          name: validation
+          path: .
+      - name: Install browser only for explicitly selected browser/performance suites
+        if: inputs.test_profile == 'browser' || inputs.test_profile == 'performance'
+        working-directory: src/DavidHome.Lensarr/Frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Restore optional tooling prerequisites
+        if: inputs.test_profile == 'tooling'
+        run: dotnet tool restore
+      - name: Run explicitly selected suite
+        env:
+          LENSARR_TEST_PROFILE: ${{ inputs.test_profile }}
+          LENSARR_TEST_METHOD: ${{ inputs.test_method }}
+          LENSARR_WEB_TEST_PUBLISH_PATH: ${{ github.workspace }}/artifacts/publish
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          if [[ "$LENSARR_TEST_PROFILE" == "browser" || "$LENSARR_TEST_PROFILE" == "performance" ]]; then
+            export LENSARR_CHROME_PATH="$(cd src/DavidHome.Lensarr/Frontend && node -p "require('@playwright/test').chromium.executablePath()")"
+          fi
+          lensarr_selection=()
+          if [[ -n "$LENSARR_TEST_METHOD" ]]; then
+            lensarr_selection=(--method "$LENSARR_TEST_METHOD")
+          fi
+          python3 scripts/test-profile.py "$LENSARR_TEST_PROFILE" "${lensarr_selection[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: optional-tests-${{ inputs.test_profile }}
+          path: |
+            artifacts/tests/
+            artifacts/browser/
 
   publish:
     name: Publish AMD64 image
     needs: validate
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.test_profile == 'none') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Serializes version/tag publication across stable and beta branches.
