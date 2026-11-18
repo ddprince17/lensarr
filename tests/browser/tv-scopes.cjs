@@ -626,7 +626,7 @@ module.exports = async function verifyTvScopes(
   const noticeResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname.endsWith(
-        "/reports/" + created.id + "/preview",
+        "/reports/" + created.id + "/recipient-status",
       ) && response.status() === 200,
   );
   await plan
