@@ -299,15 +299,17 @@ public sealed class CleanupWorkflowTests
         await using var fixture = new TestFixture(clock);
         var batch = await ReadyAsync(fixture);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default));
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         var connection = (await fixture.Store.ReadAsync<Connection>("plex"))!;
         await fixture.Store.WriteAsync(connection with { BaseUrl = "http://different.example.test" });
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
         await fixture.Store.WriteAsync(connection);
-        await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
-        await fixture.Workflow.ReleaseQueuedAsync(batch.Id, default);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
-        var second = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
+        await fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default);
+        await fixture.Workflow.ReleaseQueuedAsync(batch.Id, review.Id, default);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, review.Id, "admin", default));
+        var second = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         clock.Now = clock.Now.AddMinutes(16);
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(batch.Id, second.Id, "admin", default));
         Assert.AreEqual(0, fixture.Plex.Deletes);
@@ -471,7 +473,7 @@ public sealed class CleanupWorkflowTests
     {
         await using var fixture = new TestFixture();
         var batch = await ReadyAsync(fixture);
-        var review = await fixture.Workflow.ReviewAsync(batch.Id, default);
+        var review = await fixture.PrepareCleanupReviewAsync(batch.Id, default);
         using var services = new ServiceCollection().BuildServiceProvider();
         var startup = new StartupState(TimeProvider.System);
         startup.Finish("ready");

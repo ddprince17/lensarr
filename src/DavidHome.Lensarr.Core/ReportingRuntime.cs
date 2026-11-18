@@ -12,6 +12,8 @@ public record ReportingRuntime(bool DemoMode, int SyncHistoryRetentionDays = 30,
 {
     /// <summary>Host-managed SMTP pacing and retry bounds, independent of editable credentials.</summary>
     public SmtpDeliveryOptions SmtpDelivery { get; init; } = new();
+    /// <summary>Hours before the captured wait deadline to prepare provisional stable evidence.</summary>
+    public int CleanupReviewLeadHours { get; init; } = 4;
     /// <summary>Whether host configuration manages the public URL instead of the Settings editor.</summary>
     public bool ApplicationUrlManaged => !string.IsNullOrWhiteSpace(ApplicationUrl);
 
