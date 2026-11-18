@@ -70,14 +70,15 @@ public sealed class ReadinessDeliveryService(IReportingStore store, IReadinessOu
                 Exception? failure = null;
                 try
                 {
+                    var (html, text) = ReadyEmail(batch.Name);
                     await session.SubmitAsync(owner, token => sender.SendAsync(new ReportDelivery
                     {
                         Id = claimed.Id,
                         BatchId = batch.Id,
                         Recipient = claimed.Recipient,
                         Subject = "Cleanup ready for review: " + batch.Name,
-                        Html = "<h1>Cleanup ready for review</h1><p>" + WebUtility.HtmlEncode(batch.Name) +
-                            " has completed its notice period. Sign in to Lensarr to review the current titles and operations. No deletion will start until you explicitly confirm it.</p>"
+                        Html = html,
+                        PlainTextBody = text
                     }, settings.Smtp, token), ct).ConfigureAwait(false);
                 }
                 catch (SmtpSubmissionException exception)
@@ -126,6 +127,37 @@ public sealed class ReadinessDeliveryService(IReportingStore store, IReadinessOu
                 await dispatch.ReleaseAsync(owner, deferUntil, CancellationToken.None).ConfigureAwait(false);
             }
         }
+    }
+
+    private static (string Html, string Text) ReadyEmail(string planName)
+    {
+        var safePlanName = WebUtility.HtmlEncode(planName);
+        var text = $"Cleanup ready for review\n\n{planName} has completed its notice period.\n\nSign in to Lensarr to review the current titles and operations. No deletion will start until you explicitly confirm it.";
+        var html = $$"""
+            <!doctype html>
+            <html lang="en">
+            <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <title>Cleanup ready for review</title>
+            </head>
+            <body style="margin:0;padding:0;background-color:#f5f6f3;color:#273732;font-family:Inter,'Segoe UI',Arial,sans-serif;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f6f3;">
+                    <tr><td align="center" style="padding:24px 12px;">
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:680px;background-color:#ffffff;border:1px solid #e6eae4;border-radius:12px;">
+                            <tr><td style="padding:24px;overflow-wrap:anywhere;word-wrap:break-word;">
+                                <div style="font-size:18px;font-weight:700;line-height:1.4;color:#315c4b;border-bottom:1px solid #e6eae4;padding-bottom:16px;margin-bottom:24px;">Lensarr</div>
+                                <h1 style="font-size:26px;line-height:1.25;margin:0 0 12px;color:#273732;">Cleanup ready for review</h1>
+                                <p style="font-size:15px;line-height:1.6;margin:0 0 16px;"><strong>{{safePlanName}}</strong> has completed its notice period.</p>
+                                <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Sign in to Lensarr to review the current titles and operations. No deletion will start until you explicitly confirm it.</p>
+                            </td></tr>
+                        </table>
+                    </td></tr>
+                </table>
+            </body>
+            </html>
+            """;
+        return (html, text);
     }
 
     /// <summary>Recovers only expired SMTP claims; current cross-process sends remain protected.</summary>

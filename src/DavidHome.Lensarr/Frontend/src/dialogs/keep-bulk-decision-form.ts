@@ -86,7 +86,7 @@ export class KeepBulkDecisionForm extends WorkspaceView {
                 ${
                   accepted
                     ? 'Each pending request will preserve its exact planned scope. This does not confirm deletion.'
-                    : 'Each pending request will be declined. Separate preservation rules are unchanged.'
+                    : 'Each pending request will be declined. Any independent preservation rules, if present, are unchanged.'
                 }
               </p>`
           : nothing
