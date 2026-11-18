@@ -338,6 +338,13 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
         {
             return null;
         }
+        if (current.CurrentNoticeScopeCapture is { } currentCapture &&
+            (!CurrentNoticeScopeCaptureBinding.Valid(currentCapture, batch, person, now) ||
+                await ReadAsync<CurrentNoticeScopeCaptureRevocation>(connection, transaction,
+                    CurrentNoticeScopeCaptureBinding.RevocationId(currentCapture), ct).ConfigureAwait(false) is not null))
+        {
+            return null;
+        }
         if (current.PublicNoticeGrantId is { } grantId)
         {
             var access = await SqlitePublicNoticeQueries.AccessAsync(connection, transaction, grantId, ct).ConfigureAwait(false);

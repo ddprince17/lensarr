@@ -42,7 +42,10 @@ internal static class ReportingNoticeRecipientDirectory
                         AND json_extract(json_extract(audit.json,'$.detail'),'$.batchId')=$batch
                         AND json_extract(json_extract(audit.json,'$.detail'),'$.personId')=alias.id WHERE alias.captured=r.value),
                     json_remove(d.json,'$.html','$.subject','$.noticeContentCiphertext','$.smtpClaimId'),a.json,
-                    EXISTS(SELECT 1 FROM documents revoked WHERE revoked.type='NoticeRecipientAcknowledgementRevocation' AND revoked.id=a.id)) status
+                    EXISTS(SELECT 1 FROM documents revoked WHERE revoked.type='NoticeRecipientAcknowledgementRevocation' AND revoked.id=a.id),
+                    EXISTS(SELECT 1 FROM documents revoked WHERE revoked.type='CurrentNoticeScopeCaptureRevocation'
+                        AND json_extract(revoked.json,'$.batchId')=$batch AND json_extract(revoked.json,'$.revision')=$revision
+                        AND json_extract(revoked.json,'$.personId')=r.value)) status
             FROM json_each($recipients) r
             LEFT JOIN documents p ON p.type='Person' AND p.id=r.value
             LEFT JOIN reporting_people lookup ON lookup.id=r.value
@@ -98,7 +101,7 @@ internal static class ReportingNoticeRecipientDirectory
         var blocker = batch.Status != BatchStatus.Notices || batch.NoticesCompletedAt is not null || batch.DeleteAfter is not null ||
             batch.CancellationRequestedAt is not null ? "This plan is not available for initial notice preparation. Review its current phase and deliveries." :
             !NoticeRecipientReviewProof.Matches(batch, inventory) ? "The exact frozen selection no longer matches. Review the cleanup plan; recipient review cannot change selected assets." : null;
-        return new(batch.Revision, summary, blocker is null && summary.Eligible + summary.Excludable > 0, blocker);
+        return new(batch.Revision, summary, blocker is null && summary.Eligible + summary.Excludable + summary.HeldReview + summary.HeldBlocked > 0, blocker);
     }
 
     private static void Register(SqliteConnection connection, CleanupBatch batch, LibrarySnapshot inventory, DateTimeOffset now)
@@ -114,12 +117,13 @@ internal static class ReportingNoticeRecipientDirectory
         connection.CreateFunction<string, string>("notice_delivery_id", id => Identity.For(batch.Id,
             batch.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture), id), isDeterministic: true);
         connection.CreateFunction<string, string>("notice_ack_id", id => NoticeRecipientAcknowledgementBinding.Id(batch, id), isDeterministic: true);
-        connection.CreateFunction<string, string?, bool, bool, string?, string?, bool, string>("notice_status", (id, personJson, system, history, deliveryJson, approvalJson, revoked) =>
+        connection.CreateFunction<string, string?, bool, bool, string?, string?, bool, bool, string>("notice_status", (id, personJson, system, history, deliveryJson, approvalJson, revoked, currentCaptureRevoked) =>
         {
             var person = personJson is null ? null : JsonSerializer.Deserialize<Person>(personJson, ModelJson.Options);
             var delivery = deliveryJson is null ? null : JsonSerializer.Deserialize<ReportDelivery>(deliveryJson, ModelJson.Options);
             var approval = approvalJson is null ? null : JsonSerializer.Deserialize<NoticeRecipientAcknowledgement>(approvalJson, ModelJson.Options);
-            var status = NoticeRecipientDisposition.Classify(batch, id, person, system, history, delivery, requirements, now, approval, revoked, scopeHash, selectionHash);
+            var status = NoticeRecipientDisposition.Classify(batch, id, person, system, history, delivery, requirements, now, approval, revoked,
+                scopeHash, selectionHash, allowCurrentCaptureCandidate: true, currentCaptureRevoked: currentCaptureRevoked);
             if (!selectionVerified)
             {
                 status = status with { CanApprove = false, CanExclude = false, Action = "openCleanup" };
@@ -130,29 +134,45 @@ internal static class ReportingNoticeRecipientDirectory
 
     private static async Task<NoticeRecipientSummary> CountsAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch, CancellationToken ct)
     {
-        await using var command = ReportingDb.Command(connection, transaction, Listed + " SELECT json_extract(status,'$.disposition'),count(*),sum(CASE WHEN json_extract(status,'$.requiresReview')=1 THEN 1 ELSE 0 END) FROM listed GROUP BY 1");
+        await using var command = ReportingDb.Command(connection, transaction, Listed + " SELECT json_extract(status,'$.disposition'),json_extract(status,'$.reason'),count(*),sum(CASE WHEN json_extract(status,'$.requiresReview')=1 THEN 1 ELSE 0 END) FROM listed GROUP BY 1,2");
         AddBatch(command, batch);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var notNotifiedReasons = new Dictionary<string, int>(StringComparer.Ordinal);
         var existingNeedsReview = 0;
+        var persistedNotNotified = 0;
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            counts.Add(reader.GetString(0), reader.GetInt32(1));
-            if (reader.GetString(0) == "existing")
+            var disposition = reader.GetString(0);
+            var reason = reader.GetString(1);
+            counts[disposition] = counts.GetValueOrDefault(disposition) + reader.GetInt32(2);
+            if (disposition is "heldReview" or "heldBlocked" or "excludable" or "notNotified" ||
+                disposition == "existing" && reason is "missingEmail" or "systemIdentity" or "administratorNoSend")
             {
-                existingNeedsReview = reader.GetInt32(2);
+                notNotifiedReasons[reason] = notNotifiedReasons.GetValueOrDefault(reason) + reader.GetInt32(2);
+            }
+            if (disposition == "existing" && reason is "missingEmail" or "systemIdentity" or "administratorNoSend")
+            {
+                persistedNotNotified += reader.GetInt32(2);
+            }
+            if (disposition == "existing")
+            {
+                existingNeedsReview += reader.GetInt32(3);
             }
         }
         return new(counts.Values.Sum(), counts.GetValueOrDefault("eligible"), counts.GetValueOrDefault("heldReview"),
             counts.GetValueOrDefault("heldBlocked"), counts.GetValueOrDefault("excludable"), counts.GetValueOrDefault("existing"))
         {
-            ExistingNeedsReview = existingNeedsReview
+            ExistingNeedsReview = existingNeedsReview,
+            PersistedNotNotified = counts.GetValueOrDefault("notNotified") + persistedNotNotified,
+            NotNotifiedReasons = notNotifiedReasons
         };
     }
 
     private static void AddBatch(SqliteCommand command, CleanupBatch batch)
     {
         command.Parameters.AddWithValue("$batch", batch.Id);
+        command.Parameters.AddWithValue("$revision", batch.Revision);
         command.Parameters.AddWithValue("$recipients", JsonSerializer.Serialize(batch.NoticeRecipientIds));
     }
 

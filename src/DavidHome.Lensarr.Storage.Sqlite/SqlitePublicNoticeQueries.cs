@@ -172,7 +172,11 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
                     AND NOT EXISTS(SELECT 1 FROM json_each(b.json,'$.noticeExclusions') WHERE json_extract(value,'$.personId')=json_extract(g.json,'$.personId'))),
                 (json_extract(b.json,'$.cancellationRequestedAt') IS NOT NULL OR coalesce(json_extract(c.json,'$.revision')=json_extract(g.json,'$.revision'),0)),t.revoked,t.deadline,a.json,
                 EXISTS(SELECT 1 FROM documents r WHERE r.type='NoticeRecipientAcknowledgementRevocation' AND r.id=a.id),
-                CASE WHEN a.id IS NOT NULL THEN b.json ELSE NULL END
+                CASE WHEN a.id IS NOT NULL OR json_extract(g.json,'$.currentNoticeScopeCapture') IS NOT NULL THEN b.json ELSE NULL END,
+                EXISTS(SELECT 1 FROM documents r WHERE r.type='CurrentNoticeScopeCaptureRevocation'
+                    AND json_extract(r.json,'$.batchId')=json_extract(g.json,'$.currentNoticeScopeCapture.batchId')
+                    AND json_extract(r.json,'$.revision')=json_extract(g.json,'$.currentNoticeScopeCapture.revision')
+                    AND json_extract(r.json,'$.personId')=json_extract(g.json,'$.currentNoticeScopeCapture.personId'))
             FROM public_notice_grants t JOIN documents g ON g.type='PublicNoticeGrant' AND g.id=t.id
             JOIN documents b ON b.type='CleanupBatch' AND b.id=json_extract(g.json,'$.batchId')
             JOIN documents p ON p.type='Person' AND p.id=json_extract(g.json,'$.personId')
@@ -190,7 +194,8 @@ public sealed class SqlitePublicNoticeQueries : IPublicNoticeQueries
             Date(reader, 4), Date(reader, 5), Date(reader, 6), reader.GetInt32(7), reader.GetBoolean(8), reader.GetBoolean(9), reader.GetBoolean(10), Date(reader, 11),
             reader.IsDBNull(12) ? null : JsonSerializer.Deserialize<NoticeRecipientAcknowledgement>(reader.GetString(12), ModelJson.Options), reader.GetBoolean(13))
         {
-            AcknowledgedPlan = reader.IsDBNull(14) ? null : JsonSerializer.Deserialize<CleanupBatch>(reader.GetString(14), ModelJson.Options)
+            AcknowledgedPlan = reader.IsDBNull(14) ? null : JsonSerializer.Deserialize<CleanupBatch>(reader.GetString(14), ModelJson.Options),
+            CurrentScopeCaptureRevoked = reader.GetBoolean(15)
         };
     }
 

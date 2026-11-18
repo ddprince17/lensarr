@@ -59,7 +59,10 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         foreach (var delivery in updates)
         {
             if (expected.TryGetValue(delivery.Id, out var previous) && previous.Status == DeliveryStatus.ReviewRequired &&
-                (delivery.Status == DeliveryStatus.ReviewRequired || delivery.Status == DeliveryStatus.Queued && delivery.RecipientAcknowledgementId is not null) && previous.SmtpAttemptCount == 0 && previous.SmtpAttemptedAt is null &&
+                (delivery.Status == DeliveryStatus.ReviewRequired || delivery.Status == DeliveryStatus.Queued &&
+                    (delivery.RecipientAcknowledgementId is not null || delivery.CurrentNoticeScopeCapture is not null) ||
+                    delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.CurrentFactsUnavailable) &&
+                previous.RecipientAcknowledgementId is null && previous.CurrentNoticeScopeCapture is null && previous.SmtpAttemptCount == 0 && previous.SmtpAttemptedAt is null &&
                 previous.SmtpClaimId is null && previous.SentAt is null && previous.SmtpCycleStartAttemptCount == 0 &&
                 previous.PublicNoticeGrantId is null && previous.NoticeContentCiphertext.Length == 0 && previous.Html.Length == 0 &&
                 previous.Subject.Length == 0 && previous.Recipient.Length == 0 && previous.NextAttemptAt is null)
@@ -92,19 +95,29 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         var requirements = batch.Targets.Select(target => target.LibraryIds.Concat(impacts.GetValueOrDefault(target.ItemKey) ?? [])
             .Distinct(StringComparer.Ordinal).ToArray()).ToArray();
         var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, batch, ct).ConfigureAwait(false);
-        var dispositions = NoticeRecipientSafety.Dispositions(batch, recipients.Connections, recipients.Accounts, recipients.People, requirements, now, approvals);
+        var dispositions = NoticeRecipientSafety.Dispositions(preparedBatch, recipients.Connections, recipients.Accounts, recipients.People,
+            requirements, now, approvals, current, allowCurrentCaptureCandidate: true);
         var held = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < updates.Length; index++)
         {
             var update = updates[index];
             var status = dispositions[update.PersonId];
             var person = recipients.People.SingleOrDefault(person => person.Id == update.PersonId);
+            var validAutomaticNoSend = update.Status == DeliveryStatus.Excluded && update.ExclusionReason == NoticeExclusionReason.CurrentFactsUnavailable &&
+                status.Disposition is "heldReview" or "heldBlocked" &&
+                preparedBatch.NoticeExclusions.SingleOrDefault(entry => entry.DeliveryId == update.Id) is { } noSendEntry &&
+                noSendEntry.ReasonCode == status.Reason &&
+                NoticeRecipientNoSendProof.ValidLedger(preparedBatch, noSendEntry, NoticeRecipientAcknowledgementBinding.Scope(batch, [])) &&
+                NoticeRecipientNoSendProof.MatchesDelivery(preparedBatch, noSendEntry, update);
+            var validOrdinaryExclusion = update.Status == DeliveryStatus.Excluded && status.Disposition == "excludable" &&
+                (update.ExclusionReason == NoticeExclusionReason.MissingEmail && status.Reason == "missingEmail" ||
+                    update.ExclusionReason == NoticeExclusionReason.SystemIdentity && status.SystemIdentity);
             var invalid = update.Status == DeliveryStatus.Queued && (status.Disposition != "eligible" || person is null ||
                 !PersonEmail.SameMailbox(person.Email, update.Recipient) ||
                 !NoticeTokens.Equal(update.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
                 status.ReviewAcknowledged && (update.RecipientAcknowledgementId != approvals.Items.Single(approval => approval.PersonId == person.Id).Id ||
                     update.RecipientAcknowledgementScope != NoticeRecipientAcknowledgementBinding.Scope(batch, requirements))) ||
-                update.Status == DeliveryStatus.Excluded && status.Disposition != "excludable";
+                update.Status == DeliveryStatus.Excluded && !validOrdinaryExclusion && !validAutomaticNoSend;
             if (invalid)
             {
                 if (status.Reason == "eligible")
@@ -121,11 +134,13 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 held.Add(update.PersonId);
             }
         }
-        var approvalRecipients = updates.Where(delivery => delivery.Status == DeliveryStatus.Queued && delivery.RecipientAcknowledgementId is not null)
+        var protectedRecipients = updates.Where(delivery => delivery.Status == DeliveryStatus.Queued &&
+                (delivery.RecipientAcknowledgementId is not null || delivery.CurrentNoticeScopeCapture is not null) ||
+            delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.CurrentFactsUnavailable)
             .Select(delivery => delivery.PersonId).ToArray();
-        if (approvalRecipients.Length > 0)
+        if (protectedRecipients.Length > 0)
         {
-            var historical = await ReportingNoticeRecipientHistory.ReadAsync(connection, transaction, batch.Id, approvalRecipients, ct).ConfigureAwait(false);
+            var historical = await ReportingNoticeRecipientHistory.ReadAsync(connection, transaction, batch.Id, protectedRecipients, ct).ConfigureAwait(false);
             if (historical.Count > 0)
             {
                 throw NoticePreparationErrors.Create("A reviewed recipient acquired SMTP claim, attempt or private-link history before queue commit. Refresh deliveries; no new message or capability was written.",
@@ -159,6 +174,7 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         {
             ExistingNeedsReview = existingNeedsReview,
             ExcludedNoSend = complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.AdministratorDecision),
+            NotNotified = complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.CurrentFactsUnavailable),
             HeldReview = completedStatuses.Count(status => status.Disposition == "heldReview"),
             HeldBlocked = completedStatuses.Count(status => status.Disposition == "heldBlocked")
         };
@@ -209,6 +225,7 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 result.ExcludedSystem,
                 result.ExcludedMissingEmail,
                 result.ExcludedNoSend,
+                result.NotNotified,
                 result.AlreadyPrepared,
                 result.ReviewRequired,
                 result.HeldReview,
@@ -217,7 +234,8 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
             }, ModelJson.Options);
             changes = [.. changes, ModelJson.Change(queueAudit)];
         }
-        var people = NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, now, approvals.Items, approvals.RevokedIds);
+        var people = NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts,
+            recipients.People, requirements, now, approvals.Items, approvals.RevokedIds);
         ValidateCapabilities(batch, updates, grants, items, people, inventory, now);
         if (updates.Any(delivery => delivery.Status == DeliveryStatus.Queued) && string.IsNullOrWhiteSpace(settings.Smtp.Host))
         {
@@ -236,7 +254,8 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
             }
             await new ReportingProjection(connection, transaction).ApplyAsync(projection, ct).ConfigureAwait(false);
             var finalNow = clock.GetUtcNow();
-            NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, finalNow, approvals.Items, approvals.RevokedIds);
+            NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts,
+                recipients.People, requirements, finalNow, approvals.Items, approvals.RevokedIds);
             ValidateCapabilities(batch, updates, grants, items, people, inventory, finalNow);
             ct.ThrowIfCancellationRequested();
             transaction.Commit();
@@ -282,6 +301,9 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 grant.TotalItems != frozen.Length || frozen.Length == 0 || frozen.Length > batch.Targets.Count ||
                 frozen.Select(item => item.Item.ItemKey).Distinct(StringComparer.Ordinal).Count() != frozen.Length ||
                 grant.KeepProofHash.Length != 64 || grant.KeepItemProofs.Length != frozen.Length ||
+                grant.CurrentNoticeScopeCapture is not null &&
+                    (!CurrentNoticeScopeCaptureBinding.Same(grant.CurrentNoticeScopeCapture, delivery.CurrentNoticeScopeCapture) || grant.RecipientAcknowledgementId is not null ||
+                        !CurrentNoticeScopeCaptureBinding.Valid(grant.CurrentNoticeScopeCapture, batch, person, now)) ||
                 !RequirementsEqual(grant.LibraryAccessRequirements, frozen.Select(item => item.Item.AuthorizedLibraryIds)) ||
                 !RequirementsEqual(delivery.LibraryAccessRequirements, frozen.Select(item => item.Item.AuthorizedLibraryIds)) ||
                 !LibraryAccessRules.RequirementsAvailable(person, grant.LibraryAccessRequirements, now))

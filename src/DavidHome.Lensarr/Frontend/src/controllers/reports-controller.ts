@@ -1,6 +1,5 @@
 import { ApiRequestError } from '../models/api-request-error';
 import type { NoticePreparation } from '../models/notice-preparation';
-import type { NoticeHeldReview } from '../models/notice-held-review';
 import type { NoticeRecipientStatus } from '../models/notice-recipient-status';
 import type { NoticeRecipientSummary } from '../models/notice-recipient-summary';
 import type { CleanupSummary } from '../models/cleanup-summary';
@@ -43,11 +42,6 @@ export class ReportsController extends FeatureController<ReportsState> {
       recipientSummary: null,
       preparationProblem: null,
       preparationMessage: '',
-      heldReview: null,
-      heldPersonId: '',
-      heldReason: '',
-      heldError: '',
-      heldSaving: false,
       queueSummary: null,
       reports: [],
       smtpConfigured: false,
@@ -391,7 +385,6 @@ export class ReportsController extends FeatureController<ReportsState> {
     this.state.recipientSummary = null;
     this.state.preparationProblem = null;
     this.state.preparationMessage = '';
-    this.state.heldReview = null;
     this.clearReportResults();
   }
   private clearReportResults(): void {
@@ -489,60 +482,6 @@ export class ReportsController extends FeatureController<ReportsState> {
     await this.workspace.openModal('recipientReview', returnFocus);
   }
 
-  async openHeldReview(personId: string): Promise<void> {
-    this.state.heldError = '';
-    this.state.heldReason = '';
-    const batch = this.state.selectedBatch;
-    const review = await api<NoticeHeldReview>(
-      `/reports/${batch}/recipients/${encodeURIComponent(personId)}/review`,
-    );
-    if (batch !== this.state.selectedBatch || this.state.selectedReport !== `${batch}:${personId}`)
-      return;
-    this.state.heldPersonId = personId;
-    this.state.heldReview = review;
-  }
-
-  async resolveHeld(personId: string, exclude: boolean): Promise<void> {
-    const review = this.state.heldReview;
-    const reason = this.state.heldReason.trim();
-    if (
-      !review ||
-      this.state.heldPersonId !== personId ||
-      this.state.heldSaving ||
-      (exclude ? !review.canExclude : !review.canApprove)
-    )
-      return;
-    if (exclude && (reason.length < 3 || reason.length > 1000)) {
-      this.state.heldError = 'Enter a reason from 3 to 1000 characters.';
-      return;
-    }
-    this.state.heldSaving = true;
-    this.state.heldError = '';
-    try {
-      await api(
-        `/reports/${this.state.selectedBatch}/recipients/${encodeURIComponent(personId)}/${exclude ? 'exclude' : 'review'}`,
-        'POST',
-        {
-          revision: review.revision,
-          fingerprint: review.fingerprint,
-          ...(exclude ? { reason } : {}),
-        },
-      );
-      this.state.heldReview = null;
-      this.workspace.notify(
-        exclude
-          ? 'Not notified. No Send was recorded.'
-          : 'Current facts approved. Send remains a separate action.',
-      );
-      await this.reportListing.load();
-    } catch (error) {
-      this.state.heldError =
-        error instanceof Error ? error.message : 'The action could not be completed.';
-    } finally {
-      this.state.heldSaving = false;
-    }
-  }
-
   async sendNotices(): Promise<void> {
     this.state.preparationProblem = null;
     this.state.preparationMessage = '';
@@ -551,13 +490,9 @@ export class ReportsController extends FeatureController<ReportsState> {
       result = await api<NoticeQueueResult>(`/reports/${this.state.selectedBatch}/send`, 'POST');
     } catch (error) {
       if (error instanceof ApiRequestError && error.noticePreparation) {
-        if (error.noticePreparation.kind === 'recipientReview') {
-          await this.reviewRecipients();
-        } else {
-          if (this.workspace.modal === 'recipientReview') this.workspace.modal = null;
-          this.state.preparationProblem = error.noticePreparation;
-          this.state.preparationMessage = error.message;
-        }
+        if (this.workspace.modal === 'recipientReview') this.workspace.modal = null;
+        this.state.preparationProblem = error.noticePreparation;
+        this.state.preparationMessage = error.message;
       }
       throw error;
     }
@@ -565,9 +500,7 @@ export class ReportsController extends FeatureController<ReportsState> {
     await Promise.all([this.deliveryListing.load(), this.reportListing.load()]);
     this.state.queueSummary = result;
     this.workspace.notify(
-      result.reviewRequired
-        ? `${result.queued} notices queued. Held recipients still need attention.`
-        : 'Notice preparation recorded.',
+      `${result.queued} notices queued; ${result.notNotified + result.excludedSystem + result.excludedMissingEmail + result.excludedNoSend} recipients were not notified.`,
     );
   }
 

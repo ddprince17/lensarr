@@ -26,18 +26,22 @@ export class ReportsPage extends ControllerView<ReportsController> {
   }
   private recipientReason(reason: string): string {
     const labels: Record<string, string> = {
-      accessChanged: 'Access changed since capture; review current access.',
-      identityChanged: 'Captured identity changed; review the plan.',
-      identityUnverified: 'Identity cannot be verified; review the plan.',
+      accessChanged: 'Current access changed; it must still be valid when you send.',
+      identityChanged:
+        'The captured profile changed; this notice will not be sent to a different profile.',
+      identityUnverified: 'The captured profile cannot be verified; no notice will be sent.',
+      currentCaptureRevoked: 'Privacy or identity facts changed after this notice was prepared.',
       noticesDisabled: 'Removal notices are disabled for this person.',
       accessStale: 'Library access needs a fresh verification.',
       accessUnavailable: 'Library access is not currently verified.',
       frozenSelectionUnauthorized: 'Current access does not cover the selected items.',
       missingEmail: 'No usable email address.',
       systemIdentity: 'Provider system identity.',
-      administratorNoSend: 'An administrator recorded No Send.',
+      administratorNoSend: 'Not notified by an earlier send decision.',
+      notNotified: 'Not notified because current safety checks did not permit sending.',
       exclusionChanged: 'A recorded exclusion changed; review deliveries.',
-      approvalRevoked: 'A previous approval is no longer valid; review deliveries.',
+      approvalRevoked:
+        'An older approval is no longer valid; the original delivery remains unchanged.',
       eligible: 'Current access verified.',
     };
     return labels[reason] ?? 'Review current recipient facts.';
@@ -113,9 +117,8 @@ export class ReportsPage extends ControllerView<ReportsController> {
               notices were already prepared and were not resent.
             </p>
             <p>
-              ${this.controller.state.queueSummary.heldReview} held for review;
-              ${this.controller.state.queueSummary.heldBlocked} held for an eligibility issue;
-              ${this.controller.state.queueSummary.excludedNoSend} marked Not notified.
+              ${this.controller.state.queueSummary.notNotified + this.controller.state.queueSummary.excludedSystem + this.controller.state.queueSummary.excludedMissingEmail + this.controller.state.queueSummary.excludedNoSend}
+              recipients were not notified.
               ${this.controller.state.queueSummary.existingNeedsReview} existing deliveries need
               review. Held or excluded does not mean delivered.
             </p>
@@ -196,7 +199,6 @@ export class ReportsPage extends ControllerView<ReportsController> {
                               class="report-select ${this.controller.state.selectedReport === `${r.batchId}:${r.personId}` ? 'active' : ''}"
                               @click=${() => {
                                 this.controller.state.selectedReport = `${r.batchId}:${r.personId}`;
-                                this.controller.state.heldReview = null;
                               }}
                             >
                               <div class="flex items-center gap-3">
@@ -206,7 +208,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
                                   <div class="muted text-xs mt-1">
                                     ${r.report ? html`${r.report.requested.length} related items · ${r.report.other.length} other` : 'Preview unavailable'}
                                   </div>
-                                  ${r.disposition && r.disposition !== 'eligible' ? html`<div class="field-help">${r.reason === 'administratorNoSend' ? 'Not notified' : r.disposition === 'excludable' ? 'Excluded at send' : r.disposition === 'existing' ? 'Existing delivery' : 'Needs attention'}: ${this.recipientReason(r.reason)}</div>` : nothing}
+                                  ${r.disposition && r.disposition !== 'eligible' ? html`<div class="field-help">${r.disposition === 'notNotified' || r.reason === 'administratorNoSend' ? 'Not notified' : r.disposition === 'excludable' ? 'Excluded at send' : r.disposition === 'existing' ? 'Existing delivery' : 'Needs attention'}: ${this.recipientReason(r.reason)}</div>` : nothing}
                                 </div>
                               </div>
                             </button>`,
@@ -240,56 +242,16 @@ export class ReportsPage extends ControllerView<ReportsController> {
                       : nothing
                   }
                   ${
-                    selected && this.workspace.admin && (selected.canApprove || selected.canExclude)
-                      ? html` <div class="notice">
+                    selected &&
+                    this.workspace.admin &&
+                    selected.disposition !== 'eligible' &&
+                    selected.disposition !== 'existing'
+                      ? html`<div class="notice">
                           <p>${this.recipientReason(selected.reason)}</p>
-                          ${
-                            this.controller.state.heldReview &&
-                            this.controller.state.heldPersonId === selected.personId
-                              ? html`
-                                  <p>
-                                    ${this.controller.state.heldReview.authorizedItems} of
-                                    ${this.controller.state.heldReview.totalItems} planned items
-                                    currently authorized.
-                                  </p>
-                                  ${this.controller.state.heldReview.blocker ? html`<p role="alert">${this.controller.state.heldReview.blocker}</p>` : nothing}
-                                  ${this.controller.state.heldReview.canApprove ? html`<button class="button small" ?disabled=${this.controller.state.heldSaving} @click=${() => void this.controller.resolveHeld(selected.personId, false)}>Approve current facts</button>` : nothing}
-                                  ${
-                                    this.controller.state.heldReview.canExclude
-                                      ? html`<label for="held-no-send-reason"
-                                            >Reason for No Send</label
-                                          ><textarea
-                                            id="held-no-send-reason"
-                                            maxlength="1000"
-                                            .value=${this.controller.state.heldReason}
-                                            @input=${(event: Event) => {
-                                              this.controller.state.heldReason = (
-                                                event.target as HTMLTextAreaElement
-                                              ).value;
-                                            }}
-                                          ></textarea>
-                                          <p>
-                                            No Send records that this recipient was not notified. It
-                                            does not mean delivery or acceptance.
-                                          </p>
-                                          <button
-                                            class="button small"
-                                            ?disabled=${this.controller.state.heldSaving}
-                                            @click=${() => void this.controller.resolveHeld(selected.personId, true)}
-                                          >
-                                            Confirm No Send
-                                          </button>`
-                                      : nothing
-                                  }
-                                  ${this.controller.state.heldError ? html`<p role="alert">${this.controller.state.heldError}</p>` : nothing}
-                                `
-                              : html`<button
-                                  class="button small"
-                                  @click=${() => void this.workspace.run(() => this.controller.openHeldReview(selected.personId))}
-                                >
-                                  Review recipient
-                                </button>`
-                          }
+                          <p>
+                            This recipient will receive no new message or private link when you send
+                            this plan.
+                          </p>
                         </div>`
                       : nothing
                   }

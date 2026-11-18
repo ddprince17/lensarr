@@ -22,4 +22,6 @@ public sealed record PublicNoticeAccess(PublicNoticeGrant Grant, Person Person, 
 {
     /// <summary>The current captured selection only for a new explicit approval reference; never returned by the public page DTO.</summary>
     public CleanupBatch? AcknowledgedPlan { get; init; }
+    /// <summary>Whether a later privacy or identity epoch permanently invalidated a new-send capture.</summary>
+    public bool CurrentScopeCaptureRevoked { get; init; }
 }

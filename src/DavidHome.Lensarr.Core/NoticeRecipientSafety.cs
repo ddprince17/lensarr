@@ -8,7 +8,8 @@ public static class NoticeRecipientSafety
 {
     /// <summary>Revalidates a prepared queue against current scoped canonical facts; never changes recipients or delivery obligations.</summary>
     public static IReadOnlyDictionary<string, Person> ValidatePreparedQueue(CleanupBatch batch, ReportDelivery[] prepared, ReportDelivery[] complete,
-        Connection[] connections, ExternalUser[] accounts, Person[] profiles, DateTimeOffset now, NoticeRecipientAcknowledgement[]? acknowledgements = null, string[]? revokedAcknowledgementIds = null)
+        Connection[] connections, ExternalUser[] accounts, Person[] profiles, string[][] requirements, DateTimeOffset now,
+        NoticeRecipientAcknowledgement[]? acknowledgements = null, string[]? revokedAcknowledgementIds = null)
     {
         var evidence = Classify(connections, accounts, profiles);
         var frozenSelectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
@@ -51,14 +52,23 @@ public static class NoticeRecipientSafety
                 {
                     throw new ReportingException("An exclusion is missing its explicit reviewed ledger. Nothing was queued.", 409);
                 }
+                var entry = batch.NoticeExclusions.Single(exclusion => exclusion.DeliveryId == delivery.Id);
+                if (entry.Reason is NoticeExclusionReason.AdministratorDecision or NoticeExclusionReason.CurrentFactsUnavailable &&
+                    (!NoticeRecipientNoSendProof.ValidLedger(batch, entry, frozenSelectionHash) || !NoticeRecipientNoSendProof.MatchesDelivery(batch, entry, delivery)))
+                {
+                    throw new ReportingException("A not-notified record lacks its exact body-free, never-attempted proof.", 409);
+                }
                 continue;
             }
             var acknowledgement = acknowledgements?.SingleOrDefault(approval => approval.Id == delivery.RecipientAcknowledgementId);
             var approved = delivery.RecipientAcknowledgementId is not null && evidence.People.TryGetValue(delivery.PersonId, out var approvedPerson) &&
                 NoticeRecipientAcknowledgementBinding.Valid(acknowledgement, revokedAcknowledgementIds?.Contains(delivery.RecipientAcknowledgementId) != false,
                     batch, approvedPerson, delivery.RecipientAcknowledgementScope ?? "", now, frozenSelectionHash);
+            var currentCapture = delivery.RecipientAcknowledgementId is null && evidence.People.TryGetValue(delivery.PersonId, out var capturedPerson) &&
+                CurrentNoticeScopeCaptureBinding.Valid(delivery.CurrentNoticeScopeCapture, batch, capturedPerson, requirements, now);
             if (delivery.RecipientAcknowledgementId is not null && !approved ||
-                !approved && RequiresReview(batch, delivery.PersonId, evidence) || TemporarilyUnavailable(delivery.PersonId, evidence, now, batch))
+                !approved && !currentCapture && RequiresReview(batch, delivery.PersonId, evidence) ||
+                !currentCapture && TemporarilyUnavailable(delivery.PersonId, evidence, now, batch))
             {
                 throw new ReportingException("The prepared recipient requires current review or fresh permission verification.", 409);
             }
@@ -96,16 +106,19 @@ public static class NoticeRecipientSafety
 
     /// <summary>Classifies only captured canonical facts against shared exact frozen scope alternatives.</summary>
     public static IReadOnlyDictionary<string, NoticeRecipientStatus> Dispositions(CleanupBatch batch, Connection[] connections,
-        ExternalUser[] accounts, Person[] profiles, string[][] requirements, DateTimeOffset now, NoticeRecipientAcknowledgements? acknowledgements = null)
+        ExternalUser[] accounts, Person[] profiles, string[][] requirements, DateTimeOffset now,
+        NoticeRecipientAcknowledgements? acknowledgements = null, ReportDelivery[]? deliveries = null, bool allowCurrentCaptureCandidate = false)
     {
         var evidence = Classify(connections, accounts, profiles);
         var scopeHash = NoticeRecipientAcknowledgementBinding.Scope(batch, requirements);
         var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
+        var deliveryByPerson = (deliveries ?? []).ToDictionary(delivery => delivery.PersonId, StringComparer.Ordinal);
         return batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal).ToDictionary(id => id,
             id => NoticeRecipientDisposition.Classify(batch, id, evidence.People.GetValueOrDefault(id),
-                evidence.ProvenSystemPeople.Contains(id), false, null, requirements, now,
+                evidence.ProvenSystemPeople.Contains(id), false, deliveryByPerson.GetValueOrDefault(id), requirements, now,
                 acknowledgements?.Items.SingleOrDefault(approval => approval.PersonId == id),
-                acknowledgements?.RevokedIds.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, id)) != false, scopeHash, selectionHash), StringComparer.Ordinal);
+                acknowledgements?.RevokedIds.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, id)) != false, scopeHash, selectionHash,
+                allowCurrentCaptureCandidate: allowCurrentCaptureCandidate), StringComparer.Ordinal);
     }
 
     internal static async Task<NoticeRecipientAcknowledgements> AcknowledgementsAsync(IReportingStore store, CleanupBatch batch, CancellationToken ct)
@@ -140,7 +153,11 @@ public static class NoticeRecipientSafety
         }
         var approvals = deliveries.Any(delivery => delivery.RecipientAcknowledgementId is not null)
             ? await AcknowledgementsAsync(store, batch, ct).ConfigureAwait(false) : new NoticeRecipientAcknowledgements([], []);
-        return ReadinessWithBindings(batch, evidence, deliveries.ToArray(), approvals, now);
+        var captureIds = deliveries.Where(delivery => delivery.CurrentNoticeScopeCapture is not null)
+            .Select(delivery => CurrentNoticeScopeCaptureBinding.RevocationId(delivery.CurrentNoticeScopeCapture!)).Distinct(StringComparer.Ordinal).ToArray();
+        var revocations = captureIds.Length == 0 ? [] : await store.ReadManyAsync<CurrentNoticeScopeCaptureRevocation>(captureIds, ct).ConfigureAwait(false);
+        return ReadinessWithBindings(batch, evidence, deliveries.ToArray(), approvals, now,
+            revocations.Select(revocation => revocation.Id).ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>Verifies explicit accepted approval references without upgrading any old null-reference obligation.</summary>
@@ -149,7 +166,7 @@ public static class NoticeRecipientSafety
         ReadinessWithBindings(batch, Classify(connections, accounts, profiles), deliveries, acknowledgements, now);
 
     private static bool ReadinessWithBindings(CleanupBatch batch, NoticeRecipientEvidence evidence, ReportDelivery[] deliveries,
-        NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now)
+        NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now, IReadOnlySet<string>? currentCaptureRevocations = null)
     {
         var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
         foreach (var id in batch.NoticeRecipientIds)
@@ -164,7 +181,8 @@ public static class NoticeRecipientSafety
                 {
                     return false;
                 }
-                if (exclusion.Reason == NoticeExclusionReason.AdministratorDecision && !NoticeRecipientNoSendProof.MatchesDelivery(batch, exclusion, delivery))
+                if (exclusion.Reason is NoticeExclusionReason.AdministratorDecision or NoticeExclusionReason.CurrentFactsUnavailable &&
+                    !NoticeRecipientNoSendProof.MatchesDelivery(batch, exclusion, delivery))
                 {
                     return false;
                 }
@@ -183,7 +201,19 @@ public static class NoticeRecipientSafety
                 }
                 continue;
             }
-            if (RequiresReview(batch, id, evidence) || TemporarilyUnavailable(id, evidence, now, batch))
+            if (delivery?.CurrentNoticeScopeCapture is not null &&
+                currentCaptureRevocations?.Contains(CurrentNoticeScopeCaptureBinding.RevocationId(delivery.CurrentNoticeScopeCapture)) != true &&
+                CurrentNoticeScopeCaptureBinding.Valid(delivery.CurrentNoticeScopeCapture, batch, currentPerson, now) &&
+                LibraryAccessRules.RequirementsAvailable(currentPerson, delivery.LibraryAccessRequirements, now))
+            {
+                continue;
+            }
+            var currentCapture = delivery?.RecipientAcknowledgementId is null &&
+                delivery?.CurrentNoticeScopeCapture is { } capture &&
+                currentCaptureRevocations?.Contains(CurrentNoticeScopeCaptureBinding.RevocationId(capture)) != true &&
+                CurrentNoticeScopeCaptureBinding.Valid(delivery?.CurrentNoticeScopeCapture, batch, currentPerson, now) &&
+                LibraryAccessRules.RequirementsAvailable(currentPerson, delivery?.LibraryAccessRequirements ?? [], now);
+            if (!currentCapture && (RequiresReview(batch, id, evidence) || TemporarilyUnavailable(id, evidence, now, batch)))
             {
                 return false;
             }
@@ -245,9 +275,9 @@ public static class NoticeRecipientSafety
     private static bool ReviewedExclusion(CleanupBatch batch, string id, NoticeRecipientEvidence evidence, string? selectionHash = null)
     {
         var exclusions = batch.NoticeExclusions.Where(exclusion => exclusion.PersonId == id).ToArray();
-        if (exclusions.Length == 1 && exclusions[0] is { Reason: NoticeExclusionReason.AdministratorDecision } decision)
+        if (exclusions.Length == 1 && exclusions[0].Reason is NoticeExclusionReason.AdministratorDecision or NoticeExclusionReason.CurrentFactsUnavailable)
         {
-            return NoticeRecipientNoSendProof.ValidLedger(batch, decision, selectionHash);
+            return NoticeRecipientNoSendProof.ValidLedger(batch, exclusions[0], selectionHash);
         }
         return exclusions.Length == 1 && exclusions[0].Revision == batch.Revision &&
             exclusions[0].DeliveryId == Identity.For(batch.Id, batch.Revision.ToString(), id) &&
@@ -318,6 +348,11 @@ public static class NoticeRecipientSafety
                 delivery.SmtpAttemptCount != 0 || delivery.SmtpAttemptedAt is not null || delivery.SmtpClaimId is not null || delivery.SentAt is not null || delivery.ExcludedAt != exclusion.At)
             {
                 throw new ReportingException("A captured exclusion changed or contains prior send evidence. Review recipients and prepare a new notice revision.", 409);
+            }
+            if (exclusion.Reason == NoticeExclusionReason.CurrentFactsUnavailable &&
+                !NoticeRecipientNoSendProof.MatchesDelivery(batch, exclusion, delivery))
+            {
+                throw new ReportingException("A not-notified record is no longer body-free or never-attempted.", 409);
             }
         }
         if (!await CurrentReadinessAsync(store, batch, evidence, now ?? DateTimeOffset.UtcNow, ct).ConfigureAwait(false))

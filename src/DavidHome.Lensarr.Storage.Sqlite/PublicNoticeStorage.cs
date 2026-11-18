@@ -100,6 +100,27 @@ internal static class PublicNoticeStorage
         else if (change.Type == nameof(Person))
         {
             var preferences = change.Json is null ? "" : NoticeTokens.Preferences(JsonSerializer.Deserialize<Person>(change.Json, ModelJson.Options)!);
+            var currentCaptures = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction, """
+                SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.currentNoticeScopeCapture.personId')=$id
+                    AND ($person IS NULL OR json_extract(json,'$.currentNoticeScopeCapture.privacyEpoch') IS NOT json_extract($person,'$.libraryAccessInvalidatedAt') OR
+                        json_extract(json,'$.currentNoticeScopeCapture.identityEpoch') IS NOT json_extract($person,'$.systemIdentityInvalidatedAt'))
+                """, ct, ("$id", change.Id), ("$person", change.Json)).ConfigureAwait(false);
+            foreach (var delivery in currentCaptures)
+            {
+                var capture = delivery.CurrentNoticeScopeCapture!;
+                var revocation = new CurrentNoticeScopeCaptureRevocation
+                {
+                    Id = CurrentNoticeScopeCaptureBinding.RevocationId(capture),
+                    BatchId = capture.BatchId,
+                    Revision = capture.Revision,
+                    PersonId = capture.PersonId,
+                    At = DateTimeOffset.UtcNow
+                };
+                await ReportingDb.ExecuteAsync(connection, transaction, """
+                    INSERT INTO documents(type,id,json,updated_at) VALUES('CurrentNoticeScopeCaptureRevocation',$id,$json,$at)
+                    ON CONFLICT(type,id) DO NOTHING
+                    """, ct, ("$id", revocation.Id), ("$json", ModelJson.Change(revocation).Json), ("$at", revocation.At.ToString("O"))).ConfigureAwait(false);
+            }
             await ReportingDb.ExecuteAsync(connection, transaction,
                 "UPDATE public_notice_grants SET revoked=1 WHERE person=$id AND revoked=0 AND preferences<>$preferences",
                 ct, ("$id", change.Id), ("$preferences", preferences)).ConfigureAwait(false);

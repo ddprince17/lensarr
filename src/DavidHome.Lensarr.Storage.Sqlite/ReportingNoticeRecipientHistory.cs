@@ -22,6 +22,10 @@ internal static class ReportingNoticeRecipientHistory
                         json_extract(d.json,'$.smtpAttemptCount') IS NULL OR json_extract(d.json,'$.smtpAttemptCount')<>0 OR coalesce(json_extract(d.json,'$.smtpCycleStartAttemptCount'),0)>0 OR
                         json_extract(d.json,'$.smtpAttemptedAt') IS NOT NULL OR json_extract(d.json,'$.smtpClaimId') IS NOT NULL OR
                         json_extract(d.json,'$.sentAt') IS NOT NULL OR json_extract(d.json,'$.publicNoticeGrantId') IS NOT NULL OR
+                        json_extract(d.json,'$.recipientAcknowledgementId') IS NOT NULL OR json_extract(d.json,'$.currentNoticeScopeCapture') IS NOT NULL OR
+                        json_extract(d.json,'$.status')<>'reviewRequired' OR
+                        coalesce(length(json_extract(d.json,'$.noticeContentCiphertext')),0)>0 OR coalesce(length(json_extract(d.json,'$.html')),0)>0 OR
+                        coalesce(length(json_extract(d.json,'$.subject')),0)>0 OR coalesce(length(json_extract(d.json,'$.recipient')),0)>0 OR
                         json_extract(d.json,'$.status') IN ('sending','accepted','uncertain') OR
                         EXISTS(SELECT 1 FROM documents claim WHERE claim.type='AuditEntry' AND json_extract(claim.json,'$.action')='notice.smtp.claimed'
                             AND json_extract(json_extract(claim.json,'$.detail'),'$.deliveryId')=d.id)))

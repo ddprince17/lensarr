@@ -533,7 +533,7 @@ test('Explicit clear and fresh page loading reset the last empty visual context'
   assert.equal(controller.hasConfirmedNoActivePlans, true);
 });
 
-test('Only typed recipient review conflicts open preparation; configuration conflicts retain the server action', async (context) => {
+test('Typed recipient and configuration conflicts stay actionable without reopening manual recipient review', async (context) => {
   const opened = [];
   const calls = [];
   const workspace = {
@@ -584,7 +584,10 @@ test('Only typed recipient review conflicts open preparation; configuration conf
   assert.equal(controller.state.preparationMessage, 'Current server explanation');
   kind = 'recipientReview';
   await assert.rejects(controller.sendNotices(), /Current server explanation/);
-  assert.deepEqual(opened, ['recipientReview']);
+  assert.deepEqual(opened, []);
+  assert.equal(workspace.modal, null);
+  assert.equal(controller.state.preparationProblem.action, 'openSettings');
+  assert.equal(controller.state.preparationMessage, 'Current server explanation');
   assert.equal(calls.filter((call) => call.method === 'POST').length, 2);
-  assert.equal(calls.filter((call) => call.url.endsWith('/preparation')).length, 1);
+  assert.equal(calls.filter((call) => call.url.endsWith('/preparation')).length, 0);
 });

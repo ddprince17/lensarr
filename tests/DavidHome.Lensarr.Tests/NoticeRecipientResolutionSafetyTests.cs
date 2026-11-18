@@ -81,16 +81,13 @@ public sealed class NoticeRecipientResolutionSafetyTests
                 await app.Data.Store.WriteAsync((await app.Data.Store.ReadAsync<Person>("first"))! with { Name = "Synthetic current name" });
                 break;
             case "cancelled":
-                hasHistory = false;
                 await app.Data.Store.WriteAsync(new CleanupCancellation { Id = batch.Id, Revision = batch.Revision, RequestedAt = clock.Now });
                 break;
             case "waiting":
-                hasHistory = false;
                 await app.Data.Store.WriteAsync(batch with { Status = BatchStatus.Waiting, NoticesCompletedAt = clock.Now, DeleteAfter = clock.Now.AddDays(batch.NoticeDays) });
                 break;
             case "executing":
             case "completed":
-                hasHistory = false;
                 await app.Data.Store.WriteAsync(batch with { Status = Enum.Parse<BatchStatus>(change, true) });
                 break;
         }
@@ -126,7 +123,7 @@ public sealed class NoticeRecipientResolutionSafetyTests
     [DataRow("merged")]
     [DataRow("marker")]
     [DataRow("disabled")]
-    public async Task CurrentBlockersCannotApproveAccessButExplicitNoSendDoesNotGrantAnyAuthority(string change)
+    public async Task CurrentCaptureCannotBeRewrittenByManualResolutionAfterCurrentFactsChange(string change)
     {
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         await using var app = new PublicNoticeWebFixture(clock);
@@ -149,14 +146,14 @@ public sealed class NoticeRecipientResolutionSafetyTests
         var route = $"api/v1/reports/{batch.Id}/recipients/first";
         var review = (await app.Admin.GetFromJsonAsync<NoticeHeldRecipientReview>(route + "/review"))!;
         Assert.IsFalse(review.CanApprove);
-        Assert.IsTrue(review.CanExclude, review.Blocker);
+        Assert.IsFalse(review.CanExclude, review.Blocker);
         using var rejected = await app.PostAsync(route + "/review", new { review.Revision, review.Fingerprint });
         Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
         using var excluded = await app.PostAsync(route + "/exclude", new { review.Revision, review.Fingerprint, Reason = "Explicit synthetic no-notification decision" });
-        Assert.AreEqual(HttpStatusCode.OK, excluded.StatusCode, await excluded.Content.ReadAsStringAsync());
+        Assert.AreEqual(HttpStatusCode.Conflict, excluded.StatusCode, await excluded.Content.ReadAsStringAsync());
         Assert.AreEqual(0, (await app.Data.Store.ReadAllAsync<NoticeRecipientAcknowledgement>()).Length);
-        Assert.IsFalse((await app.Data.Store.ReadAllAsync<PublicNoticeGrant>()).Any(grant => grant.PersonId == "first"));
-        Assert.AreEqual(DeliveryStatus.Excluded, (await app.Data.Store.ReadAllAsync<ReportDelivery>()).Single(row => row.PersonId == "first").Status);
+        Assert.AreEqual(1, (await app.Data.Store.ReadAllAsync<PublicNoticeGrant>()).Count(grant => grant.PersonId == "first"));
+        Assert.AreEqual(DeliveryStatus.Queued, (await app.Data.Store.ReadAllAsync<ReportDelivery>()).Single(row => row.PersonId == "first").Status);
         Assert.AreEqual(0, app.Data.Sender.Calls);
         Assert.IsNull((await app.Data.Store.ReadAsync<CleanupBatch>(batch.Id))!.DeleteAfter);
     }

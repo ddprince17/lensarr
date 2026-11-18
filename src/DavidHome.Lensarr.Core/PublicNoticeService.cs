@@ -20,8 +20,10 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <param name="allowKeepRequests">Explicit new-mail issuance of a separate keep proof; read-only callers remain read-only.</param>
     /// <param name="applicationUrl">The trusted configured root, required only for explicit keep issuance.</param>
     /// <param name="acknowledgement">An explicit new-recipient approval, revalidated by the canonical queue writer.</param>
+    /// <param name="currentCapture">A separate current-scope binding for this newly prepared envelope, never an approval replacement.</param>
     /// <returns>Atomic queue inputs, including the ephemeral bearer.</returns>
-    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report, bool allowKeepRequests = false, string? applicationUrl = null, NoticeRecipientAcknowledgement? acknowledgement = null)
+    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report, bool allowKeepRequests = false, string? applicationUrl = null,
+        NoticeRecipientAcknowledgement? acknowledgement = null, CurrentNoticeScopeCapture? currentCapture = null)
     {
         if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.CancellationRequestedAt is not null ||
             !batch.NoticeRecipientIds.Contains(person.Id) || batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
@@ -38,6 +40,7 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
             Id = hash,
             RecipientAcknowledgementId = acknowledgement?.Id,
             RecipientAcknowledgementScope = acknowledgement?.ScopeHash,
+            CurrentNoticeScopeCapture = currentCapture,
             KeepOrigin = keepProof is null ? "" : new Uri(ApplicationRoot(applicationUrl ?? "")).GetLeftPart(UriPartial.Authority),
             BatchId = batch.Id,
             Revision = batch.Revision,

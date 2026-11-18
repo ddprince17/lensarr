@@ -6,4 +6,7 @@ export interface NoticeRecipientSummary {
   excludable: number;
   existing: number;
   existingNeedsReview: number;
+  notNotified?: number;
+  notNotifiedReasons?: Record<string, number>;
+  alreadyPrepared?: number;
 }

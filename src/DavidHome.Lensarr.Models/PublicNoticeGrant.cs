@@ -11,6 +11,9 @@ public sealed record PublicNoticeGrant : Entity
     /// <summary>The complete domain-separated frozen scope bound to that explicit approval.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RecipientAcknowledgementScope { get; init; }
+    /// <summary>New-send-only binding to the exact current recipient scope; never used to replace an old acknowledgement reference.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CurrentNoticeScopeCapture? CurrentNoticeScopeCapture { get; init; }
 
     /// <summary>Purpose-bound hash of an independent keep-write proof; empty keeps legacy links read-only.</summary>
     public string KeepProofHash { get; init; } = "";

@@ -3,43 +3,56 @@ import { ControllerView } from '../components/controller-view';
 import type { ReportsController } from '../controllers/reports-controller';
 
 export class NoticeRecipientReview extends ControllerView<ReportsController> {
+  private reasonLabel(reason: string): string {
+    const labels: Record<string, string> = {
+      accessChanged: 'current library access changed and must be valid when sending',
+      accessStale: 'permission checks are stale',
+      accessUnavailable: 'current library access could not be verified',
+      currentCaptureRevoked: 'privacy or identity facts changed after preparation',
+      emailMismatch: 'the current contact differs from the captured contact',
+      frozenSelectionUnauthorized: 'current access does not cover the selected items',
+      identityChanged: 'the captured person is no longer the same canonical profile',
+      identityUnverified: 'the current identity could not be verified',
+      missingEmail: 'there is no usable email address',
+      noticesDisabled: 'notices are turned off for this person',
+      preferencesChanged: 'current notice preferences changed',
+      systemIdentity: 'the profile is a provider system identity',
+    };
+    return labels[reason] ?? 'current recipient safety checks did not permit sending';
+  }
+
   render() {
     const preparation = this.controller.state.recipientReview;
     if (!preparation) return nothing;
     const summary = preparation.summary;
-    return html`<p>Review the current notice preparation for revision ${preparation.revision}.</p>
+    const reasons = Object.entries(summary.notNotifiedReasons ?? {});
+    const notNotified =
+      summary.notNotified ?? summary.heldReview + summary.heldBlocked + summary.excludable;
+    return html`<p>Send notices to ${summary.total} captured recipients for revision ${preparation.revision}?</p>
       <p>
-        ${summary.total} captured · ${summary.eligible} eligible · ${summary.heldReview} held for
-        review · ${summary.heldBlocked} held for an eligibility issue · ${summary.excludable}
-        excluded at send · ${summary.existing} existing.
+        <strong>${summary.eligible} eligible</strong> will be queued.
+        <strong>${notNotified} will not be notified.</strong>
       </p>
-      ${summary.existingNeedsReview ? html`<p>${summary.existingNeedsReview} existing deliveries need review and will not be resent.</p>` : nothing}
+      ${
+        reasons.length
+          ? html`<ul class="list-disc pl-5">
+              ${reasons.map(([reason, count]) => html`<li>${count}: ${this.reasonLabel(reason)}</li>`)}
+            </ul>`
+          : nothing
+      }
+      ${summary.alreadyPrepared ? html`<p>${summary.alreadyPrepared} already have a delivery record and will not be resent.</p>` : nothing}
+      ${summary.existingNeedsReview ? html`<p>${summary.existingNeedsReview} existing deliveries need review and remain unchanged.</p>` : nothing}
       ${preparation.blocker ? html`<p class="notice" role="alert">${preparation.blocker}</p>` : nothing}
       <p>
-        Sending queues eligible notices. Held recipients remain unsent; exclusions are not
-        notifications. This does not authorize deletion.
+        Unsafe or unavailable recipients receive no message or private link. Sending notices does
+        not authorize cleanup.
       </p>
       <div
         class="flex flex-wrap justify-end gap-2 mt-5"
         style="position: sticky; bottom: -24px; background: var(--surface); padding: 12px 0;"
       >
         <button class="button" @click=${() => this.workspace.closeModal()}>Cancel</button>
-        <button
-          class="button"
-          @click=${() => {
-            this.workspace.closeModal();
-            requestAnimationFrame(() =>
-              document
-                .querySelector<HTMLInputElement>(
-                  'listing-search input[aria-label="Search recipients"]',
-                )
-                ?.focus(),
-            );
-          }}
-        >
-          Review changes
-        </button>
-        ${preparation.canQueue && summary.eligible > 0 ? html`<button class="button primary" ?disabled=${this.workspace.busy} @click=${() => this.workspace.run(() => this.controller.sendNotices())}>Send to ${summary.eligible} eligible</button>` : nothing}
+        ${preparation.canQueue ? html`<button class="button primary" ?disabled=${this.workspace.busy} @click=${() => this.workspace.run(() => this.controller.sendNotices())}>Send ${summary.eligible} notices</button>` : nothing}
       </div>`;
   }
 }

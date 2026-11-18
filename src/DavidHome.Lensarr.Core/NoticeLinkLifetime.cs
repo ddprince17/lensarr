@@ -12,7 +12,7 @@ public static class NoticeLinkLifetime
     public static bool Active(PublicNoticeAccess access, DateTimeOffset now)
     {
         var grant = access.Grant;
-        if (access.Revoked || access.Cancelled || !access.RecipientCaptured ||
+        if (access.Revoked || access.Cancelled || access.CurrentScopeCaptureRevoked || !access.RecipientCaptured ||
             access.Status is not (BatchStatus.Notices or BatchStatus.Waiting) || access.Revision != grant.Revision ||
             access.NoticesStartedAt != grant.NoticesStartedAt || access.NoticeDays != grant.NoticeDays ||
             access.Person.IsSystemIdentity ||
@@ -39,6 +39,20 @@ public static class NoticeLinkLifetime
             {
                 return false;
             }
+        }
+        else if (grant.CurrentNoticeScopeCapture is not null &&
+            !CurrentNoticeScopeCaptureBinding.Valid(grant.CurrentNoticeScopeCapture, access.AcknowledgedPlan ?? new CleanupBatch
+            {
+                Id = grant.BatchId,
+                Revision = access.Revision,
+                Status = access.Status,
+                NoticesStartedAt = access.NoticesStartedAt,
+                NoticeDays = access.NoticeDays,
+                NoticeRecipientIds = access.RecipientCaptured ? [access.Person.Id] : [],
+                CancellationRequestedAt = access.Cancelled ? now : null
+            }, access.Person, now))
+        {
+            return false;
         }
         if (!LibraryAccessRules.RequirementsAvailable(access.Person, grant.LibraryAccessRequirements, now))
         {
