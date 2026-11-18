@@ -75,7 +75,7 @@ public sealed class SqliteNoticeOutbox(string path, TimeProvider? clock = null, 
             if (!people.TryGetValue(current.PersonId, out var person) || person.MergedIntoId is not null || person.IsSystemIdentity ||
                 person.LibraryAccessInvalidatedAt >= currentBatch.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= currentBatch.NoticesStartedAt ||
                 !NoticeTokens.Equal(current.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
-                PersonEmail.Normalize(person.Email) != current.Recipient || !LibraryAccessRules.RequirementsAvailable(person, current.LibraryAccessRequirements, now))
+                !PersonEmail.SameMailbox(person.Email, current.Recipient) || !LibraryAccessRules.RequirementsAvailable(person, current.LibraryAccessRequirements, now))
             {
                 throw new ReportingException("Captured recipient authorization changed during retry review. Nothing was queued.", 409);
             }

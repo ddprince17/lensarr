@@ -79,7 +79,7 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         var blocker = NoticeRetryRules.Blocker(delivery, batch, now, reader.GetBoolean(reader.GetOrdinal("has_message")), smtpAvailableAt);
         if (blocker is null && (person is null || person.MergedIntoId is not null || person.IsSystemIdentity ||
             person.LibraryAccessInvalidatedAt >= batch!.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= batch.NoticesStartedAt ||
-            PersonEmail.Normalize(person.Email) != delivery.Recipient || !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
+            !PersonEmail.SameMailbox(person.Email, delivery.Recipient) || !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
             !LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now)))
         {
             blocker = "authorizationChanged";
