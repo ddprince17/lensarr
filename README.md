@@ -11,6 +11,7 @@ A self-hosted C# application for understanding and cleaning Plex and Jellyfin li
 - Reviewed person/account matching and personal favourites.
 - Compact People cards with name/email/account search, linked-platform and activity filters, sorting, and shared 12/24/48/96-item pages (24 by default). **View activity** provides paged recent watches, duration sources, separately scoped server references, and linked-account/request details.
 - Admin cleanup policies for inactivity, age, total plays, size, type, and library; individual selections and batches of up to 200 titles.
+- Active cleanup plans reserve their exact canonical scopes and physical files. New drafts reject overlapping selections atomically; existing library filters continue to select their actual qualified copies. Completed/cancelled plans release active ownership, while unresolved deletion outcomes remain protected independently. Existing-plan ownership is indexed in bounded background pages; candidates and creation remain blocked with an explicit indexing status until that initial pass completes.
 - Manual title exceptions, metadata rules, expiration dates, and optional OpenAI-generated rule proposals with a preview before saving.
 - Personalized notices with exactly two sections: **Items you requested** and **Other planned items**. SMTP, HTML/CSV exports, notice periods, and authenticated keep requests.
 - ASP.NET Core Identity admin/viewer accounts, encrypted connection secrets, CSRF protection, login throttling, audit events, restart recovery, and an isolated demo.

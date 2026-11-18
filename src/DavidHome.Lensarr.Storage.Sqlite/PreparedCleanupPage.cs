@@ -36,7 +36,7 @@ internal static class PreparedCleanupPage
         {
             return result;
         }
-        var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction, rows.Select(row => row.Key).ToArray(), ct).ConfigureAwait(false);
+        var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction, rows.Select(row => row.Key).ToArray(), ct, policy.LibraryIds).ConfigureAwait(false);
         var rootsJson = JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct());
         var keysJson = JsonSerializer.Serialize(rows.Select(row => row.Key));
         var librariesJson = JsonSerializer.Serialize(policy.LibraryIds);

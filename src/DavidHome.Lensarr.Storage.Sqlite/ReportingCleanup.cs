@@ -23,6 +23,9 @@ internal static class ReportingCleanup
               AND NOT EXISTS(SELECT 1 FROM reporting_uncertain u
                 WHERE u.item IN (SELECT value FROM json_each(m.json,'$.aliases') UNION ALL SELECT m.id))
               AND NOT EXISTS(SELECT 1 FROM reporting_assets a JOIN reporting_assets b ON b.asset=a.asset AND b.title<>a.title WHERE a.title=m.id)
+              AND coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)=1
+              AND NOT EXISTS(SELECT 1 FROM cleanup_plan_scopes o WHERE o.root IN (SELECT m.id UNION SELECT value FROM json_each(m.json,'$.aliases')))
+              AND NOT EXISTS(SELECT 1 FROM reporting_assets a JOIN cleanup_plan_resources r ON r.kind='file' AND r.key=a.asset WHERE a.title=m.id)
             """, ("$inactive", ReportingDb.Date(now.AddDays(-policy.InactiveDays))), ("$now", ReportingDb.Date(now)), ("$never", policy.IncludeNeverPlayed));
         cursor.AddPeriod(command, request);
         var count = 0;
@@ -78,9 +81,8 @@ internal static class ReportingCleanup
                     PageSize = 100,
                     Search = null
                 }, cursor, ct).ConfigureAwait(false);
-            var ownership = page.Items.Length == 0 ? new Dictionary<string, CleanupPlanConflict>() :
-                (await SqliteCleanupPlanOwnership.CheckAsync(connection, transaction, page.Items.Select(metric => metric.Item).ToArray(), ct).ConfigureAwait(false))
-                .ToDictionary(conflict => conflict.ItemKey);
+            var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction,
+                page.Items.Select(metric => metric.Item.Key).ToArray(), ct, policy.LibraryIds).ConfigureAwait(false);
             foreach (var metric in page.Items)
             {
                 var title = metric.Item;
@@ -114,8 +116,13 @@ internal static class ReportingCleanup
                     settings, policy, keep, cursor.AsOf, [.. duplicates], uncertain, partial);
                 if (ownership.TryGetValue(title.Key, out var conflict))
                 {
-                    assessed = assessed with { Eligible = false, ActivePlan = conflict, Reasons = [.. assessed.Reasons,
-                        conflict.IndexReady ? "This scope already belongs to an active cleanup plan." : "Existing plan ownership is still being indexed."] };
+                    assessed = assessed with
+                    {
+                        Eligible = false,
+                        ActivePlan = conflict,
+                        Reasons = [.. assessed.Reasons,
+                        conflict.IndexReady ? "This scope already belongs to an active cleanup plan." : "Existing plan ownership is still being indexed."]
+                    };
                 }
                 var search = request.Search?.Trim();
                 if (!request.ShowBlocked && !assessed.Eligible && !(request.IncludeSeriesParents && title.Kind == MediaKind.Series && assessed.Eligibility.PolicyEligible != false) || !string.IsNullOrEmpty(search) &&

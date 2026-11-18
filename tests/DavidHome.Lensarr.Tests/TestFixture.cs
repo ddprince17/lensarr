@@ -29,7 +29,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public OperationGate Gate { get; } = new();
     public CleanupCoordinator Coordinator { get; } = new();
     public TimeProvider Clock { get; }
-    public ICleanupPlanOwnership Ownership => new SqliteCleanupPlanOwnership(DatabasePath);
+    public ICleanupPlanOwnership Ownership => new SqliteCleanupPlanOwnership(DatabasePath, Clock);
     public SqliteCleanupReviewStore CleanupReviews => new(DatabasePath, Clock, NoticeChanges);
     public CleanupReviewPreparationService ReviewPreparation => new(CleanupReviews, Sync, Cleanup, Clock);
     public CleanupWorkflowService Workflow { get; }

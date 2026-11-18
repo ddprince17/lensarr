@@ -59,9 +59,9 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
 
     /// <summary>Returns a bounded administrator-only list of active plans owning one effective proposed scope.</summary>
     [HttpGet("ownership/plans")]
-    public async Task<IActionResult> OwnersAsync([FromQuery] string itemKey, [FromQuery] string? cursor, CancellationToken ct, [FromQuery] int pageSize = 25)
+    public async Task<IActionResult> OwnersAsync([FromQuery] string itemKey, [FromQuery] string? cursor, CancellationToken ct, [FromQuery] int pageSize = 25, [FromQuery] string[]? libraryIds = null)
     {
-        return Ok(await ownership.OwnersAsync(itemKey, new ListingRequest { Cursor = cursor, PageSize = pageSize }, ct));
+        return Ok(await ownership.OwnersAsync(itemKey, new ListingRequest { Cursor = cursor, PageSize = pageSize }, ct, libraryIds));
     }
 
     /// <summary>Returns a bounded active or historical plan page.</summary>

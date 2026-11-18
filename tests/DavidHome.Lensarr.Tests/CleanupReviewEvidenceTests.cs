@@ -74,7 +74,7 @@ public sealed class CleanupReviewEvidenceTests
             await fixture.Store.WriteAsync(identity with { Aliases = [.. identity.Aliases, "retained-title-alias"] });
             await fixture.Store.WriteAsync(new Protection { Id = "alias-rule", Name = "Alias rule", ItemKey = "retained-title-alias" });
         }
-        var current = await fixture.Cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), default);
+        var current = await fixture.Cleanup.PreviewCurrentPlanAsync(batch, default);
         var indexed = await ReadAsync(fixture, batch);
         Assert.AreEqual(2, indexed.Length);
         foreach (var target in batch.Targets)

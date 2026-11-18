@@ -12,17 +12,22 @@ internal static class CleanupOwnershipSchema
         """;
 
     internal static string Refresh(string id) => $$"""
+        DELETE FROM cleanup_plan_resources WHERE batch={{id}} AND item NOT IN (
+          SELECT json_extract(t.value,'$.itemKey') FROM documents d,json_each(d.json,'$.targets') t
+          JOIN cleanup_plan_scopes frozen ON frozen.batch=d.id AND frozen.item=json_extract(t.value,'$.itemKey')
+            AND frozen.revision=json_extract(d.json,'$.revision') AND frozen.fingerprint=json_extract(t.value,'$.fingerprint')
+          WHERE d.type='CleanupBatch' AND d.id={{id}} AND {{Active}});
         DELETE FROM cleanup_plan_scopes WHERE batch={{id}};
-        DELETE FROM cleanup_plan_resources WHERE batch={{id}};
-        INSERT INTO cleanup_plan_scopes(batch,revision,item,root,season,episode,name)
+        INSERT INTO cleanup_plan_scopes(batch,revision,item,root,season,episode,name,libraries,fingerprint)
         SELECT d.id,json_extract(d.json,'$.revision'),json_extract(t.value,'$.itemKey'),
           CASE WHEN instr(json_extract(t.value,'$.itemKey'),'~tv~')>0
             THEN substr(json_extract(t.value,'$.itemKey'),1,instr(json_extract(t.value,'$.itemKey'),'~tv~')-1)
             ELSE json_extract(t.value,'$.itemKey') END,
-          json_extract(t.value,'$.seasonNumber'),json_extract(t.value,'$.episodeNumber'),json_extract(d.json,'$.name')
+          json_extract(t.value,'$.seasonNumber'),json_extract(t.value,'$.episodeNumber'),json_extract(d.json,'$.name'),coalesce(json_extract(t.value,'$.libraryIds'),'[]'),json_extract(t.value,'$.fingerprint')
         FROM documents d,json_each(d.json,'$.targets') t WHERE d.type='CleanupBatch' AND d.id={{id}} AND {{Active}};
         INSERT OR IGNORE INTO cleanup_plan_resources(kind,key,batch,item)
-        SELECT 'source',s.value,d.id,json_extract(t.value,'$.itemKey')
+        SELECT desired.kind,desired.key,desired.batch,desired.item FROM (
+        SELECT 'source' kind,s.value key,d.id batch,json_extract(t.value,'$.itemKey') item
           FROM documents d,json_each(d.json,'$.targets') t,json_each(t.value,'$.sourceItemIds') s
           WHERE d.type='CleanupBatch' AND d.id={{id}} AND {{Active}}
         UNION SELECT 'source',s.value,d.id,json_extract(t.value,'$.itemKey')
@@ -31,9 +36,8 @@ internal static class CleanupOwnershipSchema
         UNION SELECT 'file',s.value,d.id,json_extract(t.value,'$.itemKey')
           FROM documents d,json_each(d.json,'$.targets') t,json_each(t.value,'$.assetKeys') s
           WHERE d.type='CleanupBatch' AND d.id={{id}} AND {{Active}}
-        UNION SELECT 'file',s.value,d.id,json_extract(t.value,'$.itemKey')
-          FROM documents d,json_each(d.json,'$.targets') t,json_each(t.value,'$.fileReferenceKeys') s
-          WHERE d.type='CleanupBatch' AND d.id={{id}} AND {{Active}};
+        ) desired WHERE NOT EXISTS(SELECT 1 FROM cleanup_plan_resources existing
+          WHERE existing.kind=desired.kind AND existing.key=desired.key AND existing.batch=desired.batch AND existing.item=desired.item);
         INSERT OR IGNORE INTO cleanup_plan_resources(kind,key,batch,item)
         SELECT DISTINCT 'file',f.reference,r.batch,r.item FROM cleanup_plan_resources r
           JOIN reporting_items i ON i.id=r.key
@@ -46,7 +50,7 @@ internal static class CleanupOwnershipSchema
     internal static string Sql => """
         CREATE TABLE IF NOT EXISTS cleanup_plan_scopes(
           batch TEXT NOT NULL,revision INTEGER NOT NULL,item TEXT NOT NULL,root TEXT NOT NULL,
-          season INTEGER,episode INTEGER,name TEXT NOT NULL,PRIMARY KEY(batch,item));
+          season INTEGER,episode INTEGER,name TEXT NOT NULL,libraries TEXT NOT NULL,fingerprint TEXT NOT NULL DEFAULT '',PRIMARY KEY(batch,item));
         CREATE INDEX IF NOT EXISTS cleanup_plan_scope_seek ON cleanup_plan_scopes(root,season,episode,batch,item);
         CREATE TABLE IF NOT EXISTS cleanup_plan_resources(
           kind TEXT NOT NULL,key TEXT NOT NULL,batch TEXT NOT NULL,item TEXT NOT NULL,

@@ -37,7 +37,7 @@ public sealed class CleanupWorkflowService(IReportingStore store, CleanupService
         {
             throw new ReportingException("Configure email in Settings before requesting a readiness email. The in-app ready queue is always available.");
         }
-        var preview = await cleanup.PreviewSelectionsAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct).ConfigureAwait(false);
+        var preview = await cleanup.PreviewCurrentPlanAsync(batch, ct).ConfigureAwait(false);
         if (batch.Targets.Any(target => !preview.Any(candidate => candidate.Eligible &&
             candidate.Metrics.Item.Key == target.ItemKey && candidate.Metrics.Item.Fingerprint == target.Fingerprint)))
         {

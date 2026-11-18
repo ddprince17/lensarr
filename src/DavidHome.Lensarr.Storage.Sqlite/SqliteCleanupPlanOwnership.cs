@@ -8,31 +8,39 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 /// <summary>Short indexed ownership checks and SQLite-writer-serialized draft claims.</summary>
 /// <param name="path">The application-owned SQLite database.</param>
-public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwnership
+/// <param name="clock">Authoritative current policy evaluation time.</param>
+public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock = null) : ICleanupPlanOwnership
 {
     internal const string ConflictsSql = """
         WITH selected AS MATERIALIZED(SELECT value FROM json_each($scopes)), matches AS (
           SELECT json_extract(s.value,'$.item') item,o.batch,o.name
           FROM selected s JOIN cleanup_plan_scopes o
             ON o.root IN (SELECT value FROM json_each(s.value,'$.roots'))
-          WHERE json_extract(s.value,'$.season') IS NULL OR o.season IS NULL
+          WHERE (o.libraries='[]' OR json_array_length(s.value,'$.libraries')=0 OR EXISTS(SELECT 1 FROM json_each(o.libraries) library
+            WHERE library.value IN (SELECT value FROM json_each(s.value,'$.libraries'))))
+            AND (json_extract(s.value,'$.season') IS NULL OR o.season IS NULL
             OR o.season=json_extract(s.value,'$.season') AND
-              (json_extract(s.value,'$.episode') IS NULL OR o.episode IS NULL OR o.episode=json_extract(s.value,'$.episode'))
+              (json_extract(s.value,'$.episode') IS NULL OR o.episode IS NULL OR o.episode=json_extract(s.value,'$.episode')))
           UNION
           SELECT json_extract(s.value,'$.item'),r.batch,o.name FROM selected s,json_each(s.value,'$.resources') resource
           JOIN cleanup_plan_resources r ON r.kind=json_extract(resource.value,'$.kind') AND r.key=json_extract(resource.value,'$.key')
           JOIN cleanup_plan_scopes o ON o.batch=r.batch AND o.item=r.item
+          UNION
+          SELECT json_extract(s.value,'$.item'),other.batch,o.name FROM selected s
+            JOIN cleanup_plan_resources owned ON owned.batch=$exclude AND owned.item=json_extract(s.value,'$.item')
+            JOIN cleanup_plan_resources other ON other.kind=owned.kind AND other.key=owned.key AND other.batch<>$exclude
+            JOIN cleanup_plan_scopes o ON o.batch=other.batch AND o.item=other.item
         ), counts AS(SELECT item,min(batch) batch,count(DISTINCT batch) count FROM matches WHERE $exclude IS NULL OR batch<>$exclude GROUP BY item)
         SELECT c.item,c.batch,min(m.name),c.count FROM counts c JOIN matches m ON m.item=c.item AND m.batch=c.batch
         GROUP BY c.item,c.batch,c.count ORDER BY c.item
         """;
 
     /// <inheritdoc />
-    public async Task<CleanupPlanConflict[]> CheckAsync(CatalogTitle[] scopes, CancellationToken ct, string? excludeBatchId = null)
+    public async Task<CleanupPlanConflict[]> CheckAsync(CatalogTitle[] scopes, CancellationToken ct, CleanupBatch? currentPlan = null)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
-        return await CheckAsync(connection, transaction, scopes, ct, excludeBatchId).ConfigureAwait(false);
+        return await CheckAsync(connection, transaction, scopes, ct, currentPlan).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -53,6 +61,12 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
                 : "Some selected scopes already belong to an active plan. Review the owning plans before creating a draft.", 409)
             { CleanupPlans = conflicts };
         }
+        var current = await ReportingCleanupReview.ReadAsync(connection, transaction, batch, (clock ?? TimeProvider.System).GetUtcNow(), ct).ConfigureAwait(false);
+        if (current.Length != scopes.Length || current.Any(candidate => !candidate.Eligible ||
+            !scopes.Any(scope => scope.Key == candidate.Metrics.Item.Key && scope.Fingerprint == candidate.Metrics.Item.Fingerprint)))
+        {
+            throw new ReportingException("The selected inventory or current safeguards changed. Refresh the preview; no draft was created.", 409);
+        }
         var audit = new AuditEntry { At = batch.CreatedAt, Actor = actor, Action = "batch.created", Detail = batch.Id };
         var changes = new ReportingChanges();
         foreach (var change in new[] { ModelJson.Change(batch), ModelJson.Change(audit) })
@@ -66,7 +80,7 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
     }
 
     /// <inheritdoc />
-    public async Task<CursorPage<CleanupPlanOwner>> OwnersAsync(string itemKey, ListingRequest request, CancellationToken ct)
+    public async Task<CursorPage<CleanupPlanOwner>> OwnersAsync(string itemKey, ListingRequest request, CancellationToken ct, string[]? libraryIds = null)
     {
         if (string.IsNullOrWhiteSpace(itemKey) || itemKey.Length > 300)
         {
@@ -80,8 +94,9 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
             throw new ReportingException("Existing plan ownership is still being indexed.", 409);
         }
         var revision = await ReportingTvCatalog.RevisionAsync(connection, transaction, ct).ConfigureAwait(false);
-        var cursor = ReportingTvCursor.Create(request, "cleanup-owners:" + itemKey, [new("batch")], revision);
-        await using var command = ReportingDb.Command(connection, transaction, "", ("$keys", JsonSerializer.Serialize(new[] { itemKey })));
+        var librariesJson = JsonSerializer.Serialize((libraryIds ?? []).Distinct().Order().ToArray());
+        var cursor = ReportingTvCursor.Create(request, "cleanup-owners:" + itemKey + ":" + librariesJson, [new("batch")], revision);
+        await using var command = ReportingDb.Command(connection, transaction, "", ("$keys", JsonSerializer.Serialize(new[] { itemKey })), ("$libraries", librariesJson));
         command.CommandText = ReportingCleanupOwnership.Matches + """
             , owners AS(SELECT m.batch,min(m.name) name,max(o.revision) revision FROM matches m
               JOIN cleanup_plan_scopes o ON o.batch=m.batch GROUP BY m.batch)
@@ -114,7 +129,7 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
         }
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
-        await using var metadata = ReportingDb.Command(connection, transaction, "SELECT after_id,high_id,ready FROM cleanup_plan_index WHERE id=1");
+        await using var metadata = ReportingDb.Command(connection, transaction, "SELECT after_id,high_id,ready FROM cleanup_plan_index WHERE id=1 AND version=1");
         string after;
         string high;
         await using (var reader = await metadata.ExecuteReaderAsync(ct).ConfigureAwait(false))
@@ -138,6 +153,11 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
             await ReportingDb.ExecuteAsync(connection, transaction, CleanupOwnershipSchema.Refresh("$id"), ct, ("$id", id)).ConfigureAwait(false);
         }
         var ready = ids.Length < limit;
+        if (ready)
+        {
+            // Activate the new safety rule once; old snapshots did not capture complete ownership evidence.
+            await ReportingDb.ExecuteAsync(connection, transaction, "UPDATE cleanup_review_evidence SET generation=generation+1 WHERE id=1", ct).ConfigureAwait(false);
+        }
         await ReportingDb.ExecuteAsync(connection, transaction,
             "UPDATE cleanup_plan_index SET after_id=$after,ready=$ready WHERE id=1", ct,
             ("$after", ids.LastOrDefault() ?? after), ("$ready", ready ? 1 : 0)).ConfigureAwait(false);
@@ -146,7 +166,7 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
         return ready;
     }
 
-    internal static async Task<CleanupPlanConflict[]> CheckAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle[] scopes, CancellationToken ct, string? excludeBatchId = null)
+    internal static async Task<CleanupPlanConflict[]> CheckAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle[] scopes, CancellationToken ct, CleanupBatch? currentPlan = null)
     {
         if (scopes.Length is < 1 or > 200)
         {
@@ -157,10 +177,14 @@ public sealed class SqliteCleanupPlanOwnership(string path) : ICleanupPlanOwners
         {
             return scopes.Select(scope => new CleanupPlanConflict(scope.Key, null, null, 0, false)).ToArray();
         }
+        var excludeBatchId = await ReportingCleanupOwnership.CurrentPlanAsync(connection, transaction, currentPlan, ct).ConfigureAwait(false);
         var rows = scopes.Select(scope => new
         {
-            item = scope.Key, roots = scope.Aliases.Select(CleanupScopes.ParentKey).Append(CleanupScopes.ParentKey(scope.Key)).Distinct(),
-            season = scope.SeasonNumber, episode = scope.EpisodeNumber,
+            item = scope.Key,
+            roots = scope.Aliases.Select(CleanupScopes.ParentKey).Append(CleanupScopes.ParentKey(scope.Key)).Distinct(),
+            season = scope.SeasonNumber,
+            episode = scope.EpisodeNumber,
+            libraries = scope.LibraryIds,
             resources = scope.Sources.Concat(scope.Leaves).Select(source => new { kind = "source", key = source.Id })
                 .Concat(scope.AssetKeys.Concat(scope.FileReferenceKeys).Select(key => new { kind = "file", key })).Distinct()
         });

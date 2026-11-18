@@ -9,28 +9,51 @@ internal static class ReportingCleanupOwnership
 {
     private const string ScopeMatch = """
         o.root IN (SELECT n.root UNION SELECT value FROM json_each(n.json,'$.aliases'))
+        AND (o.libraries='[]' OR EXISTS(SELECT 1 FROM json_each(o.libraries) library
+          WHERE library.value IN (SELECT parent.library FROM reporting_cleanup_inventory_sources parent
+            WHERE parent.root=n.root AND parent.kind IN ('movie','series')
+              AND ($libraries='[]' OR parent.library IN (SELECT value FROM json_each($libraries))))))
         AND (n.level=0 OR o.season IS NULL OR o.season=n.season AND
           (n.kind='season' OR o.episode IS NULL OR o.episode=n.episode))
         """;
     private const string MemberMatch = """
-        i.root=n.root AND (n.level=0 OR i.kind='episode' AND i.season=n.season AND (n.kind='season' OR i.episode=n.episode))
+        i.root=n.root AND ($libraries='[]' OR i.library IN (SELECT value FROM json_each($libraries))) AND (n.level=0 OR i.kind='episode' AND i.season=n.season AND (n.kind='season' OR i.episode=n.episode))
         """;
+
+    internal static async Task<string?> CurrentPlanAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch? currentPlan, CancellationToken ct)
+    {
+        if (currentPlan is null)
+        {
+            return null;
+        }
+        await using var own = ReportingDb.Command(connection, transaction, """
+            SELECT id FROM documents d WHERE type='CleanupBatch' AND id=$id AND json_extract(json,'$.revision')=$revision
+              AND json_extract(json,'$.status')=$status AND json_extract(json,'$.cancellationRequestedAt') IS NULL
+              AND json_array_length(json,'$.targets')=json_array_length($targets)
+              AND NOT EXISTS(SELECT 1 FROM json_each(d.json,'$.targets') frozen WHERE NOT EXISTS(
+                SELECT 1 FROM json_each($targets) captured WHERE json_extract(captured.value,'$.itemKey')=json_extract(frozen.value,'$.itemKey')
+                  AND json_extract(captured.value,'$.fingerprint')=json_extract(frozen.value,'$.fingerprint')))
+              AND NOT EXISTS(SELECT 1 FROM documents c WHERE c.type='CleanupCancellation' AND c.id=$id AND json_extract(c.json,'$.revision')=$revision)
+            """, ("$id", currentPlan.Id), ("$revision", currentPlan.Revision), ("$status", currentPlan.Status.ToString().ToLowerInvariant()),
+            ("$targets", JsonSerializer.Serialize(currentPlan.Targets.Select(target => new { target.ItemKey, target.Fingerprint }), ModelJson.Options)));
+        return await own.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
 
     internal static string Veto => $$"""
-        EXISTS(SELECT 1 FROM cleanup_plan_scopes o WHERE {{ScopeMatch}})
+        EXISTS(SELECT 1 FROM cleanup_plan_scopes o WHERE {{ScopeMatch}} AND ($ownershipBatch IS NULL OR o.batch<>$ownershipBatch))
         OR EXISTS(SELECT 1 FROM reporting_cleanup_inventory_sources i
-          JOIN cleanup_plan_resources r ON r.kind='source' AND r.key=i.id WHERE {{MemberMatch}})
+          JOIN cleanup_plan_resources r ON r.kind='source' AND r.key=i.id WHERE {{MemberMatch}} AND ($ownershipBatch IS NULL OR r.batch<>$ownershipBatch))
         OR EXISTS(SELECT 1 FROM reporting_cleanup_inventory_sources i
           JOIN reporting_cleanup_inventory_files f ON f.root=i.root AND f.source=i.id
-          JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference) WHERE {{MemberMatch}})
+          JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference) WHERE {{MemberMatch}} AND ($ownershipBatch IS NULL OR r.batch<>$ownershipBatch))
         """;
 
-    internal static Task PrepareAsync(SqliteConnection connection, SqliteTransaction transaction, CancellationToken ct) =>
+    internal static Task PrepareAsync(SqliteConnection connection, SqliteTransaction transaction, string librariesJson, string? ownershipBatch, CancellationToken ct) =>
         ReportingDb.ExecuteAsync(connection, transaction, $$"""
             UPDATE temp.prepared_cleanup_rows AS n SET safety_flags=safety_flags
               | CASE WHEN coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)=0 THEN 32 ELSE 0 END
               | CASE WHEN {{Veto}} THEN 16 ELSE 0 END;
-            """, ct);
+            """, ct, ("$libraries", librariesJson), ("$ownershipBatch", ownershipBatch));
 
     internal static string Matches => $$"""
         WITH selected AS MATERIALIZED(SELECT * FROM reporting_tv_discovery WHERE id IN (SELECT value FROM json_each($keys))),
@@ -49,7 +72,7 @@ internal static class ReportingCleanupOwnership
         """;
 
     internal static async Task<Dictionary<string, CleanupPlanConflict>> ReadAsync(SqliteConnection connection,
-        SqliteTransaction transaction, string[] keys, CancellationToken ct)
+        SqliteTransaction transaction, string[] keys, CancellationToken ct, string[]? libraryIds = null)
     {
         var result = new Dictionary<string, CleanupPlanConflict>(StringComparer.Ordinal);
         if (keys.Length == 0)
@@ -65,7 +88,7 @@ internal static class ReportingCleanupOwnership
             , counts AS(SELECT item,min(batch) batch,count(DISTINCT batch) count FROM matches GROUP BY item)
             SELECT c.item,c.batch,min(m.name),c.count FROM counts c JOIN matches m ON m.item=c.item AND m.batch=c.batch
             GROUP BY c.item,c.batch,c.count ORDER BY c.item
-            """, ("$keys", JsonSerializer.Serialize(keys)));
+            """, ("$keys", JsonSerializer.Serialize(keys)), ("$libraries", JsonSerializer.Serialize(libraryIds ?? [])));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {

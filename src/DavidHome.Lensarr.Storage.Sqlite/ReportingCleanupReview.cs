@@ -24,7 +24,7 @@ internal static class ReportingCleanupReview
             {
                 command.Parameters.AddWithValue("$selected", keys);
                 command.Parameters.AddWithValue("$libraries", JsonSerializer.Serialize(batch.Policy.LibraryIds));
-            }, ct).ConfigureAwait(false);
+            }, ct, currentPlan: batch).ConfigureAwait(false);
         var rows = new List<TvScopeRow>();
         await using (var command = ReportingDb.Command(connection, transaction,
             "SELECT * FROM reporting_tv_discovery WHERE id IN (SELECT value FROM json_each($keys))", ("$keys", keys)))
