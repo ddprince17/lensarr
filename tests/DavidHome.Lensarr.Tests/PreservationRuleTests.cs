@@ -176,7 +176,7 @@ public sealed class PreservationRuleTests
                 Files = [new("/movies/anime/movie.mkv", 1000)]
             });
         using var http = new HttpClient(new ResponseHandler(_ => throw new InvalidOperationException("AI must not be called")));
-        var controller = new PreservationController(fixture.Gate, fixture.Store, new(false), fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries)
+        var controller = new PreservationController(fixture.Gate, fixture.Store, new(false), fixture.Catalog, fixture.Cleanup, new OpenAiRuleInterpreter(http, new PlainSecrets()), fixture.Listings, fixture.Queries, new ProtectionRemovalService(fixture.Store, fixture.Gate, fixture.Clock))
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin"), new Claim(ClaimTypes.Role, "admin")], "test")) } }
         };

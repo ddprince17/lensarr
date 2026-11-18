@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Asp.Versioning;
+using DavidHome.Lensarr.AI.OpenAI;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Controllers;
 using DavidHome.Lensarr.Core;
@@ -74,6 +75,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
         builder.Services.AddSqliteReportingStorage(Data.DatabasePath);
         builder.Services.AddSingleton<IReportingStore>(Data.Store);
         builder.Services.AddLensarrCore();
+        builder.Services.AddOpenAiExceptionRules();
         builder.Services.AddSingleton(Data.NoticeChanges);
         builder.Services.AddSingleton(Data.Clock);
         builder.Services.AddSingleton(_ => new ReportingRuntime(false, ApplicationUrl: _configuredUrl ? BaseUrl.TrimEnd('/') : null, EmailItemLimit: _emailItemLimit));

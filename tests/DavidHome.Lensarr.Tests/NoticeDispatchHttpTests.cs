@@ -70,11 +70,21 @@ public sealed class NoticeDispatchHttpTests
             var readMs = timer.Elapsed.TotalMilliseconds;
             read.EnsureSuccessStatusCode();
             Assert.IsTrue(readMs < 1000, "Ordinary status reads must remain responsive during SMTP.");
+            await fixture.Data.Store.WriteAsync(new Protection { Id = "unrelated-preservation", Name = "Unrelated synthetic rule", ItemKey = "not-selected" });
+            var session = await fixture.Admin.GetFromJsonAsync<JsonElement>("api/v1/auth/session");
+            using var removal = new HttpRequestMessage(HttpMethod.Delete, "api/v1/exceptions/unrelated-preservation");
+            removal.Headers.Add("X-CSRF-TOKEN", session.GetProperty("csrf").GetString());
+            timer.Restart();
+            using var removed = await fixture.Admin.SendAsync(removal).WaitAsync(TimeSpan.FromSeconds(2));
+            var removalMs = timer.Elapsed.TotalMilliseconds;
+            removed.EnsureSuccessStatusCode();
+            Assert.IsTrue(removalMs < 1000, "Preservation removal must not await SMTP.");
+            Assert.IsNull(await fixture.Data.Store.ReadAsync<Protection>("unrelated-preservation"));
             Assert.AreEqual("accepted", (await fixture.Data.Store.ReadAsync<KeepRequest>(keepId))!.Status);
             Assert.IsFalse(release.Task.IsCompleted);
             Assert.AreEqual(1, fixture.Data.Sender.Calls);
             Assert.IsNull((await fixture.Data.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticesCompletedAt);
-            TestContext.WriteLine(JsonSerializer.Serialize(new { recipients = 101, queued = 100, excluded = 1, queuePreparationHttpMs = preparationMs, keepDecisionHttpMs = decisionMs, statusReadHttpMs = readMs, smtpReleased = false }));
+            TestContext.WriteLine(JsonSerializer.Serialize(new { recipients = 101, queued = 100, excluded = 1, queuePreparationHttpMs = preparationMs, keepDecisionHttpMs = decisionMs, statusReadHttpMs = readMs, preservationDeleteHttpMs = removalMs, smtpReleased = false }));
         }
         finally
         {
