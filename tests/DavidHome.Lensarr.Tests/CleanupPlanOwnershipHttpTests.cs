@@ -48,6 +48,33 @@ public sealed class CleanupPlanOwnershipHttpTests
     }
 
     [TestMethod]
+    public async Task AdminDiscoveryProjectsFlattenedOwnershipAndPublicBrowsingDoesNotExposeIt()
+    {
+        await using var app = new PublicNoticeWebFixture();
+        await app.StartAsync();
+        var scopes = await CleanupPlanOwnershipTests.ScopesAsync(app.Data);
+        await app.Data.Store.WriteAsync(CleanupPlanOwnershipTests.Batch("first", scopes));
+        await app.Data.Store.WriteAsync(CleanupPlanOwnershipTests.Batch("second", scopes));
+        const string route = "api/v1/tv/discover/preview?view=movies&showBlocked=true&pageSize=25";
+        using var response = await app.PostAsync(route, new CleanupPolicy { IncludeNeverPlayed = true });
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var row = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray().Single();
+        var prepared = row.GetProperty("preparedSelection");
+        Assert.IsFalse(prepared.TryGetProperty("candidate", out _));
+        Assert.IsFalse(prepared.GetProperty("eligible").GetBoolean());
+        Assert.AreEqual(2, prepared.GetProperty("activePlan").GetProperty("ownerCount").GetInt32());
+        Assert.AreEqual("first", prepared.GetProperty("activePlan").GetProperty("owningPlanId").GetString());
+        using var anonymous = app.PublicClient();
+        using var denied = await anonymous.PostAsJsonAsync(route, new CleanupPolicy());
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var ordinary = await app.Admin.GetAsync("api/v1/tv/discover?view=movies&pageSize=25");
+        Assert.AreEqual(HttpStatusCode.OK, ordinary.StatusCode);
+        var browse = await ordinary.Content.ReadAsStringAsync();
+        Assert.IsFalse(browse.Contains("owningPlanId", StringComparison.Ordinal));
+        Assert.IsFalse(browse.Contains("activePlan", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task NotReadyIndexShowsTruthfulBlockedCandidatesAndShortCreationConflict()
     {
         await using var app = new PublicNoticeWebFixture();
