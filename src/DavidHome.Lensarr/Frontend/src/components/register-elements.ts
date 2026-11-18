@@ -15,7 +15,6 @@ import './ai-settings-panel';
 import './ai-model-picker';
 import './audit-log-panel';
 import './connections-panel';
-import './keep-requests-table';
 import './lens-dialog';
 import './lens-poster';
 import './lens-avatar';
