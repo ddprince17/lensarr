@@ -77,7 +77,39 @@ test('Keep answer sends current versions once and updates only its committed row
   assert.equal(controller.state.keepRequests[1], other);
   assert.equal(controller.keepListing.state.page, 4);
   assert.equal(controller.state.keepDecisions.keep.saving, false);
-  assert.match(controller.state.keepDecisions.keep.feedback, /Saved/);
+  assert.equal(
+    controller.state.keepDecisions.keep.feedback,
+    'Saved. This exact scope is preserved.',
+  );
+});
+
+test('Declining a keep request reports the saved outcome without claiming an active rule match', async (context) => {
+  const controller = new ReportsController(
+    { admin: true, addController() {}, requestUpdate() {} },
+    {},
+  );
+  const row = {
+    id: 'keep',
+    batchId: 'plan',
+    itemKey: 'movie',
+    status: 'pending',
+    decisionVersion: 0,
+    planRevision: 3,
+    canDecide: true,
+  };
+  controller.state.keepRequests = [row];
+  controller.keepListing.state.items = [row];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/v1/keep-requests/keep/decision');
+    assert.equal(JSON.parse(options.body).decision, 'declined');
+    return Response.json({ ...row, status: 'declined', decisionVersion: 1 });
+  });
+
+  assert.equal(await controller.decideKeep('keep', 'declined', 'Use the separate rule'), true);
+  assert.equal(
+    controller.state.keepDecisions.keep.feedback,
+    'Saved. Keep request declined. Separate preservation rules are unchanged.',
+  );
 });
 
 test('Keep correction conflict retains the displayed answer and sends the explicit reason and displayed versions', async (context) => {
