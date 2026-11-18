@@ -158,26 +158,126 @@ public sealed class SqliteKeepRequestStore(string path, TimeProvider clock, Noti
         {
             throw new ReportingException("This request needs manual history review before another answer version can be recorded.", 409);
         }
+        if (command.Decision == "accepted" && await ReadAsync<Protection>(connection, transaction,
+            RuleId(keep), ct).ConfigureAwait(false) is not null)
+        {
+            throw new ReportingException("An independent preservation rule already uses this decision key. Review preservation rules before changing this answer.", 409);
+        }
+        var pending = new List<(StoredChange Change, string? Before)>();
+        var (next, nextRule) = PrepareDecision(keep, batch, target, owned, command, clock.GetUtcNow(), pending);
+        await ApplyAsync(connection, transaction, pending, ct).ConfigureAwait(false);
+        blocker = KeepDecisionRules.Blocker(keep, batch, owned, clock.GetUtcNow());
+        if (blocker is not null)
+        {
+            throw new ReportingException(KeepDecisionRules.Message(blocker), 409);
+        }
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        changes?.Committed([nameof(KeepRequest), nameof(Protection)]);
+        return KeepDecisionRules.Row(next, batch, person, nextRule, clock.GetUtcNow(), true);
+    }
+
+    /// <inheritdoc />
+    public async Task<KeepBulkDecisionResult> DecideBulkAsync(KeepDecisionSelection[] items,
+        IReadOnlyDictionary<string, string> resolvedPlans, string decision, string actor, CancellationToken ct)
+    {
+        var selected = KeepBulkDecisionRules.Normalize(decision, items);
+        var ids = selected.Select(item => item.Id).ToArray();
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        var keeps = await ReadManyAsync<KeepRequest>(connection, transaction, ids, ct).ConfigureAwait(false);
+        if (keeps.Length != selected.Length || keeps.Any(keep => !resolvedPlans.TryGetValue(keep.Id, out var plan) || plan != keep.BatchId))
+        {
+            throw KeepBulkDecisionRules.Conflict("selectionUnavailable", ids, "The selected requests are unavailable. Refresh and review the selection.");
+        }
+        var expectations = selected.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var plans = await ReadManyAsync<CleanupBatch>(connection, transaction, keeps.Select(keep => keep.BatchId), ct).ConfigureAwait(false);
+        var cancellations = (await ReadManyAsync<CleanupCancellation>(connection, transaction,
+            plans.Select(plan => plan.Id), ct).ConfigureAwait(false)).ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var batches = plans.Select(plan => cancellations.TryGetValue(plan.Id, out var cancellation) && cancellation.Revision == plan.Revision
+            ? plan with { CancellationRequestedAt = cancellation.RequestedAt } : plan).ToDictionary(plan => plan.Id, StringComparer.Ordinal);
+        foreach (var keep in keeps)
+        {
+            var expected = expectations[keep.Id];
+            if (!batches.TryGetValue(keep.BatchId, out var batch) || batch.Revision != expected.ExpectedPlanRevision ||
+                keep.DecisionVersion != expected.ExpectedVersion || keep.Status != expected.ExpectedStatus)
+            {
+                throw KeepBulkDecisionRules.Conflict("selectionChanged", [keep.Id], "A selected request or plan changed. Refresh and review the selection.");
+            }
+            var blocker = KeepDecisionRules.Blocker(keep, batch, null, clock.GetUtcNow());
+            if (blocker is not null)
+            {
+                throw KeepBulkDecisionRules.Conflict(blocker, [keep.Id], KeepDecisionRules.Message(blocker));
+            }
+        }
+        var targets = keeps.Select(keep => batches[keep.BatchId].Targets.Single(target => target.ItemKey == keep.ItemKey)).ToArray();
+        var inventory = await ReportingReports.InventoryAsync(connection, transaction,
+            new CleanupBatch { Targets = [.. targets] }, ct, true).ConfigureAwait(false);
+        foreach (var keep in keeps)
+        {
+            var batch = batches[keep.BatchId];
+            if (!NoticeRecipientReviewProof.Matches(batch with { Targets = [batch.Targets.Single(target => target.ItemKey == keep.ItemKey)] }, inventory))
+            {
+                throw KeepBulkDecisionRules.Conflict("scopeChanged", [keep.Id], "The frozen selection changed. Review the plan before deciding this request.");
+            }
+        }
+        var people = (await ReadManyAsync<Person>(connection, transaction, keeps.Select(keep => keep.PersonId), ct).ConfigureAwait(false))
+            .ToDictionary(person => person.Id, StringComparer.Ordinal);
+        if (decision == "accepted")
+        {
+            var collisions = await ReadManyAsync<Protection>(connection, transaction, keeps.Select(RuleId), ct).ConfigureAwait(false);
+            if (collisions.Length > 0)
+            {
+                var collisionIds = collisions.Select(rule => rule.Id).ToHashSet(StringComparer.Ordinal);
+                throw KeepBulkDecisionRules.Conflict("protectionChanged", keeps.Where(keep => collisionIds.Contains(RuleId(keep))).Select(keep => keep.Id),
+                    "An independent preservation rule uses a decision key. Review preservation rules before deciding.");
+            }
+        }
+        var pending = new List<(StoredChange Change, string? Before)>();
+        var rows = new List<KeepRequestRow>();
+        foreach (var keep in keeps.OrderBy(keep => keep.Id, StringComparer.Ordinal))
+        {
+            var batch = batches[keep.BatchId];
+            var expected = expectations[keep.Id];
+            var command = new KeepDecisionCommand(decision, expected.ExpectedVersion, expected.ExpectedPlanRevision, null, actor);
+            var (next, rule) = PrepareDecision(keep, batch, batch.Targets.Single(target => target.ItemKey == keep.ItemKey), null, command, clock.GetUtcNow(), pending);
+            people.TryGetValue(keep.PersonId, out var person);
+            rows.Add(KeepDecisionRules.Row(next, batch, person, rule, clock.GetUtcNow(), true));
+        }
+        await ApplyAsync(connection, transaction, pending, ct, expectations).ConfigureAwait(false);
+        foreach (var keep in keeps)
+        {
+            var blocker = KeepDecisionRules.Blocker(keep, batches[keep.BatchId], null, clock.GetUtcNow());
+            if (blocker is not null)
+            {
+                throw KeepBulkDecisionRules.Conflict(blocker, [keep.Id], KeepDecisionRules.Message(blocker));
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        changes?.Committed([nameof(KeepRequest), nameof(Protection)]);
+        return new([.. rows], selected.Length, selected.Length, 0, decision);
+    }
+
+    private static (KeepRequest Next, Protection? Rule) PrepareDecision(KeepRequest keep, CleanupBatch batch,
+        CleanupTarget target, Protection? owned, KeepDecisionCommand command, DateTimeOffset now,
+        List<(StoredChange Change, string? Before)> pending)
+    {
         var next = keep with
         {
             Status = command.Decision,
             DecisionVersion = keep.DecisionVersion + 1,
             DecisionPlanRevision = batch.Revision,
-            DecidedAt = clock.GetUtcNow(),
+            DecidedAt = now,
             DecidedBy = command.Actor,
             DecisionReason = command.Reason,
             TargetFingerprint = keep.TargetFingerprint ?? KeepDecisionRules.TargetFingerprint(target)
         };
-        var pending = new List<(StoredChange Change, string? Before)>();
         string? removedRule = null;
         Protection? nextRule = null;
         if (command.Decision == "accepted")
         {
             var ruleId = Identity.For("keep-decision", keep.Id, next.DecisionVersion.ToString(CultureInfo.InvariantCulture));
-            if (await ReadAsync<Protection>(connection, transaction, ruleId, ct).ConfigureAwait(false) is not null)
-            {
-                throw new ReportingException("An independent preservation rule already uses this decision key. Review preservation rules before changing this answer.", 409);
-            }
             nextRule = new Protection { Id = ruleId, KeepRequestId = keep.Id, ItemKey = keep.ItemKey, Name = "Accepted keep request", CreatedBy = command.Actor };
             next.DecisionProtectionId = ruleId;
             next.DecisionProtectionFingerprint = KeepDecisionRules.ProtectionFingerprint(nextRule);
@@ -216,16 +316,7 @@ public sealed class SqliteKeepRequestStore(string path, TimeProvider clock, Noti
                 RemovedProtectionId = removedRule
             }, ModelJson.Options)
         }), null));
-        await ApplyAsync(connection, transaction, pending, ct).ConfigureAwait(false);
-        blocker = KeepDecisionRules.Blocker(keep, batch, owned, clock.GetUtcNow());
-        if (blocker is not null)
-        {
-            throw new ReportingException(KeepDecisionRules.Message(blocker), 409);
-        }
-        ct.ThrowIfCancellationRequested();
-        transaction.Commit();
-        changes?.Committed([nameof(KeepRequest), nameof(Protection)]);
-        return KeepDecisionRules.Row(next, batch, person, nextRule, clock.GetUtcNow(), true);
+        return (next, nextRule);
     }
 
     /// <inheritdoc />
@@ -248,13 +339,32 @@ public sealed class SqliteKeepRequestStore(string path, TimeProvider clock, Noti
         }
     }
 
-    private static async Task ApplyAsync(SqliteConnection connection, SqliteTransaction transaction, List<(StoredChange Change, string? Before)> pending, CancellationToken ct)
+    private static async Task ApplyAsync(SqliteConnection connection, SqliteTransaction transaction, List<(StoredChange Change, string? Before)> pending, CancellationToken ct,
+        IReadOnlyDictionary<string, KeepDecisionSelection>? expectations = null)
     {
         var projection = new ReportingChanges();
         foreach (var item in pending)
         {
             projection.Add(item.Change, item.Before);
-            await SqliteReportingStore.WriteDocumentAsync(connection, transaction, item.Change, ct).ConfigureAwait(false);
+            if (item.Change.Type == nameof(KeepRequest) && expectations is not null)
+            {
+                var expected = expectations[item.Change.Id];
+                await using var command = ReportingDb.Command(connection, transaction,
+                    "UPDATE documents SET json=$json,updated_at=$at WHERE type='KeepRequest' AND id=$id " +
+                    "AND json_extract(json,'$.decisionVersion')=$version AND json_extract(json,'$.status')=$status " +
+                    "AND json_extract(json,'$.batchId')=$batch",
+                    ("$json", item.Change.Json), ("$at", DateTimeOffset.UtcNow.ToString("O")), ("$id", item.Change.Id),
+                    ("$version", expected.ExpectedVersion), ("$status", expected.ExpectedStatus),
+                    ("$batch", JsonSerializer.Deserialize<KeepRequest>(item.Before!, ModelJson.Options)!.BatchId));
+                if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                {
+                    throw KeepBulkDecisionRules.Conflict("selectionChanged", [item.Change.Id], "A selected request changed. Refresh and review the selection.");
+                }
+            }
+            else
+            {
+                await SqliteReportingStore.WriteDocumentAsync(connection, transaction, item.Change, ct).ConfigureAwait(false);
+            }
         }
         await new ReportingProjection(connection, transaction).ApplyAsync(projection, ct).ConfigureAwait(false);
     }
@@ -262,6 +372,15 @@ public sealed class SqliteKeepRequestStore(string path, TimeProvider clock, Noti
     private static async Task<T?> ReadAsync<T>(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct) where T : Entity =>
         (await ReportingDb.ReadAsync<T>(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id", ct,
             ("$type", typeof(T).Name), ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
+
+    private static Task<T[]> ReadManyAsync<T>(SqliteConnection connection, SqliteTransaction transaction,
+        IEnumerable<string> ids, CancellationToken ct) where T : Entity =>
+        ReportingDb.ReadAsync<T>(connection, transaction,
+            "SELECT json FROM documents WHERE type=$type AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$type", typeof(T).Name), ("$ids", JsonSerializer.Serialize(ids.Distinct(StringComparer.Ordinal))));
+
+    private static string RuleId(KeepRequest keep) => Identity.For("keep-decision", keep.Id,
+        (keep.DecisionVersion + 1).ToString(CultureInfo.InvariantCulture));
 
     private static string Status(KeepRequest keep) => keep.Status is "pending" or "accepted" or "declined" ? keep.Status : "reviewRequired";
     private static ReportingException Invalid() => new("This keep-request selection is invalid, unavailable or has expired. Reopen the original notice email and review the selection.", 404);

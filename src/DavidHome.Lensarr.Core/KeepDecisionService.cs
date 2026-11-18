@@ -27,4 +27,40 @@ public sealed class KeepDecisionService(IReportingStore store, IKeepRequestStore
         using var claim = await coordinator.EnterAsync(keep.BatchId, ct).ConfigureAwait(false);
         return await requests.DecideAsync(id, keep.BatchId, command, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Coordinates one atomic pending selection with the same account-then-plan ordering as individual answers.</summary>
+    /// <param name="items">Explicit displayed rows and expectations.</param>
+    /// <param name="decision">The shared accepted or declined answer.</param>
+    /// <param name="actor">The authenticated administrator identity.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>The committed selected rows without any workspace reload.</returns>
+    public async Task<KeepBulkDecisionResult> DecideBulkAsync(KeepDecisionSelection[] items, string decision, string actor, CancellationToken ct)
+    {
+        var selected = KeepBulkDecisionRules.Normalize(decision, items);
+        using var lease = await gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        var current = await store.ReadManyAsync<KeepRequest>(selected.Select(item => item.Id).ToArray(), ct).ConfigureAwait(false);
+        if (current.Length != selected.Length)
+        {
+            throw KeepBulkDecisionRules.Conflict("selectionUnavailable", selected.Select(item => item.Id),
+                "The selected requests are unavailable. Refresh the selected rows and review them before deciding.");
+        }
+        var resolved = current.ToDictionary(item => item.Id, item => item.BatchId, StringComparer.Ordinal);
+        var claims = new List<IDisposable>();
+        try
+        {
+            foreach (var plan in resolved.Values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                claims.Add(await coordinator.EnterAsync(plan, ct).ConfigureAwait(false));
+            }
+            return await requests.DecideBulkAsync(selected, resolved, decision, actor, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            for (var index = claims.Count - 1; index >= 0; index--)
+            {
+                claims[index].Dispose();
+            }
+        }
+    }
+
 }

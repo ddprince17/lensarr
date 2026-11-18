@@ -43,6 +43,15 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger, IEx
                 }
             }, cancellationToken);
         }
+        else if (exception is ReportingException { KeepDecision: { } selection })
+        {
+            await httpContext.Response.WriteAsJsonAsync(new
+            {
+                error = message,
+                traceId = httpContext.TraceIdentifier,
+                keepDecision = new { reason = selection.Reason, affectedIds = selection.AffectedIds }
+            }, cancellationToken);
+        }
         else
         {
             await httpContext.Response.WriteAsJsonAsync(new { error = message, traceId = httpContext.TraceIdentifier }, cancellationToken);

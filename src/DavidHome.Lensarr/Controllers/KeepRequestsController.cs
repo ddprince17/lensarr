@@ -95,4 +95,17 @@ public sealed class KeepRequestsController(
         return Ok(await decisions.DecideAsync(id,
             new(input.Decision, input.ExpectedVersion, input.ExpectedPlanRevision, input.Reason, Actor), ct));
     }
+
+    /// <summary>Atomically answers only the explicitly selected current pending requests.</summary>
+    /// <param name="input">Bounded displayed keys and optimistic expectations.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Only authoritative committed selected rows, or a safe conflict with no partial writes.</returns>
+    [HttpPost("decisions/bulk")]
+    [RequestSizeLimit(65536)]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> DecideBulkAsync([FromBody] KeepBulkDecisionInput input, CancellationToken ct)
+    {
+        return Ok(await decisions.DecideBulkAsync(input.Items, input.Decision, Actor, ct));
+    }
+
 }

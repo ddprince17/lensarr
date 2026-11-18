@@ -23,6 +23,16 @@ public interface IKeepRequestStore
     /// <returns>The committed current row; stale or unsafe changes fail without partial writes.</returns>
     Task<KeepRequestRow> DecideAsync(string id, string batchId, KeepDecisionCommand command, CancellationToken ct);
 
+    /// <summary>Atomically answers a bounded pending selection after rechecking every canonical expectation and scope.</summary>
+    /// <param name="items">The complete explicit selection.</param>
+    /// <param name="resolvedPlans">Server-resolved request-to-plan bindings whose coordinators are held.</param>
+    /// <param name="decision">The shared accepted or declined answer.</param>
+    /// <param name="actor">Authenticated administrator identity, never from JSON.</param>
+    /// <param name="ct">Caller cancellation.</param>
+    /// <returns>Only selected committed rows; any stale or ineligible item rejects the complete transaction.</returns>
+    Task<KeepBulkDecisionResult> DecideBulkAsync(KeepDecisionSelection[] items, IReadOnlyDictionary<string, string> resolvedPlans,
+        string decision, string actor, CancellationToken ct);
+
     /// <summary>Reads one keyset page with batched name, frozen-title and decision-eligibility metadata.</summary>
     /// <param name="request">The bounded listing request.</param>
     /// <param name="personId">The authenticated viewer's person, or null only for administrators.</param>
