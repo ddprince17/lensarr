@@ -11,4 +11,10 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="People">Captured people and current canonical aliases.</param>
 /// <param name="Requests">Only relevant captured-account requests for these targets.</param>
 public sealed record NoticeQueueCapture(CleanupBatch Batch, AppSettings Settings, ReportDelivery[] Deliveries,
-    Connection[] Connections, SourceItem[] Sources, CatalogTitle[] Titles, ExternalUser[] Accounts, Person[] People, MediaRequest[] Requests);
+    Connection[] Connections, SourceItem[] Sources, CatalogTitle[] Titles, ExternalUser[] Accounts, Person[] People, MediaRequest[] Requests)
+{
+    /// <summary>Only approvals belonging to this exact captured plan and revision.</summary>
+    public NoticeRecipientAcknowledgement[] Acknowledgements { get; init; } = [];
+    /// <summary>Durably revoked approvals, even if older profile fields were restored.</summary>
+    public string[] RevokedAcknowledgementIds { get; init; } = [];
+}

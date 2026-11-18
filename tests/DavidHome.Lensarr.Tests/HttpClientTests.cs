@@ -311,6 +311,7 @@ public sealed class HttpClientTests
         services.AddLogging();
         services.AddSingleton<IReportingStore>(fixture.Store);
         services.AddSingleton<IReportingQueries>(fixture.Queries);
+        services.AddSingleton<INoticeRecipientResolutions>(new SqliteNoticeRecipientResolutions(fixture.DatabasePath, fixture.Clock));
         services.AddSingleton<INoticeOutbox>(new SqliteNoticeOutbox(fixture.DatabasePath));
         services.AddSingleton<IReadinessOutbox>(new SqliteReadinessOutbox(fixture.DatabasePath));
         services.AddSingleton<IKeepRequestStore>(fixture.KeepRequests);

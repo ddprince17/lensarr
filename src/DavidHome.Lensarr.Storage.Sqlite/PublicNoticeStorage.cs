@@ -103,6 +103,27 @@ internal static class PublicNoticeStorage
             await ReportingDb.ExecuteAsync(connection, transaction,
                 "UPDATE public_notice_grants SET revoked=1 WHERE person=$id AND revoked=0 AND preferences<>$preferences",
                 ct, ("$id", change.Id), ("$preferences", preferences)).ConfigureAwait(false);
+            var person = change.Json is null ? null : JsonSerializer.Deserialize<Person>(change.Json, ModelJson.Options);
+            var acknowledgements = await ReportingDb.ReadAsync<NoticeRecipientAcknowledgement>(connection, transaction,
+                """
+                SELECT a.json FROM documents a WHERE a.type='NoticeRecipientAcknowledgement' AND json_extract(a.json,'$.personId')=$id
+                    AND NOT EXISTS(SELECT 1 FROM documents r WHERE r.type='NoticeRecipientAcknowledgementRevocation' AND r.id=a.id)
+                    AND ($person IS NULL OR json_extract(a.json,'$.preferenceFingerprint')<>$preferences OR
+                        json_extract(a.json,'$.privacyEpoch') IS NOT json_extract($person,'$.libraryAccessInvalidatedAt') OR
+                        json_extract(a.json,'$.identityEpoch') IS NOT json_extract($person,'$.systemIdentityInvalidatedAt'))
+                """, ct, ("$id", change.Id), ("$person", change.Json), ("$preferences", preferences)).ConfigureAwait(false);
+            foreach (var acknowledgement in acknowledgements)
+            {
+                if (person is null || acknowledgement.PrivacyEpoch != person.LibraryAccessInvalidatedAt ||
+                    acknowledgement.IdentityEpoch != person.SystemIdentityInvalidatedAt ||
+                    !NoticeTokens.Equal(acknowledgement.PreferenceFingerprint, preferences))
+                {
+                    var revoked = new NoticeRecipientAcknowledgementRevocation { Id = acknowledgement.Id, At = DateTimeOffset.UtcNow };
+                    await ReportingDb.ExecuteAsync(connection, transaction,
+                        "INSERT INTO documents(type,id,json,updated_at) VALUES('NoticeRecipientAcknowledgementRevocation',$id,$json,$at) ON CONFLICT(type,id) DO NOTHING", ct,
+                        ("$id", revoked.Id), ("$json", ModelJson.Change(revoked).Json), ("$at", revoked.At.ToString("O"))).ConfigureAwait(false);
+                }
+            }
         }
     }
 }

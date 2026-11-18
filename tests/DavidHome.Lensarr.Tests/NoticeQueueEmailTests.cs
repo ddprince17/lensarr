@@ -95,7 +95,7 @@ public sealed class NoticeQueueEmailTests
     [DataTestMethod]
     [DataRow("different@example.test", "emailMismatch")]
     [DataRow("CASE.USER@EXAMPLE.TEST", "preferencesChanged")]
-    public async Task CurrentMailboxOrRawPrivacyChangeDuringRenderingStillRejectsAllPreparedState(string changedEmail, string reason)
+    public async Task CurrentMailboxOrRawPrivacyChangeDuringRenderingHoldsOnlyThatRecipientWithoutOrphanCapabilities(string changedEmail, string reason)
     {
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
@@ -119,16 +119,24 @@ public sealed class NoticeQueueEmailTests
             }
         };
         await using var process = new NoticeQueueProcess(fixture, renderer);
-        var failure = await Assert.ThrowsExceptionAsync<ReportingException>(() => process.Reports.QueueAsync(batch.Id, "admin", default));
-        Assert.AreEqual(409, failure.StatusCode);
-        StringAssert.Contains(failure.Message, reason);
-        StringAssert.Contains(failure.Message, "first");
-        Assert.IsFalse(failure.Message.Contains(changedEmail, StringComparison.Ordinal));
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action is "reports.queued" or "notice.recipient.excluded"));
-        Assert.IsTrue(originalPlan == ModelJson.Change((await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!).Json);
+        var result = await process.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(28, result.Queued);
+        Assert.AreEqual(1, result.ExcludedMissingEmail);
+        Assert.AreEqual(1, result.HeldReview);
+        var held = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(delivery => delivery.PersonId == "first");
+        Assert.AreEqual(DeliveryStatus.ReviewRequired, held.Status);
+        Assert.AreEqual(reason, held.PreparationReason);
+        Assert.IsFalse(held.Error!.Contains(changedEmail, StringComparison.Ordinal));
+        Assert.AreEqual(0, held.SmtpAttemptCount);
+        Assert.IsNull(held.PublicNoticeGrantId);
+        Assert.AreEqual("", held.NoticeContentCiphertext);
+        Assert.AreEqual(30, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+        Assert.AreEqual(28, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.IsFalse((await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Any(grant => grant.PersonId == "first"));
+        Assert.AreEqual(56, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
+        Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<AuditEntry>()).Count(entry => entry.Action == "reports.queued"));
+        var currentPlan = (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!;
+        Assert.IsTrue(originalPlan == ModelJson.Change(currentPlan with { NoticeExclusions = batch.NoticeExclusions }).Json);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 

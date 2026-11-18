@@ -229,19 +229,27 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             capture = await _queries.CaptureNoticeQueueAsync(id, ct).ConfigureAwait(false);
         }
         var batch = capture.Batch;
-        if (batch.Status != BatchStatus.Notices)
+        if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null)
         {
-            throw new ReportingException("Prepare this plan’s notices before sending them. This does not authorize deletion.", 409);
+            throw NoticePreparationErrors.Create("Prepare this plan’s notices before sending them. This does not authorize deletion.",
+                new(NoticePreparationKind.PreparationConflict, NoticePreparationReason.PlanChanged, null, NoticePreparationAction.RefreshPlan));
         }
-        if (batch.NoticeRecipientIds.Length == 0)
+        if (batch.NoticeRecipientIds.Length == 0 || batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal).Count() != batch.NoticeRecipientIds.Length)
         {
-            throw new ReportingException("No recipients were captured. Review the notice plan before sending.", 409);
+            throw NoticePreparationErrors.Create("The captured recipient list is empty or ambiguous. Review the notice plan before sending.",
+                new(NoticePreparationKind.PreparationConflict, NoticePreparationReason.PlanChanged, null, NoticePreparationAction.OpenCleanup));
         }
         var settings = capture.Settings;
         var snapshot = new LibrarySnapshot(capture.Connections, capture.Sources, capture.Titles, capture.Accounts, capture.People, [], [], capture.Requests, [], []);
         var reports = BuildPreviews(batch, snapshot);
         var recipientEvidence = NoticeRecipientSafety.Classify(snapshot.Connections, snapshot.Users, snapshot.People);
         var people = recipientEvidence.People;
+        var impacts = SharedImpacts(batch, snapshot);
+        var requirements = batch.Targets.Select(target => target.LibraryIds.Concat(impacts.GetValueOrDefault(target.ItemKey) ?? []).Distinct(StringComparer.Ordinal).ToArray()).ToArray();
+        var acknowledgementByPerson = capture.Acknowledgements.ToDictionary(approval => approval.PersonId, StringComparer.Ordinal);
+        var revokedAcknowledgements = capture.RevokedAcknowledgementIds.ToHashSet(StringComparer.Ordinal);
+        var scopeHash = NoticeRecipientAcknowledgementBinding.Scope(batch, requirements);
+        var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
         var expectedDeliveries = capture.Deliveries;
         var previousByPerson = expectedDeliveries.ToLookup(delivery => delivery.PersonId);
         var ledger = batch.NoticeExclusions.ToList();
@@ -255,7 +263,40 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             var deliveryId = Identity.For(batch.Id, batch.Revision.ToString(), recipient);
             var previous = previousByPerson[recipient].ToArray();
+            people.TryGetValue(recipient, out var currentPerson);
+            var disposition = NoticeRecipientDisposition.Classify(batch, recipient, currentPerson,
+                recipientEvidence.ProvenSystemPeople.Contains(recipient), false, previous.SingleOrDefault(), requirements, clock.GetUtcNow(),
+                acknowledgementByPerson.GetValueOrDefault(recipient),
+                revokedAcknowledgements.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, recipient)), scopeHash, selectionHash);
+            if (previous.Length == 1 && previous[0].Status == DeliveryStatus.ReviewRequired && !disposition.ReviewAcknowledged)
+            {
+                var heldStatus = disposition.Reason == "eligible"
+                    ? disposition with { RequiresReview = true, Reason = previous[0].PreparationReason ?? "accessChanged" }
+                    : disposition;
+                changes.Add(ModelJson.Change(NoticePreparationHolds.Create(batch, recipient, heldStatus, clock.GetUtcNow(), previous[0])));
+                continue;
+            }
+            if (previous.Length == 0 && disposition.Disposition is "heldReview" or "heldBlocked")
+            {
+                changes.Add(ModelJson.Change(NoticePreparationHolds.Create(batch, recipient, disposition, clock.GetUtcNow())));
+                continue;
+            }
+            if (previous.Length == 1 && previous[0].Status == DeliveryStatus.Excluded &&
+                previous[0].ExclusionReason == NoticeExclusionReason.AdministratorDecision &&
+                batch.NoticeExclusions.Any(entry => entry.PersonId == recipient && entry.Reason == NoticeExclusionReason.AdministratorDecision))
+            {
+                continue;
+            }
             var reason = NoticeRecipientSafety.ExclusionReason(recipient, recipientEvidence);
+            if (previous.Length > 0 && previous[0].Status != DeliveryStatus.ReviewRequired &&
+                reason != NoticeExclusionReason.SystemIdentity &&
+                (currentPerson is null || currentPerson.MergedIntoId is not null || !currentPerson.ReportEnabled ||
+                    NoticeRecipientSafety.RequiresReview(batch, recipient, recipientEvidence) ||
+                    NoticeRecipientSafety.TemporarilyUnavailable(recipient, recipientEvidence, clock.GetUtcNow(), batch)))
+            {
+                alreadyPrepared++;
+                continue;
+            }
             if (reason != NoticeExclusionReason.None)
             {
                 if (reason == NoticeExclusionReason.MissingEmail && NoticeRecipientSafety.RequiresReview(batch with { NoticeExclusions = [] }, recipient, recipientEvidence))
@@ -323,14 +364,15 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             {
                 throw new ReportingException("Every human recipient needs a usable email and verified selected library access.", 409);
             }
-            if (previous.Length > 0)
+            if (previous.Length > 0 && (previous[0].Status != DeliveryStatus.ReviewRequired || !disposition.ReviewAcknowledged))
             {
                 alreadyPrepared++;
                 continue;
             }
             if (string.IsNullOrWhiteSpace(settings.Smtp.Host))
             {
-                throw new ReportingException("Configure SMTP before sending notices. HTML and CSV exports are also available.");
+                throw NoticePreparationErrors.Create("Configure SMTP before sending notices. HTML and CSV exports are also available.",
+                    new(NoticePreparationKind.PreparationConflict, NoticePreparationReason.SmtpNotConfigured, null, NoticePreparationAction.OpenSettings), statusCode: 400);
             }
             var applicationUrl = _runtime.ResolveApplicationUrl(settings.ApplicationUrl);
             if (string.IsNullOrWhiteSpace(applicationUrl))
@@ -340,8 +382,17 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             PublicNoticeIssue? issue = null;
             if (report.Requested.Length + report.Other.Length > 0)
             {
-                _ = PublicNoticeService.ApplicationRoot(applicationUrl);
-                issue = _notices.Issue(batch, people[recipient], report, allowKeepRequests: true, applicationUrl: applicationUrl);
+                try
+                {
+                    _ = PublicNoticeService.ApplicationRoot(applicationUrl);
+                }
+                catch (ReportingException exception)
+                {
+                    throw NoticePreparationErrors.Create("Configure a trusted public application URL before preparing recipient links. Nothing was queued.",
+                        new(NoticePreparationKind.PreparationConflict, NoticePreparationReason.PublicUrlUnavailable, null, NoticePreparationAction.OpenSettings), exception, exception.StatusCode);
+                }
+                issue = _notices.Issue(batch, people[recipient], report, allowKeepRequests: true, applicationUrl: applicationUrl,
+                    acknowledgement: disposition.ReviewAcknowledged ? acknowledgementByPerson[recipient] : null);
                 changes.Add(ModelJson.Change(issue.Grant));
                 changes.AddRange(issue.Items.Select(ModelJson.Change));
             }
@@ -354,6 +405,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                 BatchRevision = batch.Revision,
                 PersonId = recipient,
                 RecipientName = people[recipient].Name,
+                RecipientAcknowledgementId = issue?.Grant.RecipientAcknowledgementId,
+                RecipientAcknowledgementScope = issue?.Grant.RecipientAcknowledgementScope,
                 Recipient = report.Email!,
                 Subject = "Planned library cleanup · " + batch.Name,
                 NoticeContentCiphertext = _notices.ProtectMail(new NoticeMailContent(html, email.Text, issue?.Token, issue?.KeepProof)),
@@ -368,15 +421,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             changes.Add(ModelJson.Change(delivery));
         }
         var reviewedBatch = batch with { NoticeExclusions = ledger.ToArray() };
-        var prepared = pendingExclusions.Values.Concat(queued).ToArray();
+        var prepared = changes.Where(change => change.Type == nameof(ReportDelivery))
+            .Select(change => JsonSerializer.Deserialize<ReportDelivery>(change.Json!, ModelJson.Options)!).ToArray();
         var complete = expectedDeliveries.Where(delivery => prepared.All(update => update.Id != delivery.Id)).Concat(prepared).ToArray();
-        NoticeRecipientSafety.ValidatePreparedQueue(reviewedBatch, prepared, complete, snapshot.Connections, snapshot.Users, snapshot.People, clock.GetUtcNow());
+        NoticeRecipientSafety.ValidatePreparedQueue(reviewedBatch, prepared, complete, snapshot.Connections, snapshot.Users, snapshot.People, clock.GetUtcNow(), capture.Acknowledgements, capture.RevokedAcknowledgementIds);
         var result = new NoticeQueueResult(queued.Count, excludedSystem, excludedMissingEmail, alreadyPrepared,
             excludedSystem + excludedMissingEmail == batch.NoticeRecipientIds.Distinct(StringComparer.Ordinal).Count());
-        if (changes.Count == 0)
-        {
-            return result;
-        }
         if (pendingExclusions.Count > 0)
         {
             changes.Add(ModelJson.Change(reviewedBatch));
@@ -392,9 +442,8 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         using (await _gate.EnterAccountChangeAsync(ct).ConfigureAwait(false))
         {
             using var planClaim = await coordinator.EnterAsync(id, ct).ConfigureAwait(false);
-            await outbox.QueuePreparedAsync(batch, settings, expectedDeliveries, changes.ToArray(), ct).ConfigureAwait(false);
+            return await outbox.QueuePreparedAsync(batch, settings, expectedDeliveries, changes.ToArray(), ct).ConfigureAwait(false);
         }
-        return result;
     }
 
     /// <summary>Submits explicitly queued notices once and retains uncertain outcomes without automatic retries.</summary>
@@ -429,7 +478,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
                     }
                     var facts = await _queries.NoticeRecipientFactsAsync(delivery.PersonId, ct).ConfigureAwait(false);
                     recipientPeople = NoticeRecipientSafety.Classify(facts.Connections, facts.Accounts, facts.People);
-                    if (NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
+                    var currentAcknowledgement = delivery.RecipientAcknowledgementId is not null &&
+                        recipientPeople.People.TryGetValue(delivery.PersonId, out var acknowledgedPerson) &&
+                        NoticeRecipientSafety.AcknowledgedDelivery(batch, acknowledgedPerson, delivery,
+                            await NoticeRecipientSafety.AcknowledgementsAsync(_store, batch, ct).ConfigureAwait(false), clock.GetUtcNow());
+                    if (delivery.RecipientAcknowledgementId is not null && !currentAcknowledgement ||
+                        !currentAcknowledgement && NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, recipientPeople))
                     {
                         await SetUnclaimedStateAsync(delivery, owner, DeliveryStatus.Failed,
                             "The captured recipient identity or library access changed. Review recipients before any new submission; no email was sent.", null, ct).ConfigureAwait(false);
@@ -556,9 +610,7 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
             var batch = await _cleanup.RequiredAsync(candidate.Batch.Id, ct).ConfigureAwait(false);
             if (batch.Status != BatchStatus.Notices || batch.Revision != candidate.Batch.Revision || batch.NoticesCompletedAt is not null ||
                 await _cleanup.IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false) ||
-                NoticeRecipientSafety.RequiresReview(batch, recipientPeople) ||
-                batch.NoticeRecipientIds.Any(id => !recipientPeople.People.TryGetValue(id, out var person) || person.MergedIntoId is not null ||
-                    NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch)))
+                !await NoticeRecipientSafety.CurrentReadinessAsync(_store, batch, recipientPeople, clock.GetUtcNow(), ct).ConfigureAwait(false))
             {
                 continue;
             }
@@ -707,8 +759,12 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         {
             return NoticeRetryRules.Message(blocker);
         }
+        var acknowledged = delivery.RecipientAcknowledgementId is not null && people.People.TryGetValue(delivery.PersonId, out var approvedPerson) &&
+            NoticeRecipientSafety.AcknowledgedDelivery(batch, approvedPerson, delivery,
+                await NoticeRecipientSafety.AcknowledgementsAsync(_store, batch, ct).ConfigureAwait(false), now);
         if (!people.People.TryGetValue(delivery.PersonId, out var recipient) || recipient.MergedIntoId is not null ||
-            NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, people) ||
+            delivery.RecipientAcknowledgementId is not null && !acknowledged ||
+            !acknowledged && NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, people) ||
             !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(recipient)) ||
             !LibraryAccessRules.RequirementsAvailable(recipient, delivery.LibraryAccessRequirements, now) ||
             !reports.TryGetValue(delivery.PersonId, out var report) || report.Email != delivery.Recipient || report.IdentityVerificationFailed)

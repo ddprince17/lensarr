@@ -22,6 +22,7 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
             [new("created_at", true), new("id")], now);
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, DefaultTimeout = 5 }.ToString());
         await connection.OpenAsync(ct).ConfigureAwait(false);
+        connection.CreateFunction<string?, string?>("notice_mailbox", PersonEmail.Normalize, isDeterministic: true);
         connection.CreateFunction<string?, string>("notice_fold", value => value?.ToUpperInvariant() ?? "", isDeterministic: true);
         await using var transaction = connection.BeginTransaction(deferred: true);
         var smtp = (await ReportingDb.ReadAsync<SmtpDispatchState>(connection, transaction,
@@ -30,12 +31,17 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         command.Transaction = transaction;
         var scope = batchId is null ? "" : "AND json_extract(d.json,'$.batchId')=$batch AND json_extract(d.json,'$.batchRevision')=json_extract(b.json,'$.revision')";
         command.CommandText = $"""
-            SELECT json AS document,batch_json,person_json,grant_json,grant_revoked,grant_deadline,has_message,{cursor.Columns}
+            SELECT json AS document,batch_json,person_json,grant_json,grant_revoked,grant_deadline,has_message,ack_json,ack_revoked,ack_plan,{cursor.Columns}
             FROM (
                 SELECT d.id,julianday(json_extract(d.json,'$.createdAt')) AS created_at,json_set(json_remove(d.json,'$.html','$.subject','$.noticeContentCiphertext','$.smtpClaimId'),
                     '$.recipientName',coalesce(CASE WHEN json_extract(p.json,'$.mergedIntoId') IS NULL THEN nullif(json_extract(p.json,'$.name'),'') END,
-                        nullif(json_extract(d.json,'$.recipientName'),''),nullif(json_extract(p.json,'$.name'),''),'Former recipient')) AS json,
-                    p.json AS person_json,json_remove(g.json,'$.keepItemProofs') AS grant_json,
+                        nullif(json_extract(d.json,'$.recipientName'),''),nullif(json_extract(p.json,'$.name'),''),'Former recipient'),
+                    '$.recipient',CASE WHEN json_extract(d.json,'$.status')='excluded' AND json_extract(d.json,'$.exclusionReason')='administratorDecision'
+                        THEN coalesce(nullif(json_extract(d.json,'$.recipient'),''),CASE WHEN notice_mailbox(json_extract(p.json,'$.email')) IS NOT NULL
+                            THEN json_extract(p.json,'$.email') END,'') ELSE coalesce(json_extract(d.json,'$.recipient'),'') END) AS json,
+                    p.json AS person_json,json_remove(g.json,'$.keepItemProofs') AS grant_json,a.json AS ack_json,
+                    EXISTS(SELECT 1 FROM documents r WHERE r.type='NoticeRecipientAcknowledgementRevocation' AND r.id=a.id) AS ack_revoked,
+                    CASE WHEN a.id IS NOT NULL THEN b.json ELSE NULL END AS ack_plan,
                     coalesce(t.revoked,1) AS grant_revoked,t.deadline AS grant_deadline,
                     coalesce(length(json_extract(d.json,'$.noticeContentCiphertext')),0)>0 AS has_message,
                     CASE WHEN b.id IS NULL THEN NULL ELSE json_object(
@@ -50,6 +56,7 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
                 LEFT JOIN documents p ON p.type='Person' AND p.id=json_extract(d.json,'$.personId')
                 LEFT JOIN documents g ON g.type='PublicNoticeGrant' AND g.id=json_extract(d.json,'$.publicNoticeGrantId')
                 LEFT JOIN public_notice_grants t ON t.id=g.id
+                LEFT JOIN documents a ON a.type='NoticeRecipientAcknowledgement' AND a.id=json_extract(d.json,'$.recipientAcknowledgementId')
                 LEFT JOIN documents c ON c.type='CleanupCancellation' AND c.id=b.id AND json_extract(c.json,'$.revision')=json_extract(b.json,'$.revision')
                 WHERE d.type='ReportDelivery' {scope}
             ) listed
@@ -76,9 +83,16 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         var batch = Read<CleanupBatch>(reader, "batch_json");
         var person = Read<Person>(reader, "person_json");
         var grant = Read<PublicNoticeGrant>(reader, "grant_json");
+        var acknowledgement = Read<NoticeRecipientAcknowledgement>(reader, "ack_json");
+        var acknowledgementPlan = Read<CleanupBatch>(reader, "ack_plan");
+        var acknowledgementRevoked = reader.GetBoolean(reader.GetOrdinal("ack_revoked"));
+        var acknowledged = batch is not null && person is not null && delivery.RecipientAcknowledgementId is not null &&
+            acknowledgement?.Id == delivery.RecipientAcknowledgementId && NoticeRecipientAcknowledgementBinding.Valid(acknowledgement,
+                acknowledgementRevoked, acknowledgementPlan ?? batch, person, delivery.RecipientAcknowledgementScope ?? "", now);
         var blocker = NoticeRetryRules.Blocker(delivery, batch, now, reader.GetBoolean(reader.GetOrdinal("has_message")), smtpAvailableAt);
         if (blocker is null && (person is null || person.MergedIntoId is not null || person.IsSystemIdentity ||
-            person.LibraryAccessInvalidatedAt >= batch!.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= batch.NoticesStartedAt ||
+            delivery.RecipientAcknowledgementId is not null && !acknowledged ||
+            !acknowledged && (person.LibraryAccessInvalidatedAt >= batch!.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= batch.NoticesStartedAt) ||
             !PersonEmail.SameMailbox(person.Email, delivery.Recipient) || !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
             !LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now)))
         {
@@ -88,9 +102,13 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         {
             var deadlineOrdinal = reader.GetOrdinal("grant_deadline");
             var deadline = reader.IsDBNull(deadlineOrdinal) ? (DateTimeOffset?)null : DateTimeOffset.Parse(reader.GetString(deadlineOrdinal), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-            if (grant is null || !NoticeLinkLifetime.Active(new(grant, person!, batch!.Status, batch.Revision, batch.NoticesStartedAt,
-                batch.NoticesCompletedAt, batch.DeleteAfter, batch.NoticeDays, batch.NoticeRecipientIds.Contains(delivery.PersonId),
-                batch.CancellationRequestedAt is not null, reader.GetBoolean(reader.GetOrdinal("grant_revoked")), deadline), now))
+            if (grant is null || grant.RecipientAcknowledgementId != delivery.RecipientAcknowledgementId ||
+                grant.RecipientAcknowledgementScope != delivery.RecipientAcknowledgementScope ||
+                !NoticeLinkLifetime.Active(new(grant, person!, batch!.Status, batch.Revision, batch.NoticesStartedAt,
+                    batch.NoticesCompletedAt, batch.DeleteAfter, batch.NoticeDays, batch.NoticeRecipientIds.Contains(delivery.PersonId),
+                    batch.CancellationRequestedAt is not null, reader.GetBoolean(reader.GetOrdinal("grant_revoked")), deadline,
+                    acknowledgement, acknowledgementRevoked)
+                { AcknowledgedPlan = acknowledgementPlan }, now))
             {
                 blocker = "capabilityUnavailable";
             }

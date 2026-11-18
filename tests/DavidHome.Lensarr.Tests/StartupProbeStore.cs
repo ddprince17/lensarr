@@ -11,6 +11,12 @@ internal sealed class StartupProbeStore(SqliteReportingStore inner) : IReporting
     internal Action<Entity?>? AfterMutation { get; set; }
     public int Reads => Volatile.Read(ref reads);
     public int Writes => Volatile.Read(ref writes);
+    public Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity
+    {
+        Interlocked.Increment(ref reads);
+        return inner.ReadManyAsync<T>(ids, cancellationToken);
+    }
+
     public Task InitializeAsync(CancellationToken cancellationToken = default) => inner.InitializeAsync(cancellationToken);
     public Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity
     {

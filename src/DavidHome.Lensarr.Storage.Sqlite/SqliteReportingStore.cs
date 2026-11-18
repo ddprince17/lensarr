@@ -140,6 +140,23 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     }
 
     /// <inheritdoc />
+    public async Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity
+    {
+        if (ids.Length > 4000 || ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 500))
+        {
+            throw new ArgumentException("Read a bounded set of exact document IDs.", nameof(ids));
+        }
+        if (ids.Length == 0)
+        {
+            return [];
+        }
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await ReportingDb.ReadAsync<T>(connection, null,
+            "SELECT json FROM documents WHERE type=$type AND id IN (SELECT value FROM json_each($ids)) ORDER BY id",
+            cancellationToken, ("$type", typeof(T).Name), ("$ids", JsonSerializer.Serialize(ids.Distinct(StringComparer.Ordinal)))).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity
     {
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -307,6 +324,14 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
     internal static async Task WriteDocumentAsync(SqliteConnection connection, SqliteTransaction transaction,
         StoredChange change, CancellationToken cancellationToken, bool insertOnly = false)
     {
+        if (change.Type is nameof(NoticeRecipientAcknowledgement) or nameof(NoticeRecipientAcknowledgementRevocation))
+        {
+            if (change.Json is null)
+            {
+                throw new ReportingException("Explicit notice approvals and their revocations are immutable. Review the plan instead of deleting their history.", 409);
+            }
+            insertOnly = true;
+        }
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = change.Json is null

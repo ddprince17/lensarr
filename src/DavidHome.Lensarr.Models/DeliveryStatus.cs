@@ -20,5 +20,7 @@ public enum DeliveryStatus
     /// <summary>A proven temporary SMTP rejection waiting for its bounded retry time.</summary>
     Deferred,
     /// <summary>Current authorization or permission freshness prevents a send; no SMTP call was made.</summary>
-    Paused
+    Paused,
+    /// <summary>A never-attempted captured obligation held for explicit review; no mail or capability exists.</summary>
+    ReviewRequired
 }

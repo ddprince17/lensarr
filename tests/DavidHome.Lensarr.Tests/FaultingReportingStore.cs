@@ -10,6 +10,15 @@ internal sealed class FaultingReportingStore(IReportingStore store) : IReporting
     public int CommitCalls { get; private set; }
     public HashSet<Type> ForbiddenReads { get; set; } = [];
 
+    public Task<T[]> ReadManyAsync<T>(string[] ids, CancellationToken cancellationToken = default) where T : Entity
+    {
+        if (ForbiddenReads.Contains(typeof(T)))
+        {
+            throw new InvalidOperationException("Unexpected document read: " + typeof(T).Name);
+        }
+        return store.ReadManyAsync<T>(ids, cancellationToken);
+    }
+
     public Task InitializeAsync(CancellationToken cancellationToken = default) => store.InitializeAsync(cancellationToken);
     public Task<T[]> ReadAllAsync<T>(CancellationToken cancellationToken = default) where T : Entity =>
         ForbiddenReads.Contains(typeof(T)) ? throw new InvalidOperationException("Unexpected read of " + typeof(T).Name) : store.ReadAllAsync<T>(cancellationToken);

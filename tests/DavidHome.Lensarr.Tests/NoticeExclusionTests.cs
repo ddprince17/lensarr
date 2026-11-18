@@ -15,18 +15,25 @@ public sealed class NoticeExclusionTests
         var person = (await fixture.Store.ReadAsync<Person>("excluded"))!;
         await fixture.Store.WriteAsync(person with { IsSystemIdentity = true });
         await fixture.Store.DeleteAsync<ExternalUser>("system-account");
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+        var result = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(1, result.Queued);
+        Assert.AreEqual(1, result.HeldReview + result.HeldBlocked);
+        var held = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(delivery => delivery.PersonId == "excluded");
+        Assert.AreEqual(DeliveryStatus.ReviewRequired, held.Status);
+        Assert.AreEqual(0, held.SmtpAttemptCount);
+        Assert.IsNull(held.PublicNoticeGrantId);
+        Assert.AreEqual("", held.NoticeContentCiphertext);
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
+        Assert.IsTrue((await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).All(grant => grant.PersonId == "first"));
+        Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
+        Assert.AreEqual(1, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 
     [DataTestMethod]
     [DataRow("email")]
     [DataRow("opt-out")]
-    public async Task PreferencesChangingDuringRenderingRollBackTheWholePreparation(string change)
+    public async Task PreferencesChangingDuringRenderingHoldOnlyThatEnvelopeAndRetainIndependentExclusion(string change)
     {
         await using var fixture = new TestFixture();
         var batch = await PrepareAsync(fixture, NoticeExclusionReason.MissingEmail);
@@ -35,9 +42,17 @@ public sealed class NoticeExclusionTests
             var person = (await fixture.Store.ReadAsync<Person>("first"))!;
             await fixture.Store.WriteAsync(change == "email" ? person with { Email = "changed@example.test" } : person with { ReportEnabled = false });
         };
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
-        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
-        Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
+        var result = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(0, result.Queued);
+        Assert.AreEqual(1, result.HeldReview + result.HeldBlocked);
+        Assert.AreEqual(1, result.ExcludedMissingEmail);
+        var held = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(delivery => delivery.PersonId == "first");
+        Assert.AreEqual(DeliveryStatus.ReviewRequired, held.Status);
+        Assert.AreEqual(0, held.SmtpAttemptCount);
+        Assert.IsNull(held.PublicNoticeGrantId);
+        Assert.AreEqual("", held.NoticeContentCiphertext);
+        Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
+        Assert.AreEqual(1, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<PublicNoticeItem>()).Length);
     }
@@ -49,7 +64,10 @@ public sealed class NoticeExclusionTests
         var batch = await PrepareAsync(fixture, NoticeExclusionReason.SystemIdentity);
         await fixture.Reports.QueueAsync(batch.Id, "admin", default);
         await fixture.Store.WriteAsync(new ExternalUser { Id = "restored-real", ConnectionId = "plex", ExternalId = "8", PersonId = "excluded", Name = "Human" });
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var originalLedger = (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions;
+        var repeat = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(0, repeat.Queued);
+        CollectionAssert.AreEqual(originalLedger, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions);
         await fixture.Reports.SendQueuedAsync(default);
         Assert.AreEqual(BatchStatus.Notices, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.Status);
         Assert.AreEqual(DeliveryStatus.Excluded, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single(delivery => delivery.PersonId == "excluded").Status);
@@ -186,8 +204,11 @@ public sealed class NoticeExclusionTests
         Assert.AreEqual(2, result.Queued);
         Assert.AreEqual(0, result.ExcludedSystem + result.ExcludedMissingEmail);
         var person = (await fixture.Store.ReadAsync<Person>("excluded"))!;
+        var originalMail = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Select(ModelJson.Change).ToArray();
         await fixture.Store.WriteAsync(person with { LibraryAccessInvalidatedAt = fixture.Now.AddSeconds(1), Email = null });
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var repeat = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(0, repeat.Queued);
+        CollectionAssert.AreEqual(originalMail, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Select(ModelJson.Change).ToArray());
         Assert.AreEqual(0, (await fixture.Store.ReadAsync<CleanupBatch>(batch.Id))!.NoticeExclusions.Length);
     }
 
@@ -257,7 +278,10 @@ public sealed class NoticeExclusionTests
         Assert.AreEqual(first.NoticeContentCiphertext, (await fixture.Store.ReadAsync<ReportDelivery>(first.Id))!.NoticeContentCiphertext);
         await fixture.Store.WriteAsync(person);
         Assert.IsNull(await fixture.PublicNotices.AccessAsync(firstToken, default));
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Reports.QueueAsync(batch.Id, "admin", default));
+        var repeat = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        Assert.AreEqual(0, repeat.Queued);
+        Assert.AreEqual(first.NoticeContentCiphertext, (await fixture.Store.ReadAsync<ReportDelivery>(first.Id))!.NoticeContentCiphertext);
+        Assert.AreEqual(2, (await fixture.Store.ReadAllAsync<PublicNoticeGrant>()).Length);
         Assert.AreEqual(0, fixture.Sender.Calls);
     }
 

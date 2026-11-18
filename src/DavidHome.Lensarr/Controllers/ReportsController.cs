@@ -18,6 +18,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="listings">Bounded indexed document history queries.</param>
 /// <param name="queries">Indexed recipient previews without playback-history reads.</param>
 /// <param name="deliveries">Compact acceptance pages and current-plan progress.</param>
+/// <param name="resolutions">Explicit never-notified recipient review and No Send, without resetting a plan.</param>
 /// <param name="clock">The authoritative progress and retry deadline clock.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/reports")]
@@ -26,7 +27,7 @@ public sealed class ReportsController(
     CurrentPersonService accounts,
     ReportingRuntime runtime,
     CleanupService cleanup,
-    ReportService reports, IDocumentListing listings, IReportingQueries queries, INoticeDeliveryQueries deliveries, TimeProvider clock) : ReportingControllerBase
+    ReportService reports, IDocumentListing listings, IReportingQueries queries, INoticeDeliveryQueries deliveries, TimeProvider clock, NoticeRecipientResolutionService resolutions) : ReportingControllerBase
 {
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CurrentPersonService _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
@@ -102,6 +103,46 @@ public sealed class ReportsController(
     public async Task<IActionResult> PreviewAsync([FromRoute] string id, [FromQuery] ListingRequest request, CancellationToken ct)
     {
         return Ok(await queries.AdminReportPreviewsAsync(id, request, ct));
+    }
+
+    /// <summary>Lists every captured recipient, including held identities without a current preview.</summary>
+    [HttpGet("{id}/recipient-status")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> RecipientStatusAsync(string id, [FromQuery] ListingRequest request, CancellationToken ct)
+    {
+        return Ok(await queries.NoticeRecipientStatusesAsync(id, request, clock.GetUtcNow(), ct));
+    }
+
+    /// <summary>Shows preparation totals without listing recipient records or queuing any mail.</summary>
+    [HttpGet("{id}/preparation")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> PreparationAsync(string id, CancellationToken ct)
+    {
+        return Ok(await queries.NoticePreparationAsync(id, clock.GetUtcNow(), ct));
+    }
+
+    /// <summary>Reviews exactly one never-notified held captured recipient without issuing authority.</summary>
+    [HttpGet("{id}/recipients/{personId}/review")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> HeldRecipientReviewAsync(string id, string personId, CancellationToken ct)
+    {
+        return Ok(await resolutions.ReviewAsync(id, personId, ct));
+    }
+
+    /// <summary>Explicitly approves current same-identity facts; a separate Send action is still required.</summary>
+    [HttpPost("{id}/recipients/{personId}/review")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ApproveHeldRecipientAsync(string id, string personId, [FromBody] DavidHome.Lensarr.Api.NoticeRecipientReviewInput input, CancellationToken ct)
+    {
+        return Ok(await resolutions.ApproveAsync(id, personId, input.Revision, input.Fingerprint, Actor, ct));
+    }
+
+    /// <summary>Explicitly records No Send with a required reason; the recipient is not notified or accepted.</summary>
+    [HttpPost("{id}/recipients/{personId}/exclude")]
+    [Authorize(Policy = "admin")]
+    public async Task<IActionResult> ExcludeHeldRecipientAsync(string id, string personId, [FromBody] DavidHome.Lensarr.Api.NoticeRecipientNoSendInput input, CancellationToken ct)
+    {
+        return Ok(await resolutions.ExcludeAsync(id, personId, input.Revision, input.Fingerprint, input.Reason, Actor, ct));
     }
 
     /// <summary>Shows admin-only eligibility facts for an explicit unchanged-recipient review.</summary>

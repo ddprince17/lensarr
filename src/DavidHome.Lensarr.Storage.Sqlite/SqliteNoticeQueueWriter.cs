@@ -12,12 +12,8 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 /// <param name="signal">Optional post-commit UX wakeups, never authority.</param>
 internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, NoticeChangeSignal? signal)
 {
-    internal async Task CommitAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct)
+    internal async Task<NoticeQueueResult> CommitAsync(CleanupBatch expectedBatch, AppSettings expectedSettings, ReportDelivery[] expectedDeliveries, StoredChange[] changes, CancellationToken ct)
     {
-        if (changes.Length == 0)
-        {
-            return;
-        }
         if (changes.Any(change => change.Json is null || change.Type is not (nameof(ReportDelivery) or nameof(PublicNoticeGrant) or nameof(PublicNoticeItem) or nameof(CleanupBatch) or nameof(AuditEntry))) ||
             changes.Select(change => (change.Type, change.Id)).Distinct().Count() != changes.Length)
         {
@@ -32,9 +28,13 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         var cancellation = await ReadAsync<CleanupCancellation>(connection, transaction, expectedBatch.Id, ct).ConfigureAwait(false);
         if (batch is null || batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.NoticesCompletedAt is not null || batch.DeleteAfter is not null ||
             batch.CancellationRequestedAt is not null || cancellation?.Revision == batch.Revision ||
-            ModelJson.Change(batch).Json != ModelJson.Change(expectedBatch).Json || ModelJson.Change(settings).Json != ModelJson.Change(expectedSettings).Json)
+            ModelJson.Change(batch).Json != ModelJson.Change(expectedBatch).Json)
         {
-            throw Conflict("The captured plan, cancellation state or configuration changed during notice preparation.");
+            throw Conflict("The captured plan or cancellation state changed during notice preparation.", NoticePreparationReason.PlanChanged, NoticePreparationAction.RefreshPlan);
+        }
+        if (ModelJson.Change(settings).Json != ModelJson.Change(expectedSettings).Json)
+        {
+            throw Conflict("Configuration changed during notice preparation.", NoticePreparationReason.ConfigurationChanged, NoticePreparationAction.OpenSettings);
         }
         var current = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction, """
             SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision
@@ -58,7 +58,15 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         }
         foreach (var delivery in updates)
         {
-            if (expected.TryGetValue(delivery.Id, out var previous) &&
+            if (expected.TryGetValue(delivery.Id, out var previous) && previous.Status == DeliveryStatus.ReviewRequired &&
+                (delivery.Status == DeliveryStatus.ReviewRequired || delivery.Status == DeliveryStatus.Queued && delivery.RecipientAcknowledgementId is not null) && previous.SmtpAttemptCount == 0 && previous.SmtpAttemptedAt is null &&
+                previous.SmtpClaimId is null && previous.SentAt is null && previous.SmtpCycleStartAttemptCount == 0 &&
+                previous.PublicNoticeGrantId is null && previous.NoticeContentCiphertext.Length == 0 && previous.Html.Length == 0 &&
+                previous.Subject.Length == 0 && previous.Recipient.Length == 0 && previous.NextAttemptAt is null)
+            {
+                continue;
+            }
+            if (expected.TryGetValue(delivery.Id, out previous) &&
                 (delivery.Status != DeliveryStatus.Excluded || previous.Status is not (DeliveryStatus.Queued or DeliveryStatus.Failed) ||
                     previous.SmtpAttemptCount != 0 || previous.SmtpAttemptedAt is not null || previous.SmtpClaimId is not null || previous.SentAt is not null ||
                     (ModelJson.Change(delivery with
@@ -73,17 +81,142 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 throw Conflict("An existing envelope is not an untouched eligible no-send decision. It cannot be overwritten or rendered again.");
             }
         }
-        var complete = current.Where(delivery => updates.All(update => update.Id != delivery.Id)).Concat(updates).ToArray();
         var recipients = await ReportingNoticeRecipients.ReadAsync(connection, transaction, batch.NoticeRecipientIds, ct).ConfigureAwait(false);
         var inventory = await ReportingReports.InventoryAsync(connection, transaction, batch, ct, true).ConfigureAwait(false);
         if (batch.Targets.Any(target => target.Status != TargetStatus.Pending) || !NoticeRecipientReviewProof.Matches(batch, inventory))
         {
-            throw Conflict("The exact frozen canonical sources, libraries or physical assets changed during rendering.");
+            throw Conflict("The exact frozen canonical sources, libraries or physical assets changed during rendering.", NoticePreparationReason.FrozenSelectionChanged, NoticePreparationAction.OpenCleanup);
         }
-        var grants = changes.Where(change => change.Type == nameof(PublicNoticeGrant)).Select(Parse<PublicNoticeGrant>).ToArray();
-        var items = changes.Where(change => change.Type == nameof(PublicNoticeItem)).Select(Parse<PublicNoticeItem>).ToArray();
         var now = clock.GetUtcNow();
-        var people = NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, now);
+        var impacts = ReportService.SharedImpacts(batch, inventory);
+        var requirements = batch.Targets.Select(target => target.LibraryIds.Concat(impacts.GetValueOrDefault(target.ItemKey) ?? [])
+            .Distinct(StringComparer.Ordinal).ToArray()).ToArray();
+        var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, batch, ct).ConfigureAwait(false);
+        var dispositions = NoticeRecipientSafety.Dispositions(batch, recipients.Connections, recipients.Accounts, recipients.People, requirements, now, approvals);
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < updates.Length; index++)
+        {
+            var update = updates[index];
+            var status = dispositions[update.PersonId];
+            var person = recipients.People.SingleOrDefault(person => person.Id == update.PersonId);
+            var invalid = update.Status == DeliveryStatus.Queued && (status.Disposition != "eligible" || person is null ||
+                !PersonEmail.SameMailbox(person.Email, update.Recipient) ||
+                !NoticeTokens.Equal(update.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
+                status.ReviewAcknowledged && (update.RecipientAcknowledgementId != approvals.Items.Single(approval => approval.PersonId == person.Id).Id ||
+                    update.RecipientAcknowledgementScope != NoticeRecipientAcknowledgementBinding.Scope(batch, requirements))) ||
+                update.Status == DeliveryStatus.Excluded && status.Disposition != "excludable";
+            if (invalid)
+            {
+                if (status.Reason == "eligible")
+                {
+                    status = status with
+                    {
+                        Disposition = "heldReview",
+                        Reason = person is not null && !PersonEmail.SameMailbox(person.Email, update.Recipient)
+                        ? "emailMismatch" : "preferencesChanged",
+                        RequiresReview = true
+                    };
+                }
+                updates[index] = NoticePreparationHolds.Create(batch, update.PersonId, status, now, update);
+                held.Add(update.PersonId);
+            }
+        }
+        var approvalRecipients = updates.Where(delivery => delivery.Status == DeliveryStatus.Queued && delivery.RecipientAcknowledgementId is not null)
+            .Select(delivery => delivery.PersonId).ToArray();
+        if (approvalRecipients.Length > 0)
+        {
+            var historical = await ReportingNoticeRecipientHistory.ReadAsync(connection, transaction, batch.Id, approvalRecipients, ct).ConfigureAwait(false);
+            if (historical.Count > 0)
+            {
+                throw NoticePreparationErrors.Create("A reviewed recipient acquired SMTP claim, attempt or private-link history before queue commit. Refresh deliveries; no new message or capability was written.",
+                    new(NoticePreparationKind.PreparationConflict, NoticePreparationReason.HistoryPresent,
+                        historical.Order(StringComparer.Ordinal).First(), NoticePreparationAction.ReviewDeliveries));
+            }
+        }
+        preparedBatch = preparedBatch with { NoticeExclusions = preparedBatch.NoticeExclusions.Where(entry => !held.Contains(entry.PersonId)).ToArray() };
+        var liveGrants = updates.Where(delivery => delivery.Status == DeliveryStatus.Queued && delivery.PublicNoticeGrantId is not null)
+            .Select(delivery => delivery.PublicNoticeGrantId!).ToHashSet(StringComparer.Ordinal);
+        var grants = changes.Where(change => change.Type == nameof(PublicNoticeGrant)).Select(Parse<PublicNoticeGrant>)
+            .Where(grant => liveGrants.Contains(grant.Id)).ToArray();
+        var items = changes.Where(change => change.Type == nameof(PublicNoticeItem)).Select(Parse<PublicNoticeItem>)
+            .Where(item => liveGrants.Contains(item.GrantId)).ToArray();
+        var complete = current.Where(delivery => updates.All(update => update.Id != delivery.Id)).Concat(updates).ToArray();
+        var recipientMap = recipients.People.ToDictionary(person => person.Id, StringComparer.Ordinal);
+        var approvalByPerson = approvals.Items.ToDictionary(approval => approval.PersonId, StringComparer.Ordinal);
+        var revokedIds = approvals.RevokedIds.ToHashSet(StringComparer.Ordinal);
+        var scopeHash = NoticeRecipientAcknowledgementBinding.Scope(batch, requirements);
+        var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
+        var existingNeedsReview = complete.Count(delivery => delivery.Status != DeliveryStatus.ReviewRequired &&
+            NoticeRecipientDisposition.Classify(preparedBatch, delivery.PersonId, recipientMap.GetValueOrDefault(delivery.PersonId),
+                dispositions[delivery.PersonId].SystemIdentity, false, delivery, requirements, now, approvalByPerson.GetValueOrDefault(delivery.PersonId),
+                revokedIds.Contains(NoticeRecipientAcknowledgementBinding.Id(batch, delivery.PersonId)), scopeHash, selectionHash).RequiresReview);
+        var result = new NoticeQueueResult(updates.Count(delivery => delivery.Status == DeliveryStatus.Queued),
+            complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.SystemIdentity),
+            complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.MissingEmail),
+            current.Count(delivery => delivery.Status is not (DeliveryStatus.ReviewRequired or DeliveryStatus.Excluded)),
+            existingNeedsReview > 0 || complete.Any(delivery => delivery.Status == DeliveryStatus.ReviewRequired) || complete.All(delivery => delivery.Status == DeliveryStatus.Excluded))
+        {
+            ExistingNeedsReview = existingNeedsReview,
+            ExcludedNoSend = complete.Count(delivery => delivery.Status == DeliveryStatus.Excluded && delivery.ExclusionReason == NoticeExclusionReason.AdministratorDecision),
+            HeldReview = complete.Count(delivery => delivery.Status == DeliveryStatus.ReviewRequired && delivery.PreparationReviewRequired),
+            HeldBlocked = complete.Count(delivery => delivery.Status == DeliveryStatus.ReviewRequired && !delivery.PreparationReviewRequired)
+        };
+        var updatedDocuments = updates.Where(delivery => !expected.TryGetValue(delivery.Id, out var previous) ||
+            ModelJson.Change(delivery).Json != ModelJson.Change(previous).Json).Select(ModelJson.Change).ToArray();
+        var retainedAudits = changes.Where(change => change.Type == nameof(AuditEntry)).Select(Parse<AuditEntry>)
+            .Where(audit => audit.Action != "reports.queued" && (!HeldAuditPerson(audit, out var personId) || !held.Contains(personId))).Select(ModelJson.Change);
+        var queueAudit = changes.Where(change => change.Type == nameof(AuditEntry)).Select(Parse<AuditEntry>).SingleOrDefault(audit => audit.Action == "reports.queued");
+        changes = updatedDocuments.Concat(grants.Select(ModelJson.Change)).Concat(items.Select(ModelJson.Change)).Concat(retainedAudits).ToArray();
+        if (ModelJson.Change(preparedBatch).Json != ModelJson.Change(batch).Json)
+        {
+            changes = [.. changes, ModelJson.Change(preparedBatch)];
+        }
+        if (changes.Length == 0)
+        {
+            return result;
+        }
+        foreach (var heldDelivery in updatedDocuments.Select(Parse<ReportDelivery>).Where(delivery => delivery.Status == DeliveryStatus.ReviewRequired))
+        {
+            changes = [.. changes, ModelJson.Change(new AuditEntry
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                At = now,
+                Actor = queueAudit?.Actor ?? "administrator",
+                Action = "notice.recipient.held",
+                Detail = JsonSerializer.Serialize(new
+                {
+                    BatchId = batch.Id,
+                    batch.Revision,
+                    heldDelivery.PersonId,
+                    DeliveryId = heldDelivery.Id,
+                    Name = heldDelivery.RecipientName,
+                    Reason = heldDelivery.PreparationReason,
+                    ReviewRequired = heldDelivery.PreparationReviewRequired,
+                    SmtpAttempts = 0,
+                    HasMessage = false,
+                    HasCapability = false
+                }, ModelJson.Options)
+            })];
+        }
+        if (queueAudit is not null)
+        {
+            queueAudit.Detail = JsonSerializer.Serialize(new
+            {
+                BatchId = batch.Id,
+                batch.Revision,
+                result.Queued,
+                result.ExcludedSystem,
+                result.ExcludedMissingEmail,
+                result.ExcludedNoSend,
+                result.AlreadyPrepared,
+                result.ReviewRequired,
+                result.HeldReview,
+                result.HeldBlocked,
+                result.ExistingNeedsReview
+            }, ModelJson.Options);
+            changes = [.. changes, ModelJson.Change(queueAudit)];
+        }
+        var people = NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, now, approvals.Items, approvals.RevokedIds);
         ValidateCapabilities(batch, updates, grants, items, people, inventory, now);
         if (updates.Any(delivery => delivery.Status == DeliveryStatus.Queued) && string.IsNullOrWhiteSpace(settings.Smtp.Host))
         {
@@ -102,7 +235,7 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
             }
             await new ReportingProjection(connection, transaction).ApplyAsync(projection, ct).ConfigureAwait(false);
             var finalNow = clock.GetUtcNow();
-            NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, finalNow);
+            NoticeRecipientSafety.ValidatePreparedQueue(preparedBatch, updates, complete, recipients.Connections, recipients.Accounts, recipients.People, finalNow, approvals.Items, approvals.RevokedIds);
             ValidateCapabilities(batch, updates, grants, items, people, inventory, finalNow);
             ct.ThrowIfCancellationRequested();
             transaction.Commit();
@@ -112,6 +245,19 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
             throw new ReportingException("A prepared notice or capability conflicted with existing durable history. Refresh the plan; nothing was changed.", 409, exception);
         }
         signal?.Committed(changes.Select(change => change.Type));
+        return result;
+    }
+
+    private static bool HeldAuditPerson(AuditEntry audit, out string personId)
+    {
+        personId = "";
+        if (audit.Action != "notice.recipient.excluded")
+        {
+            return false;
+        }
+        using var detail = JsonDocument.Parse(audit.Detail);
+        personId = detail.RootElement.GetProperty("personId").GetString() ?? "";
+        return true;
     }
 
     private static void ValidateCapabilities(CleanupBatch batch, ReportDelivery[] updates, PublicNoticeGrant[] grants, PublicNoticeItem[] items,
@@ -129,6 +275,7 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
             var delivery = updates.SingleOrDefault(delivery => delivery.PublicNoticeGrantId == grant.Id && delivery.Status == DeliveryStatus.Queued);
             var frozen = byGrant[grant.Id].OrderBy(item => item.Position).ToArray();
             if (delivery is null || !people.TryGetValue(delivery.PersonId, out var person) || grant.PersonId != delivery.PersonId ||
+                grant.RecipientAcknowledgementId != delivery.RecipientAcknowledgementId || grant.RecipientAcknowledgementScope != delivery.RecipientAcknowledgementScope ||
                 grant.BatchId != batch.Id || grant.Revision != batch.Revision || grant.NoticesStartedAt != batch.NoticesStartedAt || grant.NoticeDays != batch.NoticeDays ||
                 !NoticeTokens.Equal(grant.PreferenceFingerprint, NoticeTokens.Preferences(person)) ||
                 grant.TotalItems != frozen.Length || frozen.Length == 0 || frozen.Length > batch.Targets.Count ||
@@ -205,5 +352,8 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
         (await ReportingDb.ReadAsync<T>(connection, transaction, "SELECT json FROM documents WHERE type=$type AND id=$id", ct,
             ("$type", typeof(T).Name), ("$id", id)).ConfigureAwait(false)).SingleOrDefault();
 
-    private static ReportingException Conflict(string reason) => new(reason + " Refresh the captured plan and current delivery history before trying again; nothing was queued.", 409);
+    private static ReportingException Conflict(string message, NoticePreparationReason reason = NoticePreparationReason.DeliveryChanged,
+        NoticePreparationAction action = NoticePreparationAction.ReviewDeliveries) => NoticePreparationErrors.Create(
+            message + " Refresh the captured plan and current delivery history before trying again; nothing was queued.",
+            new(NoticePreparationKind.PreparationConflict, reason, null, action));
 }

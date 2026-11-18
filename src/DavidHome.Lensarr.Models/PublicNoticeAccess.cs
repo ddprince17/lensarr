@@ -12,7 +12,14 @@ namespace DavidHome.Lensarr.Models;
 /// <param name="RecipientCaptured">Whether this recipient remains in the captured plan.</param>
 /// <param name="Cancelled">Whether cancellation has been requested.</param>
 /// <param name="Revoked">Whether a previous invalidation permanently revoked this grant.</param>
+/// <param name="Acknowledgement">Only the explicit approval referenced by a new grant; no fallback lookup.</param>
+/// <param name="AcknowledgementRevoked">Durable approval revocation, independent of current field restoration.</param>
 /// <param name="CapturedDeadline">The first established durable deadline for this grant.</param>
 public sealed record PublicNoticeAccess(PublicNoticeGrant Grant, Person Person, BatchStatus Status, int Revision,
     DateTimeOffset? NoticesStartedAt, DateTimeOffset? NoticesCompletedAt, DateTimeOffset? DeleteAfter, int NoticeDays,
-    bool RecipientCaptured, bool Cancelled, bool Revoked, DateTimeOffset? CapturedDeadline);
+    bool RecipientCaptured, bool Cancelled, bool Revoked, DateTimeOffset? CapturedDeadline,
+    NoticeRecipientAcknowledgement? Acknowledgement = null, bool AcknowledgementRevoked = true)
+{
+    /// <summary>The current captured selection only for a new explicit approval reference; never returned by the public page DTO.</summary>
+    public CleanupBatch? AcknowledgedPlan { get; init; }
+}

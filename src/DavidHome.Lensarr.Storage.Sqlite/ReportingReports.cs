@@ -65,14 +65,14 @@ internal static class ReportingReports
         return (await BuildAsync(connection, transaction, batch, people, ct).ConfigureAwait(false)).Reports;
     }
 
-    private static async Task<(RecipientReport[] Reports, LibrarySnapshot Snapshot, IReadOnlyDictionary<string, string[]> Impacts)> BuildAsync(SqliteConnection connection, SqliteTransaction transaction,
-        CleanupBatch batch, Person[] people, CancellationToken ct)
+    internal static async Task<(RecipientReport[] Reports, LibrarySnapshot Snapshot, IReadOnlyDictionary<string, string[]> Impacts)> BuildAsync(SqliteConnection connection, SqliteTransaction transaction,
+        CleanupBatch batch, Person[] people, CancellationToken ct, LibrarySnapshot? suppliedInventory = null, DateTimeOffset? asOf = null)
     {
-        var inventory = await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
+        var inventory = suppliedInventory ?? await InventoryAsync(connection, transaction, batch, ct).ConfigureAwait(false);
         var snapshot = await RequestSnapshotAsync(connection, transaction, inventory, people, ct).ConfigureAwait(false);
         var unverified = ReportService.UnverifiedIdentities(batch, snapshot);
         var impacts = ReportService.SharedImpacts(batch, snapshot);
-        return ([.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts))], snapshot, impacts);
+        return ([.. people.Select(person => ReportService.Build(batch, person, snapshot, unverified, sharedImpacts: impacts, now: asOf))], snapshot, impacts);
     }
     private static async Task<LibrarySnapshot> RequestSnapshotAsync(SqliteConnection connection, SqliteTransaction transaction,
         LibrarySnapshot inventory, Person[] people, CancellationToken ct)
@@ -112,10 +112,21 @@ internal static class ReportingReports
         var recipients = await ReportingNoticeRecipients.ReadAsync(connection, transaction, batch.NoticeRecipientIds, ct).ConfigureAwait(false);
         var inventory = await InventoryAsync(connection, transaction, batch, ct, true).ConfigureAwait(false);
         var snapshot = await RequestSnapshotAsync(connection, transaction, inventory, recipients.People, ct).ConfigureAwait(false);
-        return new(batch, settings, deliveries, snapshot.Connections, snapshot.Sources, snapshot.Titles, recipients.Accounts, recipients.People, snapshot.Requests);
+        var acknowledgementIds = JsonSerializer.Serialize(batch.NoticeRecipientIds.Select(id => NoticeRecipientAcknowledgementBinding.Id(batch, id)));
+        var approvals = await ReportingDb.ReadAsync<NoticeRecipientAcknowledgement>(connection, transaction,
+            "SELECT json FROM documents WHERE type='NoticeRecipientAcknowledgement' AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", acknowledgementIds)).ConfigureAwait(false);
+        var revocations = await ReportingDb.ReadAsync<NoticeRecipientAcknowledgementRevocation>(connection, transaction,
+            "SELECT json FROM documents WHERE type='NoticeRecipientAcknowledgementRevocation' AND id IN (SELECT value FROM json_each($ids))", ct,
+            ("$ids", acknowledgementIds)).ConfigureAwait(false);
+        return new NoticeQueueCapture(batch, settings, deliveries, snapshot.Connections, snapshot.Sources, snapshot.Titles, recipients.Accounts, recipients.People, snapshot.Requests)
+        {
+            Acknowledgements = approvals,
+            RevokedAcknowledgementIds = revocations.Select(revocation => revocation.Id).ToArray()
+        };
     }
 
-    private static IReadOnlyDictionary<string, CachedImage[]> Artwork(RecipientReport report, CleanupBatch batch, LibrarySnapshot snapshot, IReadOnlyDictionary<string, string[]> impacts)
+    internal static IReadOnlyDictionary<string, CachedImage[]> Artwork(RecipientReport report, CleanupBatch batch, LibrarySnapshot snapshot, IReadOnlyDictionary<string, string[]> impacts)
     {
         var result = new Dictionary<string, CachedImage[]>(StringComparer.Ordinal);
         var enabled = snapshot.Connections.Where(connection => connection.Enabled).Select(connection => connection.Id).ToHashSet(StringComparer.Ordinal);

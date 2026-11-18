@@ -19,11 +19,12 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
     /// <param name="report">The full verified entitled report.</param>
     /// <param name="allowKeepRequests">Explicit new-mail issuance of a separate keep proof; read-only callers remain read-only.</param>
     /// <param name="applicationUrl">The trusted configured root, required only for explicit keep issuance.</param>
+    /// <param name="acknowledgement">An explicit new-recipient approval, revalidated by the canonical queue writer.</param>
     /// <returns>Atomic queue inputs, including the ephemeral bearer.</returns>
-    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report, bool allowKeepRequests = false, string? applicationUrl = null)
+    public PublicNoticeIssue Issue(CleanupBatch batch, Person person, RecipientReport report, bool allowKeepRequests = false, string? applicationUrl = null, NoticeRecipientAcknowledgement? acknowledgement = null)
     {
         if (batch.Status != BatchStatus.Notices || batch.NoticesStartedAt is null || batch.CancellationRequestedAt is not null ||
-            !batch.NoticeRecipientIds.Contains(person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
+            !batch.NoticeRecipientIds.Contains(person.Id) || batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == person.Id) || person.IsSystemIdentity || person.MergedIntoId is not null || !person.ReportEnabled ||
             !person.LibraryAccessConfirmed || !LibraryAccessRules.Available(person, _clock.GetUtcNow()) || report.IdentityVerificationFailed || report.PersonId != person.Id ||
             report.BatchId != batch.Id || report.BatchRevision != batch.Revision)
         {
@@ -35,6 +36,8 @@ public sealed class PublicNoticeService(IPublicNoticeQueries queries, INoticePro
         var grant = new PublicNoticeGrant
         {
             Id = hash,
+            RecipientAcknowledgementId = acknowledgement?.Id,
+            RecipientAcknowledgementScope = acknowledgement?.ScopeHash,
             KeepOrigin = keepProof is null ? "" : new Uri(ApplicationRoot(applicationUrl ?? "")).GetLeftPart(UriPartial.Authority),
             BatchId = batch.Id,
             Revision = batch.Revision,

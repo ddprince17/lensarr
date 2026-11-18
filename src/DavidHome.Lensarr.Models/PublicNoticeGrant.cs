@@ -1,8 +1,17 @@
+using System.Text.Json.Serialization;
+
 namespace DavidHome.Lensarr.Models;
 
 /// <summary>A hash-addressed read capability; only newly issued mail may add an independent purpose-bound keep proof.</summary>
 public sealed record PublicNoticeGrant : Entity
 {
+    /// <summary>An explicit new-recipient approval reference; null retains all original capture rules without fallback.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientAcknowledgementId { get; init; }
+    /// <summary>The complete domain-separated frozen scope bound to that explicit approval.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecipientAcknowledgementScope { get; init; }
+
     /// <summary>Purpose-bound hash of an independent keep-write proof; empty keeps legacy links read-only.</summary>
     public string KeepProofHash { get; init; } = "";
     /// <summary>The trusted configured origin captured only when issuing a new keep capability.</summary>

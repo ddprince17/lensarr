@@ -18,6 +18,7 @@ public sealed class ApiExceptionHandlerTests
     [DataRow("unexpected", 500)]
     [DataRow("timeout", 500)]
     [DataRow("domain", 409)]
+    [DataRow("notice", 409)]
     [DataRow("antiforgery", 400)]
     [DataRow("bad-request", 400)]
     public async Task MiddlewareLogsTheFailureOnceAndReturnsSafeJson(string kind, int expectedStatus)
@@ -33,12 +34,14 @@ public sealed class ApiExceptionHandlerTests
         var cause = new IOException("Transport cause: provider-private-value ai-private-value smtp-private-value");
         Exception failure = kind switch
         {
+            "notice" => NoticePreparationErrors.Create("A safe recipient review description.", new(NoticePreparationKind.RecipientReview, NoticePreparationReason.AccessChanged, "captured-person", NoticePreparationAction.ReviewRecipients), cause),
             "domain" => new ReportingException("A safe conflict description.", 409, cause),
             "antiforgery" => new AntiforgeryValidationException("Internal antiforgery description.", cause),
             "bad-request" => new BadHttpRequestException("Internal binding description.", 400),
             "timeout" => new OperationCanceledException("An upstream timeout.", cause),
             _ => new InvalidOperationException("Unexpected internal description.", cause)
         };
+        failure.Data["private-object-graph"] = "provider-private-value";
         using var provider = new RecordingLoggerProvider();
         using var listener = new DiagnosticListener("Microsoft.AspNetCore");
         await using var services = new ServiceCollection()
@@ -81,7 +84,20 @@ public sealed class ApiExceptionHandlerTests
             Assert.IsFalse(logged.ToString().Contains(secret));
             Assert.IsFalse(json.RootElement.ToString().Contains(secret));
         }
-        Assert.AreEqual(kind == "domain" ? failure.Message : kind == "antiforgery"
+        if (kind == "notice")
+        {
+            var preparation = json.RootElement.GetProperty("noticePreparation");
+            Assert.AreEqual("recipientReview", preparation.GetProperty("kind").GetString());
+            Assert.AreEqual("accessChanged", preparation.GetProperty("reason").GetString());
+            Assert.AreEqual("captured-person", preparation.GetProperty("personId").GetString());
+            Assert.AreEqual("reviewRecipients", preparation.GetProperty("action").GetString());
+            Assert.AreEqual(4, preparation.EnumerateObject().Count());
+        }
+        else
+        {
+            Assert.IsFalse(json.RootElement.TryGetProperty("noticePreparation", out _));
+        }
+        Assert.AreEqual(kind is "domain" or "notice" ? failure.Message : kind == "antiforgery"
             ? "Security token expired. Refresh the page and try again." : kind == "bad-request"
                 ? "The request has invalid or missing fields." : "The operation failed. Check configuration and connection health.", error);
     }
