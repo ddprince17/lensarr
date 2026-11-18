@@ -1,4 +1,5 @@
 using DavidHome.Lensarr.Models;
+using MimeKit;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Notifications.Email;
 using DavidHome.Lensarr.Operations;
@@ -532,5 +533,12 @@ public sealed class CleanupWorkflowTests
         Assert.AreEqual("administrator@example.test", notifications.Single().Recipient);
         Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<ReportDelivery>()).Length);
         Assert.AreEqual(0, fixture.Plex.Deletes);
+        using var messageStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(server.Message));
+        var message = MimeMessage.Load(messageStream);
+        StringAssert.Contains(message.HtmlBody, "max-width:680px");
+        StringAssert.Contains(message.HtmlBody, "#315c4b");
+        StringAssert.Contains(message.HtmlBody, "Cleanup ready for review");
+        StringAssert.Contains(message.TextBody, "Sign in to Lensarr to review the current titles and operations.");
+        StringAssert.Contains(message.TextBody, "No deletion will start until you explicitly confirm it.");
     }
 }
