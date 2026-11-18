@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RunSettingsFilePath Condition="'$(RunSettingsFilePath)' == ''">$(MSBuildProjectDirectory)/../unit.runsettings</RunSettingsFilePath>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Microsoft.Extensions.Logging.Abstractions" />

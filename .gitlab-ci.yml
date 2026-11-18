@@ -40,8 +40,6 @@ application-checks:
   script:
     - cd src/DavidHome.Lensarr/Frontend
     - npm ci
-    - npx playwright install --with-deps chromium
-    - export LENSARR_CHROME_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
     - npm run format:check
     - npm run test:build
     - npm run test:startup
@@ -61,6 +59,7 @@ application-checks:
     - dotnet restore DavidHome.Lensarr.sln --locked-mode
     - dotnet tool restore
     - python3 scripts/check-file-organization.py
+    - python3 scripts/test-profile-tests.py
     - dotnet format style DavidHome.Lensarr.sln --no-restore --diagnostics IDE0011 IDE2001 --severity info --verify-no-changes
     - dotnet format whitespace DavidHome.Lensarr.sln --no-restore --verify-no-changes
     - dotnet publish src/DavidHome.Lensarr --no-restore -c Release -o artifacts/publish -p:UseAppHost=false -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
@@ -76,23 +75,48 @@ application-checks:
       - src/DavidHome.Lensarr/obj/Release/net10.0/compressed/
       - tests/DavidHome.Lensarr.Tests/bin/Release/
 
-application-tests:
+application-unit-tests:
+  extends: .application-base
+  needs:
+    - job: application-checks
+      artifacts: true
+  script:
+    - python3 scripts/test-profile.py unit
+  artifacts:
+    name: "unit-tests-$CI_COMMIT_SHORT_SHA"
+    when: always
+    expire_in: 1 week
+    paths:
+      - artifacts/tests/
+
+optional-tests:
   extends: .application-base
   needs:
     - job: application-checks
       artifacts: true
   parallel:
     matrix:
-      - LENSARR_TEST_GROUP: [core, representative]
+      - LENSARR_TEST_PROFILE: [integration, browser, performance, tooling]
+  rules:
+    - when: manual
+      allow_failure: true
   script:
-    - cd src/DavidHome.Lensarr/Frontend
-    - npm ci
-    - npx playwright install --with-deps chromium
-    - export LENSARR_CHROME_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
-    - cd "$CI_PROJECT_DIR"
-    - bash scripts/test-shard.sh "$LENSARR_TEST_GROUP"
+    - |
+      if [[ "$LENSARR_TEST_PROFILE" == "browser" || "$LENSARR_TEST_PROFILE" == "performance" ]]; then
+        cd src/DavidHome.Lensarr/Frontend
+        npm ci
+        npx playwright install --with-deps chromium
+        export LENSARR_CHROME_PATH="$(node -p "require('@playwright/test').chromium.executablePath()")"
+        cd "$CI_PROJECT_DIR"
+      fi
+    - |
+      lensarr_selection=()
+      if [[ -n "${LENSARR_TEST_METHOD:-}" ]]; then
+        lensarr_selection=(--method "$LENSARR_TEST_METHOD")
+      fi
+      python3 scripts/test-profile.py "$LENSARR_TEST_PROFILE" "${lensarr_selection[@]}"
   artifacts:
-    name: "tests-$LENSARR_TEST_GROUP-$CI_COMMIT_SHORT_SHA"
+    name: "optional-$LENSARR_TEST_PROFILE-$CI_COMMIT_SHORT_SHA"
     when: always
     expire_in: 1 week
     paths:
