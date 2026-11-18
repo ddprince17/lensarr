@@ -433,7 +433,7 @@ export class ReportsController extends FeatureController<ReportsState> {
           feedback:
             decision === 'accepted'
               ? 'Saved. This exact scope is preserved.'
-              : 'Saved. Keep request declined. Independent preservation rules still apply.',
+              : 'Saved. Keep request declined. Separate preservation rules are unchanged.',
         },
       };
       return true;
