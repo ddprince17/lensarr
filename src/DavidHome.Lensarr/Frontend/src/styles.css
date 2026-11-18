@@ -1419,15 +1419,51 @@ tbody tr:hover {
 .deliveries-table th:nth-child(3) {
   width: 16%;
 }
-.keep-requests-table th:nth-child(1),
-.keep-requests-table th:nth-child(5) {
-  width: 20%;
+.keep-requests-table th:nth-child(1) {
+  width: 14%;
 }
 .keep-requests-table th:nth-child(2) {
-  width: 32%;
+  width: 27%;
 }
 .keep-requests-table th:nth-child(3) {
-  width: 15%;
+  width: 20%;
+}
+.keep-requests-table th:nth-child(4) {
+  width: 11%;
+}
+.keep-requests-table th:nth-child(5) {
+  width: 10%;
+}
+.keep-requests-table th:nth-child(6),
+.keep-requests-table td:nth-child(6) {
+  width: 220px;
+}
+.keep-requests-table td[data-label="Decision"] .table-actions > button {
+  white-space: nowrap;
+}
+.keep-decision-form label {
+  line-height: 1.5;
+}
+.keep-decision-form textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+.keep-decision-context {
+  margin-top: 0;
+  line-height: 1.6;
+}
+.keep-decision-consequence {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.keep-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 @media (max-width: 720px) {
   .table-wrap table {
@@ -1470,6 +1506,52 @@ tbody tr:hover {
     content: attr(data-label);
     color: var(--muted);
     font-size: 10px;
+  }
+  .table-wrap .keep-requests-table {
+    min-width: 0;
+  }
+  .keep-requests-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .keep-requests-table tbody,
+  .keep-requests-table tr,
+  .keep-requests-table td {
+    display: block;
+    width: 100%;
+  }
+  .keep-requests-table tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .keep-requests-table tr:last-child {
+    border-bottom: 0;
+  }
+  .keep-requests-table td {
+    padding: 5px 14px;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .keep-requests-table td:nth-child(6) {
+    width: 100%;
+  }
+  .keep-requests-table td[data-label]:not([data-label="Decision"]) {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    column-gap: 10px;
+  }
+  .keep-requests-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .keep-requests-table td[data-label="Decision"]::before {
+    display: block;
+    margin-bottom: 5px;
   }
 }
 .title-cell {

@@ -1,6 +1,7 @@
 import './listing-search';
 import { html, nothing } from 'lit';
 import type { KeepRequest } from '../models/keep-request';
+import type { KeepDecisionEdit } from '../models/keep-decision-edit';
 import type { Person } from '../models/person';
 import { badge } from '../templates/badge';
 import { empty } from '../templates/empty';
@@ -19,11 +20,9 @@ export class KeepRequestsTable extends LightDomElement {
     admin: { type: Boolean },
     busy: { type: Boolean },
     onDecision: { attribute: false },
+    onEditDecision: { attribute: false },
     onRefresh: { attribute: false },
     decisions: { attribute: false },
-    editing: { state: true },
-    answer: { state: true },
-    explanation: { state: true },
   };
   listing?: PagedListing<KeepRequest>;
   revision = 0;
@@ -32,21 +31,19 @@ export class KeepRequestsTable extends LightDomElement {
   admin = false;
   busy = false;
   decisions: ReportsState['keepDecisions'] = {};
-  editing = '';
-  answer = 'declined';
-  explanation = '';
   onDecision: (id: string, decision: string, reason?: string) => Promise<boolean> = async () =>
     false;
+  onEditDecision: (
+    request: KeepRequest,
+    decision: string,
+    reason: string,
+  ) => Promise<void> = async () => {};
   onRefresh: () => Promise<void> = async () => {};
 
   private async save(row: KeepRequest, decision: string, reason?: string): Promise<void> {
     if (this.decisions[row.id]?.saving) return;
     const active = document.activeElement;
     if (await this.onDecision(row.id, decision, reason)) {
-      if (this.editing === row.id) {
-        this.editing = '';
-        this.explanation = '';
-      }
       await this.updateComplete;
       if (
         document.activeElement === active ||
@@ -57,20 +54,11 @@ export class KeepRequestsTable extends LightDomElement {
     }
   }
 
-  private async cancelEdit(): Promise<void> {
-    const id = this.editing;
-    this.editing = '';
-    this.explanation = '';
-    await this.updateComplete;
-    this.querySelector<HTMLButtonElement>(`[data-keep-change="${CSS.escape(id)}"]`)?.focus();
-  }
-
   private actions(row: KeepRequest) {
     if (!this.admin) return nothing;
     const progress = this.decisions[row.id];
     const saving = !!progress?.saving;
     const disabled = saving || this.busy;
-    const correcting = this.editing === row.id;
     return html` ${
         row.status === 'pending' && row.canDecide
           ? html`<div class="table-actions">
@@ -88,96 +76,28 @@ export class KeepRequestsTable extends LightDomElement {
                 Decline
               </button>
             </div>`
-          : row.canChangeDecision && !correcting
+          : row.canChangeDecision
             ? html`<button
                 class="button small"
                 data-keep-change=${row.id}
                 ?disabled=${disabled}
-                @click=${async () => {
-                  this.editing = row.id;
-                  this.answer = row.status === 'accepted' ? 'declined' : 'accepted';
-                  this.explanation = '';
-                  await this.updateComplete;
-                  this.querySelector<HTMLSelectElement>(
-                    `[data-keep-answer="${CSS.escape(row.id)}"]`,
-                  )?.focus();
+                @click=${(event: Event) => {
+                  const trigger = event.currentTarget as HTMLElement;
+                  this.dispatchEvent(
+                    new CustomEvent<KeepDecisionEdit>('keep-decision-edit', {
+                      bubbles: true,
+                      detail: {
+                        request: row,
+                        returnFocus: trigger,
+                        onSave: this.onEditDecision,
+                      },
+                    }),
+                  );
                 }}
               >
                 Change answer
               </button>`
             : nothing
-      }
-      ${
-        correcting
-          ? html`<form
-              class="max-w-md"
-              aria-label=${'Change answer for ' + row.itemTitle}
-              @submit=${(event: SubmitEvent) => {
-                event.preventDefault();
-                const reason = this.explanation.trim();
-                if (!disabled && reason.length >= 3 && reason.length <= 1000)
-                  void this.save(row, this.answer, reason);
-              }}
-              @keydown=${(event: KeyboardEvent) => {
-                if (event.key === 'Escape' && !saving) {
-                  event.preventDefault();
-                  void this.cancelEdit();
-                }
-              }}
-            >
-              <label class="block"
-                >New answer<select
-                  class="input w-full"
-                  data-keep-answer=${row.id}
-                  aria-label="New answer"
-                  .value=${this.answer}
-                  ?disabled=${disabled}
-                  @change=${(event: Event) => {
-                    this.answer = (event.target as HTMLSelectElement).value;
-                  }}
-                >
-                  <option value="accepted" ?disabled=${row.status === 'accepted'}>
-                    Keep title
-                  </option>
-                  <option value="declined" ?disabled=${row.status === 'declined'}>Decline</option>
-                </select></label
-              >
-              <label class="block mt-2"
-                >Reason for changing this answer<textarea
-                  class="input w-full"
-                  rows="3"
-                  required
-                  minlength="3"
-                  maxlength="1000"
-                  .value=${this.explanation}
-                  ?disabled=${disabled}
-                  @input=${(event: Event) => {
-                    this.explanation = (event.target as HTMLTextAreaElement).value;
-                  }}
-                ></textarea>
-              </label>
-              <p class="muted text-xs">
-                Only this request’s rule changes. Other rules and the original waiting period
-                remain.
-              </p>
-              <div class="table-actions mt-2">
-                <button
-                  class="button small"
-                  type="submit"
-                  ?disabled=${disabled || this.explanation.trim().length < 3}
-                >
-                  Save answer</button
-                ><button
-                  class="button small"
-                  type="button"
-                  ?disabled=${saving}
-                  @click=${() => void this.cancelEdit()}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>`
-          : nothing
       }
       <p class="mt-2" role="status" tabindex="-1" data-keep-status=${row.id}>
         ${saving ? 'Saving answer…' : progress?.feedback || ''}
@@ -210,17 +130,17 @@ export class KeepRequestsTable extends LightDomElement {
             ${this.requests.map(
               (k) =>
                 html`<tr data-keep-request=${k.id}>
-                  <td>
+                  <td data-label="Person">
                     ${k.personName || this.people.find((p) => p.id === k.personId)?.name || k.personId.slice(0, 12)}
                   </td>
-                  <td class="whitespace-normal max-w-md">
+                  <td data-label="Planned scope" class="whitespace-normal max-w-md">
                     ${k.itemTitle}
                     <div class="muted text-xs">${k.scopeLabel}</div>
                   </td>
-                  <td class="whitespace-normal max-w-md">${k.reason}</td>
-                  <td>${date(k.createdAt)}</td>
-                  <td>${badge(k.status)}</td>
-                  <td>${this.actions(k)}</td>
+                  <td data-label="Reason" class="whitespace-normal max-w-md">${k.reason}</td>
+                  <td data-label="Submitted">${date(k.createdAt)}</td>
+                  <td data-label="Status">${badge(k.status)}</td>
+                  <td data-label="Decision">${this.actions(k)}</td>
                 </tr>`,
             )}
           </tbody>

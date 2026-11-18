@@ -397,6 +397,33 @@ export class CleanupController extends FeatureController<CleanupState> {
       decision === 'accepted' ? 'Title preserved.' : 'Keep request declined.',
     );
   }
+
+  public async changeKeepDecision(
+    request: KeepRequest,
+    decision: string,
+    reason: string,
+  ): Promise<void> {
+    if (!request.canChangeDecision) {
+      throw new Error(
+        'This keep request can no longer be changed. Refresh the requests and try again.',
+      );
+    }
+    const updated = await api<KeepRequest>(`/keep-requests/${request.id}/decision`, 'POST', {
+      decision,
+      expectedVersion: request.decisionVersion,
+      expectedPlanRevision: request.planRevision,
+      reason,
+    });
+    this.state.keepRequests = this.state.keepRequests.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+    this.keepListing.state.items = this.keepListing.state.items.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+    this.workspace.notify(
+      decision === 'accepted' ? 'Keep request accepted.' : 'Keep request declined.',
+    );
+  }
   async refreshBatches() {
     await Promise.all([
       this.batchListing.load(

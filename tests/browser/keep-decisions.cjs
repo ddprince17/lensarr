@@ -6,7 +6,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   const data = JSON.parse(input);
   const browser = await chromium.launch({ executablePath: process.env.LENSARR_CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   try {
-    const context = await browser.newContext({ viewport: { width: data.width, height: 1000 } });
+    const context = await browser.newContext({ viewport: { width: data.width, height: data.width <= 720 ? 844 : 1000 } });
     const session = await (await context.request.get(`${data.origin}/api/v1/auth/session`)).json();
     expect((await context.request.post(`${data.origin}/api/v1/auth/login`, { headers: { 'X-CSRF-TOKEN': session.csrf }, data: { username: 'notice-admin', password: 'notice-test-password-123' } })).status()).toBe(200);
     const page = await context.newPage();
@@ -23,6 +23,13 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await page.goto(`${data.origin}/#reports`);
     const row = page.locator(`[data-keep-request="${data.keepId}"]`);
     await expect(row).toContainText('Please retain');
+    const keepTitle = row.getByRole('button', { name: 'Keep title', exact: true });
+    const keepTitleGeometry = await keepTitle.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    });
+    expect(keepTitleGeometry.height).toBeLessThan(42);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const initialMs = Date.now() - started;
     expect(initialMs).toBeLessThan(1000);
@@ -44,10 +51,18 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(keepReads).toBe(initialKeepReads + 1);
     let release;
     const blocked = new Promise(resolve => { release = resolve; });
+    let releaseCorrection;
+    let markCorrectionStarted;
+    const correctionBlocked = new Promise(resolve => { releaseCorrection = resolve; });
+    const correctionStarted = new Promise(resolve => { markCorrectionStarted = resolve; });
     let conflict = false;
     await page.route('**/keep-requests/*/decision', async route => {
       writes++;
       if (writes === 1) await blocked;
+      if (writes === 3) {
+        markCorrectionStarted();
+        await correctionBlocked;
+      }
       if (conflict) {
         conflict = false;
         await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'This request changed. Refresh before deciding again.' }) });
@@ -60,25 +75,73 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(writes).toBe(1);
     release();
     await expect(row.getByRole('status')).toContainText('Saved. This exact scope is preserved.');
-    await row.getByRole('button', { name: 'Change answer' }).click();
-    const form = row.getByRole('form');
+    const editTrigger = row.getByRole('button', { name: 'Change answer', exact: true });
+    const readsBeforeModal = keepReads;
+    const editStarted = Date.now();
+    await editTrigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Change keep decision', exact: true });
+    await expect(dialog).toBeVisible();
+    const editOpenMs = Date.now() - editStarted;
+    expect(editOpenMs).toBeLessThan(1000);
+    expect(keepReads).toBe(readsBeforeModal);
+    const form = dialog.getByRole('form');
     await expect(form.getByLabel('New answer', { exact: true })).toBeFocused();
-    await form.getByLabel('New answer', { exact: true }).selectOption('declined');
-    const reason = form.getByLabel('Reason for changing this answer', { exact: true });
+    await expect(dialog).toContainText('lid40');
+    await expect(dialog).toContainText('The Old Guard 2');
+    await expect(dialog).toContainText('Current answer: Keep title');
+    await expect(dialog).toContainText('Other rules and the original waiting period remain.');
+    await expect(form.getByRole('button', { name: 'Save answer' })).toBeDisabled();
+    const editorGeometry = await dialog.evaluate(element => {
+      const dialog = element.getBoundingClientRect();
+      const textarea = element.querySelector('textarea').getBoundingClientRect();
+      return { dialogWidth: dialog.width, textareaWidth: textarea.width, viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth };
+    });
+    expect(editorGeometry.dialogWidth).toBeLessThanOrEqual(editorGeometry.viewportWidth);
+    expect(editorGeometry.textareaWidth).toBeGreaterThan(180);
+    expect(editorGeometry.documentWidth).toBeLessThanOrEqual(editorGeometry.viewportWidth);
+    await page.screenshot({ path: `/tmp/keep-decision-${data.width}-light.png` });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.screenshot({ path: `/tmp/keep-decision-${data.width}-dark.png` });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+    const close = dialog.getByRole('button', { name: 'Close dialog', exact: true });
+    await cancel.focus();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(editTrigger).toBeFocused();
+
+    await editTrigger.click();
+    const reopened = page.getByRole('dialog', { name: 'Change keep decision', exact: true });
+    const reopenedForm = reopened.getByRole('form');
+    await expect(reopenedForm.getByLabel('New answer', { exact: true })).toBeFocused();
+    await reopenedForm.getByLabel('New answer', { exact: true }).selectOption('declined');
+    const reason = reopenedForm.getByLabel('Reason for changing this answer', { exact: true });
     await reason.fill('Correct this answer while preserving manual rules');
     conflict = true;
-    await form.getByRole('button', { name: 'Save answer' }).click();
-    await expect(row.getByRole('alert')).toContainText('Refresh before deciding again');
+    await reopenedForm.getByRole('button', { name: 'Save answer' }).click();
+    await expect(reopened.getByRole('alert')).toContainText('Refresh before deciding again');
     await expect(reason).toHaveValue('Correct this answer while preserving manual rules');
-    await form.getByRole('button', { name: 'Save answer' }).click();
-    await expect(form).toHaveCount(0);
+    await reopenedForm.getByRole('button', { name: 'Save answer' }).click();
+    await correctionStarted;
+    await expect(reopenedForm.getByRole('button', { name: 'Saving answer…', exact: true })).toBeDisabled();
+    await expect(reopened.getByRole('button', { name: 'Close dialog', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(reopened).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    releaseCorrection();
+    await expect(reopened).toHaveCount(0);
+    await expect(editTrigger).toBeFocused();
     await expect(row.getByRole('status')).toContainText('Keep request declined');
     expect(keepReads).toBe(initialKeepReads + 1);
     expect(documents).toBe(1);
     expect(errors).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole('searchbox', { name: 'Search keep requests', exact: true })).toHaveValue('first');
-    console.log(JSON.stringify({ width: data.width, initialMs, filterMs, initialKeepReads, filterDataRequests: 1, filterPayloadBytes, decisionPosts: writes, documentLoads: documents, targetedCommittedRow: true, conditions: 'small synthetic Release Kestrel, normal admin login, no SMTP/provider calls; server and serialization timings not separately measured' }));
+    console.log(JSON.stringify({ width: data.width, initialMs, filterMs, editOpenMs, initialKeepReads, filterDataRequests: 1, filterPayloadBytes, decisionPosts: writes, documentLoads: documents, keepButtonGeometry, editorGeometry, targetedCommittedRow: true, conditions: 'small synthetic Release Kestrel, normal admin login, light/dark modal captures; no SMTP/provider calls; server and serialization timings not separately measured' }));
   } finally {
     await browser.close();
   }
