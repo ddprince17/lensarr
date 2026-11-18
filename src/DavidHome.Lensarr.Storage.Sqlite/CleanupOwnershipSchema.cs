@@ -79,6 +79,7 @@ internal static class CleanupOwnershipSchema
           DELETE FROM cleanup_plan_scopes WHERE batch=NEW.id AND EXISTS(SELECT 1 FROM documents d WHERE d.type='CleanupBatch' AND d.id=NEW.id
             AND json_extract(d.json,'$.status')<>'executing' AND json_extract(d.json,'$.revision')=json_extract(NEW.json,'$.revision'));
         END;
+        """ + "CREATE TRIGGER IF NOT EXISTS cleanup_plan_cancel_delete AFTER DELETE ON documents WHEN OLD.type='CleanupCancellation' BEGIN " + Refresh("OLD.id") + " END;" + """
         CREATE TRIGGER IF NOT EXISTS cleanup_plan_file_identity AFTER INSERT ON reporting_cleanup_inventory_files
         BEGIN
           INSERT OR IGNORE INTO cleanup_plan_resources(kind,key,batch,item)

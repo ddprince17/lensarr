@@ -129,7 +129,7 @@ public sealed class TitleAssetIdentity
         return "shared:" + Identity.For(connection.SharedMediaGroupId!, titleKey, scope, name.ToLowerInvariant());
     }
 
-    private static string SourceKey(SourceItem item, MediaFile file) => "source:" + item.ConnectionId + ":" + (AssetIdentity.Normalize(file.Path) ?? file.Path);
+    private static string SourceKey(SourceItem item, MediaFile file) => AssetIdentity.SourceReference(item.ConnectionId, file.Path);
 
     private static string Root(Dictionary<string, string> parents, string key)
     {

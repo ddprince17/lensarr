@@ -75,6 +75,8 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
             await SqliteReportingStore.WriteDocumentAsync(connection, transaction, change, ct, insertOnly: true).ConfigureAwait(false);
         }
         await new ReportingProjection(connection, transaction).ApplyAsync(changes, ct).ConfigureAwait(false);
+        await RetainReferencesAsync(connection, transaction, current.SelectMany(candidate => candidate.Metrics.Item.FileReferenceKeys.Select(key =>
+            (Batch: batch.Id, Item: candidate.Metrics.Item.Key, Key: key))), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         transaction.Commit();
     }
@@ -152,6 +154,7 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
         {
             await ReportingDb.ExecuteAsync(connection, transaction, CleanupOwnershipSchema.Refresh("$id"), ct, ("$id", id)).ConfigureAwait(false);
         }
+        await RetainSourceReferencesAsync(connection, transaction, ids, ct).ConfigureAwait(false);
         var ready = ids.Length < limit;
         if (ready)
         {
@@ -197,6 +200,52 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
         }
         return [.. conflicts];
     }
+
+    private static async Task RetainSourceReferencesAsync(SqliteConnection connection, SqliteTransaction transaction, string[] batchIds, CancellationToken ct)
+    {
+        if (batchIds.Length == 0)
+        {
+            return;
+        }
+        var json = JsonSerializer.Serialize(batchIds);
+        var sources = await ReportingDb.ReadAsync<SourceItem>(connection, transaction, """
+            SELECT json FROM documents WHERE type='SourceItem' AND id IN(
+              SELECT key FROM cleanup_plan_resources WHERE kind='source' AND batch IN (SELECT value FROM json_each($batches)))
+            """, ct, ("$batches", json)).ConfigureAwait(false);
+        var map = sources.ToDictionary(source => source.Id);
+        var references = new List<(string Batch, string Item, string Key)>();
+        await using (var command = ReportingDb.Command(connection, transaction,
+            "SELECT batch,item,key FROM cleanup_plan_resources WHERE kind='source' AND batch IN (SELECT value FROM json_each($batches))", ("$batches", json)))
+        {
+            await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    if (map.TryGetValue(reader.GetString(2), out var source))
+                    {
+                        references.AddRange(source.Files.Select(file =>
+                            (reader.GetString(0), reader.GetString(1), AssetIdentity.SourceReference(source.ConnectionId, file.Path))));
+                    }
+                }
+            }
+        }
+        await RetainReferencesAsync(connection, transaction, references, ct).ConfigureAwait(false);
+    }
+
+    private static Task RetainReferencesAsync(SqliteConnection connection, SqliteTransaction transaction,
+        IEnumerable<(string Batch, string Item, string Key)> references, CancellationToken ct) =>
+        ReportingDb.ExecuteAsync(connection, transaction, """
+            INSERT INTO cleanup_plan_resources(kind,key,batch,item)
+            SELECT DISTINCT 'file',json_extract(value,'$.key'),json_extract(value,'$.batch'),json_extract(value,'$.item')
+              FROM json_each($references) reference WHERE NOT EXISTS(SELECT 1 FROM cleanup_plan_resources existing
+                WHERE existing.kind='file' AND existing.key=json_extract(reference.value,'$.key')
+                  AND existing.batch=json_extract(reference.value,'$.batch') AND existing.item=json_extract(reference.value,'$.item'))
+            """, ct, ("$references", JsonSerializer.Serialize(references.Distinct().Select(reference => new
+        {
+            batch = reference.Batch,
+            item = reference.Item,
+            key = reference.Key
+        }))));
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
     {

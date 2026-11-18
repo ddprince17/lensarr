@@ -45,7 +45,7 @@ internal static class ReportingCleanupOwnership
           JOIN cleanup_plan_resources r ON r.kind='source' AND r.key=i.id WHERE {{MemberMatch}} AND ($ownershipBatch IS NULL OR r.batch<>$ownershipBatch))
         OR EXISTS(SELECT 1 FROM reporting_cleanup_inventory_sources i
           JOIN reporting_cleanup_inventory_files f ON f.root=i.root AND f.source=i.id
-          JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference) WHERE {{MemberMatch}} AND ($ownershipBatch IS NULL OR r.batch<>$ownershipBatch))
+          JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference,cleanup_source_reference(i.connection,f.path)) WHERE {{MemberMatch}} AND ($ownershipBatch IS NULL OR r.batch<>$ownershipBatch))
         """;
 
     internal static Task PrepareAsync(SqliteConnection connection, SqliteTransaction transaction, string librariesJson, string? ownershipBatch, CancellationToken ct) =>
@@ -66,7 +66,7 @@ internal static class ReportingCleanupOwnership
               UNION SELECT n.id,r.batch,o.name FROM selected n
                 JOIN reporting_cleanup_inventory_sources i ON {{MemberMatch}}
                 JOIN reporting_cleanup_inventory_files f ON f.root=i.root AND f.source=i.id
-                JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference)
+                JOIN cleanup_plan_resources r ON r.kind='file' AND r.key IN (f.asset,f.reference,cleanup_source_reference(i.connection,f.path))
                 JOIN cleanup_plan_scopes o ON o.batch=r.batch AND o.item=r.item
             )
         """;
