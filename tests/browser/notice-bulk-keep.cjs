@@ -80,12 +80,16 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(writes).toHaveLength(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.reload();
-    await expect(page.locator('#notice-keep-help')).toContainText('reopen the original link');
-    await expect(page.locator('#notice-selection')).toBeHidden();
+    await expect(page.locator('#notice-keep-help')).toContainText('Choose an item');
+    await expect(page.locator('#notice-selection')).toBeVisible();
+    await page.getByLabel('Show planned items').selectOption('related');
+    await expect(page.getByText('Your keep request was accepted.')).toHaveCount(1);
+    await expect(page.getByText('Your keep request was declined.')).toHaveCount(1);
+    await expect(page.getByText('Your keep request is pending administrator review.', { exact: true }).first()).toBeVisible();
     await page.goto(link);
     await expect(page.getByLabel('Select eligible items on this page')).toBeVisible();
     expect(await context.cookies()).toHaveLength(0);
-    console.log(JSON.stringify({ width: data.width, selected: 25, mutation404PreservedRead: true, reloadReadOnly: true, reopenedWrite: true }));
+    console.log(JSON.stringify({ width: data.width, selected: 25, mutation404PreservedRead: true, reloadAuthorityPreserved: true, reopenedWrite: true }));
     await context.close();
   } finally {
     await browser.close();

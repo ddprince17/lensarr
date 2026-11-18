@@ -74,10 +74,31 @@ const isFilter = (value: string): value is NoticeItemFilter =>
 let submittedFilter: NoticeItemFilter = filterHint && isFilter(filterHint) ? filterHint : 'all';
 history.replaceState(null, '', location.pathname);
 let token = fragment;
+const proofStorageKey = (grant: string): string => storageKey + '.keep:' + grant;
+function saveAuthority(): void {
+  const previousToken = sessionStorage.getItem(storageKey);
+  if (previousToken) sessionStorage.removeItem(proofStorageKey(previousToken));
+  sessionStorage.setItem(storageKey, token);
+  if (keepProof) sessionStorage.setItem(proofStorageKey(token), keepProof);
+}
+function clearProof(): void {
+  keepProof = '';
+  try {
+    sessionStorage.removeItem(proofStorageKey(token));
+  } catch {
+    console.warn('Private notice request proof storage could not be cleared.');
+  }
+}
+function restoreProof(): void {
+  const saved = sessionStorage.getItem(proofStorageKey(token));
+  keepProof = saved && /^[A-Za-z0-9_-]{43}$/.test(saved) ? saved : '';
+  if (saved && !keepProof) sessionStorage.removeItem(proofStorageKey(token));
+}
 try {
-  if (token) sessionStorage.setItem(storageKey, token);
+  if (token) saveAuthority();
   else {
     token = sessionStorage.getItem(storageKey) ?? '';
+    restoreProof();
     const restored = sessionStorage.getItem(filterStorageKey);
     if (filterHint === null && restored && isFilter(restored)) submittedFilter = restored;
   }
@@ -186,8 +207,8 @@ function revoke(): void {
   submittedSearch = '';
   retry.hidden = true;
   status.textContent = 'This private notice link is invalid or has expired.';
+  clearProof();
   token = '';
-  keepProof = '';
   try {
     sessionStorage.removeItem(storageKey);
     sessionStorage.removeItem(filterStorageKey);
@@ -203,6 +224,7 @@ function render(page: NoticePage, elapsed: number): void {
     revoke();
     return;
   }
+  if (!page.canRequestKeep && keepProof) clearProof();
   plan.textContent = page.planName;
   count.textContent = `${page.total} planned items in your notice. ${page.filterTotal} in this filter before search.`;
   status.textContent = page.items.length
@@ -211,7 +233,7 @@ function render(page: NoticePage, elapsed: number): void {
   keepHelp.textContent = page.canRequestKeep
     ? 'Choose an item and explain why you would like it kept. Requests wait for an administrator’s decision.'
     : page.keepRequestsSupported
-      ? 'This tab can read your notice. To request an item be kept, reopen the original link in your notice email; its separate request proof is not saved in browser storage.'
+      ? 'This tab can read your notice. To request an item be kept, reopen the original link in your notice email; this tab does not have its separate request proof.'
       : 'This older notice link is read-only. Linked application users can request an item be kept from Reports; this email link cannot submit a request.';
   visibleEligible = page.canRequestKeep
     ? page.items.filter((item) => item.position !== null && !item.keepStatus)
@@ -661,7 +683,7 @@ window.addEventListener('hashchange', () => {
   keepProof = parts.length === 2 && /^[A-Za-z0-9_-]{43}$/.test(parts[1] ?? '') ? parts[1]! : '';
   invalid = false;
   try {
-    sessionStorage.setItem(storageKey, token);
+    saveAuthority();
   } catch {
     console.warn('Private notice tab storage is unavailable; reopen the email link after reload.');
   }
@@ -722,6 +744,11 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && !invalid) {
     clearContent();
+    try {
+      restoreProof();
+    } catch {
+      console.warn('Private notice request proof storage is unavailable.');
+    }
     void loadPage(currentCursor).then(watch);
   }
 });
