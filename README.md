@@ -279,25 +279,44 @@ Create your administrator account in the browser on first launch. Use a separate
 
 `npm run build` generates minified JavaScript, CSS and HTML in `wwwroot/dist`, including the HTML inside Lit template strings. Terser handles JavaScript; a production-only template loader compacts embedded markup while preserving Lit bindings, property-name case, inline word spacing and preformatted text. This follows [Lit’s production guidance](https://lit.dev/docs/tools/production/). Content-hashed bundle names invalidate older cached assets. Production builds enforce a 250 kB asset limit and a 300 kB entry-point limit. Build the frontend before building or publishing the .NET host; GitHub Actions and the Dockerfile already follow this order. The host uses [ASP.NET Core static assets](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-10.0) for precompressed Gzip/Brotli delivery and ETags. Hashed bundles can be cached for a year; the entry page revalidates to pick up new bundle names. Development watch builds remain unminified. After rebuilding frontend assets locally, rebuild and restart the .NET host so its static-asset manifest and precompressed files match the new bundle names.
 
-The opt-in browser tests create the first administrator through the initial setup form, verify automatic sign-in, and perform real API-backed desktop/mobile workflows against an isolated local app with demo data:
+Required test CI runs business-logic unit tests only. `tests/test-profiles.json` explicitly classifies every fully qualified test method; `tests/unit.runsettings` is also the default for plain `dotnet test`. An explicit `dotnet test --filter ...` is an on-demand override rather than an intersection with the default; use the profile runner when you need its full inventory audit. Unit tests use pure rules and small in-memory collaborators. Real SQLite, hosted HTTP, DI wiring, filesystem/process, browser, scale/allocation and performance tests remain available on demand even when they are fast or verify security boundaries. No test bodies, timing budgets or assertions are disabled.
+
+After the frontend build and package restore above:
 
 ```bash
-dotnet test DavidHome.Lensarr.sln --settings tests/browser.runsettings
+dotnet build tests/DavidHome.Lensarr.Tests --no-restore -c Release
+python3 scripts/test-profile.py unit
+python3 scripts/test-profile.py --inventory-only
 ```
 
-It uses `/usr/bin/google-chrome` by default; override `LENSARR_CHROME_PATH` for your environment. Screenshots are written to `artifacts/browser/`. Test credentials exist only in isolated test data. The tests never contact your providers, send real email or delete real media.
+The profile runner checks the complete assembly discovery against the explicit manifest, verifies exact method filters, and proves that the unit and optional DataRow inventories partition full discovery. It then compares the real TRX against the selected profile: missing, extra, skipped or failed cases cannot be reported as a complete pass. Inventory artifacts under `artifacts/tests/<profile>/` retain fully qualified methods and SHA-256 Counters of normalized display labels without duplicating sample payloads. New or removed test methods require an intentional manifest update; regenerate and review the unit default with `python3 scripts/test-profile.py --write-unit-settings`.
 
-CI publishes the host before running web/browser tests so they verify production Gzip/Brotli responses and cache headers. To run against a local publish, pass `--environment LENSARR_WEB_TEST_PUBLISH_PATH=/absolute/path/to/publish` to `dotnet test`. Without this option, web tests use the development build and its Gzip assets.
+Optional suites are explicit commands (all require the Release test build):
+
+```bash
+python3 scripts/test-profile.py integration
+python3 scripts/test-profile.py browser
+python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.PublicNoticeBrowserTests.MaximumPlanPagesAndSearchMeetTheRenderedBudgetOnLargeUnrelatedInventory
+python3 scripts/test-profile.py tooling
+```
+
+An optional `--method` selects one exact method in that profile, including all its DataRows. Partial selection is rejected for the required unit profile. `scripts/test-shard.sh` is a thin wrapper around these profiles; the old broad `core`/`representative` selectors are superseded.
+
+GitLab exposes the four optional profiles as manual, nonblocking jobs; set `LENSARR_TEST_METHOD` when launching a job to select one exact method. GitHub exposes the same profiles through **Run workflow** (`test_profile`, with optional `test_method`). Neither provider downloads Chrome or starts an optional test suite on an ordinary push/MR. Frontend Node unit tests, production builds, type/style/organization checks and dependency security gates remain required.
+
+Browser tests use `/usr/bin/google-chrome` by default; override `LENSARR_CHROME_PATH` locally or install Chromium only when needed (`cd src/DavidHome.Lensarr/Frontend && npx playwright install --with-deps chromium`). They create isolated application/auth data and perform real API-backed desktop/mobile workflows without contacting your providers, sending real email or deleting real media. Screenshots are written to `artifacts/browser/`. The performance profile includes large fixtures and browser budgets; it may be expensive, so select the exact method needed.
+
+CI builds the host before optional web/browser tests so they can verify production Gzip/Brotli responses and cache headers. For a local publish, set `LENSARR_WEB_TEST_PUBLISH_PATH` to its absolute directory. Without it, web tests use checkout build assets. Tooling tests include source-contract and GitVersion/process checks; restore the version tool with `dotnet tool restore` before requesting that profile.
 
 Cleanup load benchmarks use an isolated synthetic Jellyfin catalog (720 movies, 152 series, 3,590 episodes, nine people, 40,482 counters and no play events), including protected, recently played, never-played, shared-file and unknown-numbering scopes. They create their own database once per test process. `LENSARR_CLEANUP_LOAD_DATABASE` may point to an existing **synthetic benchmark** database to reuse it read-only; the browser app always uses its own SQLite backup. Never supply a live application database. Chrome, production assets, the build/runtime, viewport, request counts, payloads, server phases and every action-to-usable-paint timing are recorded in `artifacts/browser/cleanup-load-latency.jsonl` and test output.
 
 On controlled Release hardware without a debugger or overlapping test/build jobs, enforce **every** navigation, paging and Show ineligible sample below 1,000 ms:
 
 ```bash
-LENSARR_CLEANUP_STRICT_LATENCY=1 dotnet test tests/DavidHome.Lensarr.Tests --no-restore -c Release -m:1 --filter 'FullyQualifiedName~CleanupLoadBrowserTests|FullyQualifiedName~CleanupLoadLatencyTests'
+LENSARR_CLEANUP_STRICT_LATENCY=1 python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.CleanupLoadBrowserTests.CounterHeavyNavigationAndToggleLatency
 ```
 
-Without that explicit flag, shared CI records the same raw timings and functional assertions, but its summary sets `strictLatencyPassed` to false: CI success alone does not establish subsecond latency on unknown hardware. Deterministic VM/allocation/raw-document guards, prepared-proof checks, single discovery requests and local selection assertions remain active independently of timing mode. `npm run test:listings` also verifies the mode/reporting contract. Capture an idle run and a representative concurrent synthetic import run separately; preserve all misses rather than discarding outliers. During development, one global 96-episode controller sample measured 1,071 ms while a separate SQLite regression suite overlapped (1,032 ms in readiness); that correlation did not establish the sole cause and was not accepted as a strict pass.
+Without that explicit flag, an explicitly requested performance run records the same raw timings and functional assertions, but its summary sets `strictLatencyPassed` to false: CI success alone does not establish subsecond latency on unknown hardware. Deterministic VM/allocation/raw-document guards, prepared-proof checks, single discovery requests and local selection assertions remain active independently of timing mode. `npm run test:listings` also verifies the mode/reporting contract. Capture an idle run and a representative concurrent synthetic import run separately; preserve all misses rather than discarding outliers. During development, one global 96-episode controller sample measured 1,071 ms while a separate SQLite regression suite overlapped (1,032 ms in readiness); that correlation did not establish the sole cause and was not accepted as a strict pass.
 
 The solution follows the adjacent DavidHome reference: `src/` projects for Models, Contracts, Core, storage, integrations, AI, notifications and the web host; `tests/`; central package versions; DI extension methods; and a host-local Webpack frontend. Each C# type has its own file. Details are in [architecture](docs/architecture.md), [the implementation plan](docs/implementation-plan.md), [the application API](docs/application-api.md), [coding standards review](docs/code-review.md), and [validation results](docs/validation.md).
 

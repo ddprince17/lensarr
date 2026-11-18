@@ -373,9 +373,11 @@ const {
     expect(unchangedPlan.status).toBe('notices');
     expect(unchangedPlan.targets[0].sourceItemIds).toEqual(['notice-plex']);
     expect(unchangedPlan.targets[0].libraryIds).toEqual(['plex:movies']);
-    const reviewTrigger = page.getByRole('button', { name: 'Review recipients', exact: true });
+    const sendTrigger = page.getByRole('button', { name: 'Send notices', exact: true });
+    await expect(sendTrigger).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
     const reviewStarted = Date.now();
-    await reviewTrigger.click();
+    await sendTrigger.click();
     const reviewDialog = page.getByRole('dialog', { name: 'Review captured recipients', exact: true });
     await expect(reviewDialog).toContainText('2 captured');
     await expect(reviewDialog.locator('li')).toHaveCount(0);
