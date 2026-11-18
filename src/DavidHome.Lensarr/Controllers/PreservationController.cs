@@ -17,6 +17,7 @@ namespace DavidHome.Lensarr.Controllers;
 /// <param name="interpreter">The optional constrained metadata-rule interpreter.</param>
 /// <param name="listings">Bounded indexed document history queries.</param>
 /// <param name="queries">Indexed catalog metadata queries.</param>
+/// <param name="removal">Atomic rule removal independent of external import reads.</param>
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/exceptions")]
 public sealed class PreservationController(
@@ -25,7 +26,7 @@ public sealed class PreservationController(
     ReportingRuntime runtime,
     CatalogService catalog,
     CleanupService cleanup,
-    IExceptionRuleInterpreter interpreter, IDocumentListing listings, IReportingQueries queries) : ReportingControllerBase
+    IExceptionRuleInterpreter interpreter, IDocumentListing listings, IReportingQueries queries, ProtectionRemovalService removal) : ReportingControllerBase
 {
     private readonly OperationGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly IReportingStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -97,9 +98,7 @@ public sealed class PreservationController(
     [Authorize(Policy = "admin")]
     public async Task<IActionResult> DeleteAsync([FromRoute] string id, CancellationToken ct)
     {
-        using var lease = await _gate.EnterAsync(ct);
-        await _store.DeleteAsync<Protection>(id, ct);
-        await _cleanup.AuditAsync(Actor, "protection.deleted", id, ct);
+        await removal.DeleteAsync(id, Actor, ct);
         return Ok();
     }
 
