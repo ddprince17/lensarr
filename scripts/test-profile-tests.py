@@ -64,6 +64,17 @@ class TestProfiles(unittest.TestCase):
         self.assertEqual([p.attrib['value'] for p in root.findall('TestRunParameters/Parameter')], ['false', 'false'])
         self.assertIn('value="true"', profile.settings(methods))
 
+    def test_project_default_applies_only_without_an_explicit_filter(self):
+        expected = str(profile.UNIT_SETTINGS).encode()
+        with mock.patch.object(profile.subprocess, 'check_output', side_effect=[expected, b'']):
+            profile.validate_project_defaults(PREFIX + 'Optional.Case')
+        with mock.patch.object(profile.subprocess, 'check_output', side_effect=[expected, expected]):
+            with self.assertRaisesRegex(ValueError, 'must not intersect'):
+                profile.validate_project_defaults(PREFIX + 'Optional.Case')
+        with mock.patch.object(profile.subprocess, 'check_output', return_value=b'/tmp/wrong-default.runsettings'):
+            with self.assertRaisesRegex(ValueError, 'must default'):
+                profile.validate_project_defaults(PREFIX + 'Optional.Case')
+
     def test_required_unit_profile_cannot_be_partially_selected(self):
         data = {p: [PREFIX + p + '.Case'] for p in profile.PROFILES}
         with tempfile.TemporaryDirectory() as directory:
