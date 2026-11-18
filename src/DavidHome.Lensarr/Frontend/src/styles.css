@@ -1419,24 +1419,72 @@ tbody tr:hover {
 .deliveries-table th:nth-child(3) {
   width: 16%;
 }
-.keep-requests-table th:nth-child(1) {
+.keep-requests-table th[data-column='selection'] {
+  width: 52px;
+}
+.keep-requests-table th[data-column='person'] {
   width: 14%;
 }
-.keep-requests-table th:nth-child(2) {
+.keep-requests-table th[data-column='scope'] {
   width: 27%;
 }
-.keep-requests-table th:nth-child(3) {
+.keep-requests-table th[data-column='reason'] {
   width: 20%;
 }
-.keep-requests-table th:nth-child(4) {
+.keep-requests-table th[data-column='submitted'] {
   width: 11%;
 }
-.keep-requests-table th:nth-child(5) {
+.keep-requests-table th[data-column='status'] {
   width: 10%;
 }
-.keep-requests-table th:nth-child(6),
-.keep-requests-table td:nth-child(6) {
+.keep-requests-table th[data-column='decision'],
+.keep-requests-table td[data-label='Decision'] {
   width: 220px;
+}
+.keep-requests-table.with-selection th[data-column='person'] {
+  width: 12%;
+}
+.keep-requests-table.with-selection th[data-column='scope'] {
+  width: 22%;
+}
+.keep-requests-table.with-selection th[data-column='reason'] {
+  width: 17%;
+}
+.keep-bulk-toolbar {
+  align-items: center;
+  row-gap: 10px;
+}
+.keep-page-selection,
+.keep-request-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.keep-page-selection {
+  align-items: center;
+}
+.keep-page-selection input,
+.keep-request-select input {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.keep-selection-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+.keep-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.keep-selection-notice {
+  margin: -8px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.keep-selection-reason {
+  overflow-wrap: anywhere;
 }
 .keep-requests-table td[data-label='Decision'] .table-actions > button {
   white-space: nowrap;
@@ -1536,13 +1584,29 @@ tbody tr:hover {
     border: 0;
     overflow-wrap: anywhere;
   }
-  .keep-requests-table td:nth-child(6) {
+  .keep-requests-table td[data-label='Decision'] {
     width: 100%;
   }
-  .keep-requests-table td[data-label]:not([data-label='Decision']) {
+  .keep-requests-table td[data-label]:not([data-label='Decision']):not([data-label='Selection']) {
     display: grid;
     grid-template-columns: 76px minmax(0, 1fr);
     column-gap: 10px;
+  }
+  .keep-requests-table td[data-label='Selection'] {
+    padding-bottom: 2px;
+  }
+  .keep-request-select {
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .keep-request-select .keep-selection-reason {
+    flex: 1 1 180px;
+  }
+  .keep-bulk-toolbar {
+    align-items: flex-start;
+  }
+  .keep-bulk-actions {
+    width: 100%;
   }
   .keep-requests-table td[data-label]::before {
     content: attr(data-label);

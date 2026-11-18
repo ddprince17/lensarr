@@ -8,6 +8,7 @@ import { avatar } from '../templates/avatar';
 import { listingEmpty } from '../templates/listing-empty';
 import { heading } from '../templates/heading';
 import { icon } from '../templates/icon';
+import '../components/keep-requests-table';
 
 import type { Report } from '../models/report';
 import type { ReportItem } from '../models/report-item';
@@ -425,6 +426,7 @@ export class ReportsPage extends ControllerView<ReportsController> {
       .decisions=${this.controller.state.keepDecisions}
       .onRefresh=${() => this.controller.refreshKeepRequests()}
       .onDecision=${(id: string, decision: string, reason?: string) => this.controller.decideKeep(id, decision, reason)}
+      .onBulkDecision=${(requests: KeepRequest[], decision: 'accepted' | 'declined') => this.controller.bulkDecideKeep(requests, decision)}
       .onEditDecision=${async (request: KeepRequest, decision: string, reason: string) => {
         const saved = await this.controller.decideKeep(request.id, decision, reason);
         if (!saved) {

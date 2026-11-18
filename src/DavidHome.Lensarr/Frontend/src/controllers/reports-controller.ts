@@ -10,11 +10,14 @@ import type { NoticeDeliveryPage } from '../models/notice-delivery-page';
 import type { NoticeRetryReview } from '../models/notice-retry-review';
 import type { NoticeRetryQueueResult } from '../models/notice-retry-queue-result';
 import type { KeepRequest } from '../models/keep-request';
+import type { KeepBulkDecisionResult } from '../models/keep-bulk-decision-result';
+import type { KeepDecision } from '../models/keep-decision';
 import type { Report } from '../models/report';
 import type { ReportsState } from '../models/reports-state';
 import type { NoticeQueueResult } from '../models/notice-queue-result';
 import type { WorkspaceHost } from '../models/workspace-host';
 import { api } from '../services/api-client';
+import { submitBulkKeepDecision } from '../services/keep-bulk-decision';
 import type { CursorPage } from '../models/cursor-page';
 import { PagedListing } from './paged-listing';
 import { FeatureController } from './feature-controller';
@@ -452,6 +455,29 @@ export class ReportsController extends FeatureController<ReportsState> {
 
   public async refreshKeepRequests(): Promise<void> {
     await this.keepListing.load();
+  }
+
+  public async bulkDecideKeep(
+    requests: KeepRequest[],
+    decision: KeepDecision,
+  ): Promise<KeepBulkDecisionResult> {
+    let result: KeepBulkDecisionResult;
+    try {
+      result = await submitBulkKeepDecision(requests, decision);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 409) {
+        await this.refreshKeepRequests();
+      }
+      throw error;
+    }
+    const updated = new Map(result.items.map((request) => [request.id, request]));
+    this.state.keepRequests = this.state.keepRequests.map(
+      (request) => updated.get(request.id) ?? request,
+    );
+    this.keepListing.state.items = this.keepListing.state.items.map(
+      (request) => updated.get(request.id) ?? request,
+    );
+    return result;
   }
 
   async reviewRecipients(returnFocus?: HTMLElement): Promise<void> {
