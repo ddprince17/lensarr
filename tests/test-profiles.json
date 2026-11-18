@@ -762,6 +762,7 @@
     "DavidHome.Lensarr.Tests.CleanupEligibilityBrowserTests.KnownIneligibleRowsAreHiddenOrDisabledBeforeSelection",
     "DavidHome.Lensarr.Tests.CleanupReviewHttpTests.BackgroundReviewModalKeepsScopeVisibleAndUsesGenerationBoundPages",
     "DavidHome.Lensarr.Tests.KeepDecisionBrowserTests.VersionedAdminAnswerHasImmediateFeedbackAndSafeCorrectionWithoutWorkspaceReload",
+    "DavidHome.Lensarr.Tests.KeepBulkDecisionBrowserTests.PendingDecisionsAreSelectedAcrossPagesAndConflictsRequireAnExplicitRetry",
     "DavidHome.Lensarr.Tests.LibraryAccessBrowserTests.LibraryAccessUsesRealApiAcrossDesktopAndMobile",
     "DavidHome.Lensarr.Tests.MediaHistoryBrowserTests.CompactHistoryUsesRealApiAcrossDesktopMobileFiltersAndNavigation",
     "DavidHome.Lensarr.Tests.NoticeArtworkBrowserTests.AdminPreviewDisplaysCachedArtworkAndFallbackWithoutProviderRequests",

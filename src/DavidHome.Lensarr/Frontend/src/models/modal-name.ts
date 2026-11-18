@@ -9,6 +9,7 @@ export type ModalName =
   | 'media'
   | 'keep'
   | 'keepDecision'
+  | 'keepBulkDecision'
   | 'recipientReview'
   | 'cleanupNotices'
   | 'cleanupReview'

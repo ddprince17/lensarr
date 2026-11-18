@@ -20,6 +20,10 @@ import type { ReportsController } from './reports-controller';
 import type { MediaController } from './media-controller';
 import type { CleanupSummary } from '../models/cleanup-summary';
 import type { CleanupReviewItem } from '../models/cleanup-review-item';
+import type { KeepBulkDecisionResult } from '../models/keep-bulk-decision-result';
+import type { KeepDecision } from '../models/keep-decision';
+import { ApiRequestError } from '../models/api-request-error';
+import { submitBulkKeepDecision } from '../services/keep-bulk-decision';
 export class CleanupController extends FeatureController<CleanupState> {
   readonly selectionLimit = 200;
   private tvBrowseController?: TvBrowseController;
@@ -430,6 +434,29 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.workspace.notify(
       decision === 'accepted' ? 'Keep request accepted.' : 'Keep request declined.',
     );
+  }
+
+  public async bulkDecideKeep(
+    requests: KeepRequest[],
+    decision: KeepDecision,
+  ): Promise<KeepBulkDecisionResult> {
+    let result: KeepBulkDecisionResult;
+    try {
+      result = await submitBulkKeepDecision(requests, decision);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 409) {
+        await this.keepListing.load();
+      }
+      throw error;
+    }
+    const updated = new Map(result.items.map((request) => [request.id, request]));
+    this.state.keepRequests = this.state.keepRequests.map(
+      (request) => updated.get(request.id) ?? request,
+    );
+    this.keepListing.state.items = this.keepListing.state.items.map(
+      (request) => updated.get(request.id) ?? request,
+    );
+    return result;
   }
   async refreshBatches() {
     await Promise.all([
