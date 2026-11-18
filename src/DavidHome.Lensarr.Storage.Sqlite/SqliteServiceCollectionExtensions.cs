@@ -32,7 +32,7 @@ public static class SqliteServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>(), provider.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton<INoticeDeliveryQueries>(_ => new SqliteNoticeDeliveryQueries(path));
         services.AddSingleton<IReadinessOutbox>(_ => new SqliteReadinessOutbox(path));
-        services.AddSingleton<ICleanupReviewStore>(_ => new SqliteCleanupReviewStore(path));
+        services.AddSingleton<ICleanupReviewStore>(_ => new SqliteCleanupReviewStore(path, _.GetRequiredService<TimeProvider>(), _.GetService<DavidHome.Lensarr.Core.NoticeChangeSignal>()));
         services.AddSingleton(_ => new SqliteReportingQueries(path));
         services.AddSingleton<IReportingQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());
         services.AddSingleton<IPlaybackScopeQueries>(provider => provider.GetRequiredService<SqliteReportingQueries>());

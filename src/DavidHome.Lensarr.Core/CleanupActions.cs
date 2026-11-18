@@ -7,6 +7,18 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Describes the exact configured operations used both by final review and execution.</summary>
 public static class CleanupActions
 {
+    /// <summary>Binds the complete captured eligibility and exact operation manifest.</summary>
+    /// <param name="items">Every frozen target in stable captured order.</param>
+    /// <returns>The immutable review manifest digest.</returns>
+    public static string ReviewStamp(IEnumerable<CleanupReviewItem> items) => Hash(items.Select(item => new
+    {
+        item.ItemKey,
+        item.Fingerprint,
+        item.Eligible,
+        item.Reasons,
+        Actions = Stamp(item.Actions)
+    }));
+
     /// <summary>Builds deduplicated source operations and reports missing or disabled destinations.</summary>
     public static CleanupAction[] Build(CatalogTitle title, LibrarySnapshot snapshot, List<string> reasons)
     {

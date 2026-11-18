@@ -104,9 +104,68 @@ internal static class CleanupReviewSchema
         CREATE TABLE IF NOT EXISTS cleanup_review_actions(
           review TEXT NOT NULL,item_position INTEGER NOT NULL,position INTEGER NOT NULL,json TEXT NOT NULL CHECK(json_valid(json)),
           PRIMARY KEY(review,item_position,position));
+        CREATE TABLE IF NOT EXISTS cleanup_review_episode_labels(
+          review TEXT NOT NULL,item_position INTEGER NOT NULL,position INTEGER NOT NULL,label TEXT NOT NULL,
+          PRIMARY KEY(review,item_position,position));
+        CREATE TABLE IF NOT EXISTS cleanup_review_action_members(
+          review TEXT NOT NULL,item_position INTEGER NOT NULL,action_position INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('affected','monitoringSource','monitoringEpisode')),
+          position INTEGER NOT NULL,json TEXT NOT NULL CHECK(json_valid(json)),
+          PRIMARY KEY(review,item_position,action_position,kind,position));
         CREATE TABLE IF NOT EXISTS cleanup_review_files(
           review TEXT NOT NULL,item_position INTEGER NOT NULL,action_position INTEGER NOT NULL,
           position INTEGER NOT NULL,json TEXT NOT NULL CHECK(json_valid(json)),
           PRIMARY KEY(review,item_position,action_position,position));
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_items_update BEFORE UPDATE ON cleanup_review_items
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_items_delete BEFORE DELETE ON cleanup_review_items
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_actions_update BEFORE UPDATE ON cleanup_review_actions
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_actions_delete BEFORE DELETE ON cleanup_review_actions
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_files_update BEFORE UPDATE ON cleanup_review_files
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_files_delete BEFORE DELETE ON cleanup_review_files
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_episode_labels_update BEFORE UPDATE ON cleanup_review_episode_labels
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_episode_labels_delete BEFORE DELETE ON cleanup_review_episode_labels
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_action_members_update BEFORE UPDATE ON cleanup_review_action_members
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_action_members_delete BEFORE DELETE ON cleanup_review_action_members
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review rows are immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_results_update BEFORE UPDATE ON cleanup_review_results
+          WHEN OLD.consumed_at IS NOT NULL OR NEW.consumed_at IS NULL OR
+            OLD.id IS NOT NEW.id OR OLD.batch IS NOT NEW.batch OR OLD.revision IS NOT NEW.revision OR OLD.generation IS NOT NEW.generation OR OLD.evidence_generation IS NOT NEW.evidence_generation OR OLD.checked_at IS NOT NEW.checked_at OR OLD.expires_at IS NOT NEW.expires_at OR OLD.valid_until IS NOT NEW.valid_until OR OLD.provisional IS NOT NEW.provisional OR OLD.manifest_hash IS NOT NEW.manifest_hash OR OLD.total_count IS NOT NEW.total_count OR OLD.eligible_count IS NOT NEW.eligible_count
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review metadata is immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_results_delete BEFORE DELETE ON cleanup_review_results
+          BEGIN SELECT RAISE(ABORT,'Captured cleanup review metadata is immutable.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_items_insert BEFORE INSERT ON cleanup_review_items
+          WHEN NOT EXISTS(SELECT 1 FROM cleanup_review_results r JOIN cleanup_review_jobs j ON j.batch=r.batch
+            WHERE r.id=NEW.review AND r.revision=j.revision AND r.generation=j.generation AND r.consumed_at IS NULL
+              AND j.status='running' AND j.owner IS NOT NULL)
+          BEGIN SELECT RAISE(ABORT,'A sealed cleanup review cannot receive additional rows.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_actions_insert BEFORE INSERT ON cleanup_review_actions
+          WHEN NOT EXISTS(SELECT 1 FROM cleanup_review_results r JOIN cleanup_review_jobs j ON j.batch=r.batch
+            WHERE r.id=NEW.review AND r.revision=j.revision AND r.generation=j.generation AND r.consumed_at IS NULL
+              AND j.status='running' AND j.owner IS NOT NULL)
+          BEGIN SELECT RAISE(ABORT,'A sealed cleanup review cannot receive additional rows.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_files_insert BEFORE INSERT ON cleanup_review_files
+          WHEN NOT EXISTS(SELECT 1 FROM cleanup_review_results r JOIN cleanup_review_jobs j ON j.batch=r.batch
+            WHERE r.id=NEW.review AND r.revision=j.revision AND r.generation=j.generation AND r.consumed_at IS NULL
+              AND j.status='running' AND j.owner IS NOT NULL)
+          BEGIN SELECT RAISE(ABORT,'A sealed cleanup review cannot receive additional rows.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_episode_labels_insert BEFORE INSERT ON cleanup_review_episode_labels
+          WHEN NOT EXISTS(SELECT 1 FROM cleanup_review_results r JOIN cleanup_review_jobs j ON j.batch=r.batch
+            WHERE r.id=NEW.review AND r.revision=j.revision AND r.generation=j.generation AND r.consumed_at IS NULL
+              AND j.status='running' AND j.owner IS NOT NULL)
+          BEGIN SELECT RAISE(ABORT,'A sealed cleanup review cannot receive additional rows.'); END;
+        CREATE TRIGGER IF NOT EXISTS cleanup_review_action_members_insert BEFORE INSERT ON cleanup_review_action_members
+          WHEN NOT EXISTS(SELECT 1 FROM cleanup_review_results r JOIN cleanup_review_jobs j ON j.batch=r.batch
+            WHERE r.id=NEW.review AND r.revision=j.revision AND r.generation=j.generation AND r.consumed_at IS NULL
+              AND j.status='running' AND j.owner IS NOT NULL)
+          BEGIN SELECT RAISE(ABORT,'A sealed cleanup review cannot receive additional rows.'); END;
         """;
 }

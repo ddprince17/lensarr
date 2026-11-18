@@ -7,8 +7,12 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 
 /// <summary>Dedicated indexed preparation claims and metadata-only status reads without provider I/O.</summary>
 /// <param name="path">The initialized canonical database.</param>
-public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
+/// <param name="clock">The authoritative final-commit clock.</param>
+/// <param name="changes">Optional post-commit notice wakeups; never authority.</param>
+public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = null, NoticeChangeSignal? changes = null) : ICleanupReviewStore
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     /// <inheritdoc />
     public async Task<CleanupReviewStatus> RequestAsync(string batchId, int expectedRevision, long? lastSeenGeneration,
         bool refresh, DateTimeOffset now, CancellationToken ct)
@@ -44,11 +48,21 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
               AND (status='queued' OR status='running' AND lease_until>$now))
             """, ("$batch", batchId), ("$revision", expectedRevision), ("$now", ReportingDb.Date(now)));
         var busy = Convert.ToInt32(await inflight.ExecuteScalarAsync(ct).ConfigureAwait(false)) == 1;
-        if (busy || !refresh && (current.CanConfirm || current.Status == "scheduled" && current.CompletedGeneration is not null && current.EligibleAt > now) || lastSeenGeneration is { } seen && current.RequestedGeneration > seen && current.CanConfirm)
+        var reusable = !refresh && (current.CanConfirm || (current.Status is "scheduled" or "provisional") && current.CompletedGeneration is not null);
+        var superseded = lastSeenGeneration is { } seen && current.RequestedGeneration > seen && current.CanConfirm;
+        if (busy)
+        {
+            await ReportingDb.ExecuteAsync(connection, transaction,
+                "UPDATE cleanup_review_jobs SET eligible_at=min(eligible_at,$now) WHERE batch=$batch AND revision=$revision AND status='queued'", ct,
+                ("$now", ReportingDb.Date(now)), ("$batch", batchId), ("$revision", expectedRevision)).ConfigureAwait(false);
+            transaction.Commit();
+            return current;
+        }
+        if (reusable || superseded)
         {
             return current;
         }
-        if (current.Status == "scheduled" && current.CompletedGeneration is null)
+        if (current.Status == "scheduled" && current.RequestedGeneration > 0 && current.CompletedGeneration is null)
         {
             await ReportingDb.ExecuteAsync(connection, transaction,
                 "UPDATE cleanup_review_jobs SET status='queued',phase='queued',eligible_at=$now,requested_at=$now " +
@@ -59,12 +73,12 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
             return promoted;
         }
         await ReportingDb.ExecuteAsync(connection, transaction, """
-            INSERT INTO cleanup_review_jobs(batch,revision,generation,status,phase,eligible_at,requested_at,deadline,deadline_stamp)
-            SELECT id,$revision,1,'queued','queued',$now,$now,julianday(json_extract(json,'$.deleteAfter')),json_extract(json,'$.deleteAfter')
+            INSERT INTO cleanup_review_jobs(batch,revision,generation,status,phase,eligible_at,requested_at,deadline,deadline_stamp,ready_requested)
+            SELECT id,$revision,1,'queued','queued',$now,$now,julianday(json_extract(json,'$.deleteAfter')),json_extract(json,'$.deleteAfter'),json_extract(json,'$.status')='ready'
             FROM documents WHERE type='CleanupBatch' AND id=$batch
             ON CONFLICT(batch) DO UPDATE SET revision=excluded.revision,generation=cleanup_review_jobs.generation+1,
               status='queued',phase='queued',eligible_at=excluded.eligible_at,requested_at=excluded.requested_at,
-              deadline=excluded.deadline,deadline_stamp=excluded.deadline_stamp,owner=NULL,lease_until=NULL,attempts=0,error=NULL
+              deadline=excluded.deadline,deadline_stamp=excluded.deadline_stamp,ready_requested=excluded.ready_requested,owner=NULL,lease_until=NULL,attempts=0,error=NULL
             """, ct, ("$batch", batchId), ("$revision", expectedRevision), ("$now", ReportingDb.Date(now))).ConfigureAwait(false);
         var result = await StatusAsync(connection, transaction, batchId, now, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -87,7 +101,7 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
         await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction();
         await using var command = ReportingDb.Command(connection, transaction, """
-            SELECT batch,revision,generation,attempts,deadline_stamp FROM cleanup_review_jobs
+            SELECT batch,revision,generation,attempts,deadline_stamp,ready_requested FROM cleanup_review_jobs
             WHERE batch IN (
               SELECT batch FROM (SELECT batch FROM cleanup_review_jobs
                 WHERE status IN ('queued','scheduled') AND eligible_at<=$now ORDER BY eligible_at,batch LIMIT 1)
@@ -100,7 +114,7 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
         {
             job = await reader.ReadAsync(ct).ConfigureAwait(false)
                 ? new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2), owner, leaseUntil,
-                    reader.GetInt32(3) + 1, DateTimeOffset.Parse(reader.GetString(4), System.Globalization.CultureInfo.InvariantCulture), reader.GetString(4)) : null;
+                    reader.GetInt32(3) + 1, DateTimeOffset.Parse(reader.GetString(4), System.Globalization.CultureInfo.InvariantCulture), reader.GetString(4), reader.GetBoolean(5)) : null;
         }
         if (job is null)
         {
@@ -226,6 +240,120 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
             validUntil = until > now && until < validUntil ? until : validUntil;
         }
         return new(batch, generation, candidates, connections, validUntil, now);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> CompleteAsync(CleanupReviewJob job, CleanupReviewEvidence evidence, CleanupExecutionReview review,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        var completed = await ReportingCleanupReviewResults.CompleteAsync(connection, transaction, job, evidence, review, now, _clock, ct).ConfigureAwait(false);
+        if (completed)
+        {
+            transaction.Commit();
+        }
+        return completed;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> FailAsync(CleanupReviewJob job, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
+        await using var command = ReportingDb.Command(connection, null,
+            "UPDATE cleanup_review_jobs SET status='failed',phase='failed',error='Review checks could not be completed. Refresh checks after reviewing current plan and connection status.',owner=NULL,lease_until=NULL " +
+            "WHERE batch=$batch AND revision=$revision AND generation=$generation AND owner=$owner AND status='running' AND lease_until>$now",
+            ("$batch", job.BatchId), ("$revision", job.Revision), ("$generation", job.Generation), ("$owner", job.Owner), ("$now", ReportingDb.Date(now)));
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupReviewPage<CleanupReviewItem>> ItemsAsync(string batchId, int revision, long generation,
+        ListingRequest request, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var status = await StatusAsync(connection, transaction, batchId, now, ct).ConfigureAwait(false);
+        return await ReportingCleanupReviewResults.PageAsync<CleanupReviewItem>(connection, transaction, batchId, revision, generation,
+            "cleanup_review_items", null, null, request, now, status, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupReviewPage<CleanupAction>> ActionsAsync(string batchId, int revision, long generation, int itemPosition,
+        ListingRequest request, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var status = await StatusAsync(connection, transaction, batchId, now, ct).ConfigureAwait(false);
+        return await ReportingCleanupReviewResults.PageAsync<CleanupAction>(connection, transaction, batchId, revision, generation,
+            "cleanup_review_actions", itemPosition, null, request, now, status, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupReviewPage<MediaFile>> FilesAsync(string batchId, int revision, long generation, int itemPosition, int actionPosition,
+        ListingRequest request, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var status = await StatusAsync(connection, transaction, batchId, now, ct).ConfigureAwait(false);
+        return await ReportingCleanupReviewResults.PageAsync<MediaFile>(connection, transaction, batchId, revision, generation,
+            "cleanup_review_files", itemPosition, actionPosition, request, now, status, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupReviewPage<string>> EpisodesAsync(string batchId, int revision, long generation, int itemPosition,
+        ListingRequest request, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        var status = await StatusAsync(connection, transaction, batchId, now, ct).ConfigureAwait(false);
+        return await ReportingCleanupReviewResults.PageAsync<string>(connection, transaction, batchId, revision, generation,
+            "cleanup_review_episode_labels", itemPosition, null, request, now, status, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupExecutionReview> ManifestAsync(string batchId, string reviewId, int revision, bool requireConsumed, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReportingCleanupReviewResults.ManifestAsync(connection, transaction, batchId, reviewId, revision, requireConsumed, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task ConsumeAsync(string batchId, string reviewId, string actor, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        await ReportingCleanupReviewConfirmation.ConsumeAsync(connection, transaction, batchId, reviewId, actor, now, _clock, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        changes?.Committed([nameof(CleanupBatch)]);
+    }
+
+    /// <inheritdoc />
+    public async Task ReleaseAsync(string batchId, string reviewId, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        await ReportingCleanupReviewConfirmation.ReleaseAsync(connection, transaction, batchId, reviewId, now, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        changes?.Committed([nameof(CleanupBatch)]);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> PhaseAsync(CleanupReviewJob job, string phase, DateTimeOffset now, CancellationToken ct)
+    {
+        if (phase is not ("refreshingSources" or "checkingScope" or "checkingOperations" or "saving"))
+        {
+            throw new ArgumentException("Choose a known cleanup preparation phase.", nameof(phase));
+        }
+        await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
+        await using var command = ReportingDb.Command(connection, null,
+            "UPDATE cleanup_review_jobs SET phase=$phase WHERE batch=$batch AND revision=$revision AND generation=$generation " +
+            "AND status='running' AND owner=$owner AND lease_until>$now", ("$phase", phase), ("$batch", job.BatchId),
+            ("$revision", job.Revision), ("$generation", job.Generation), ("$owner", job.Owner), ("$now", ReportingDb.Date(now)));
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     /// <inheritdoc />
@@ -395,7 +523,11 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
         var matching = !reader.IsDBNull(5) && reader.GetInt32(5) == revision && !reader.IsDBNull(20) && reader.GetInt32(20) == revision && completed == generation;
         var fresh = matching && !reader.IsDBNull(19) && reader.GetBoolean(19) && expires > now && validUntil > now && reader.IsDBNull(18);
         var state = reader[7] as string ?? "scheduled";
-        var authoritative = !unavailable && phase == "ready" && deadline <= now && state == "current" && fresh && !provisional;
+        var authoritative = !unavailable && phase == "ready" && deadline <= now && state == "current" && fresh && !provisional && !reader.IsDBNull(16) && reader.GetInt32(16) > 0;
+        if (state == "awaitingReady")
+        {
+            state = "provisional";
+        }
         if (cancelled)
         {
             state = "cancelled";
@@ -421,6 +553,7 @@ public sealed class SqliteCleanupReviewStore(string path) : ICleanupReviewStore
         try
         {
             await connection.OpenAsync(ct).ConfigureAwait(false);
+            await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
             return connection;
         }
         catch
