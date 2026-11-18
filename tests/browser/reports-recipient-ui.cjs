@@ -96,7 +96,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     });
   });
 
-  await page.route('**/api/v1/reports/*/preview?*', async route => {
+  await page.route('**/api/v1/reports/*/recipient-status?*', async route => {
     const url = new URL(route.request().url());
     const batchId = url.pathname.split('/').at(-2);
     if (!batchId.startsWith('plan-')) {
@@ -134,7 +134,8 @@ module.exports = async function verifyReportsRecipientUi(page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        items: items.map(report => ({ report, artwork: {} })),
+        items: items.map(report => ({ personId: report.personId, name: report.name, disposition: "eligible", reason: "eligible", action: null, missingEmail: false, systemIdentity: false, requiresReview: false, reviewAcknowledged: false, hasDeliveryHistory: false, deliveryStatus: null, canApprove: false, canExclude: false, report, artwork: {} })),
+        summary: { total: 13, eligible: 13, heldReview: 0, heldBlocked: 0, excludable: 0, existing: 0, existingNeedsReview: 0 },
         hasMore: next < matching.length,
         nextCursor: next < matching.length ? `recipient-${next}` : null,
         pageSize,
@@ -197,7 +198,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     expect(auxiliaryQueries.length).toBe(beforeUnselectedPlan.auxiliary);
     const firstPageResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && !url.searchParams.has('cursor') && !url.searchParams.has('search');
+      return url.pathname.endsWith('/plan-100/recipient-status') && !url.searchParams.has('cursor') && !url.searchParams.has('search');
     });
     await planPicker.selectOption('plan-100');
     await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toBeVisible();
@@ -218,7 +219,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     const firstSearchStarted = Date.now();
     const firstSearchResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === 'Recipient1';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === 'Recipient1';
     });
     await search.pressSequentially('Recipient1');
     await firstSearchResponse;
@@ -231,7 +232,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     const exactSearchStarted = Date.now();
     const exactResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === 'Recipient12';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === 'Recipient12';
     });
     await search.pressSequentially('2');
     await exactResponse;
@@ -246,7 +247,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
 
     const emptyResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === 'Nobody';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === 'Nobody';
     });
     await search.fill('Nobody');
     await emptyResponse;
@@ -255,7 +256,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     expect(await search.getAttribute('data-persist')).toBe('reports-search');
     const clearedResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === '';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === '';
     });
     await search.press('Control+A');
     await search.press('Backspace');
@@ -286,7 +287,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     Object.assign(heldSearch, searchMove);
     const delayedResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === 'Recipient11';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === 'Recipient11';
     });
     await search.fill('Recipient11');
     await gate('searchEntered Recipient11', searchEntered);
@@ -302,7 +303,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
 
     const mobileClearResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith('/plan-100/preview') && url.searchParams.get('search') === '';
+      return url.pathname.endsWith('/plan-100/recipient-status') && url.searchParams.get('search') === '';
     });
     await search.fill('');
     await mobileClearResponse;
@@ -478,7 +479,7 @@ module.exports = async function verifyReportsRecipientUi(page) {
     releaseInitialActiveRead();
     heldSearch.release?.();
     await page.unroute('**/api/v1/cleanup/batches?*');
-    await page.unroute('**/api/v1/reports/*/preview?*');
+    await page.unroute('**/api/v1/reports/*/recipient-status?*');
     await page.unroute('**/api/v1/reports/*/send');
     await page.unroute('**/api/v1/cleanup/summary');
     await page.unroute('**/api/v1/reports/deliveries?*');

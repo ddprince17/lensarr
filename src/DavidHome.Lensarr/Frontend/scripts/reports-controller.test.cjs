@@ -128,14 +128,35 @@ function setup(context, active, preview) {
       true,
       'No data requests before verification',
     );
-    if (address.pathname.endsWith('/preview')) {
-      assert.equal(address.pathname, `/api/v1/reports/${controller.state.selectedBatch}/preview`);
-      if (preview) return preview(address, options);
-      return Response.json(
-        page([
-          { report: { batchId: controller.state.selectedBatch, personId: 'person' }, artwork: {} },
-        ]),
+    if (address.pathname.endsWith('/recipient-status')) {
+      assert.equal(
+        address.pathname,
+        `/api/v1/reports/${controller.state.selectedBatch}/recipient-status`,
       );
+      const response = preview
+        ? await preview(address, options)
+        : Response.json(
+            page([
+              {
+                report: {
+                  batchId: controller.state.selectedBatch,
+                  personId: 'person',
+                  name: 'Person',
+                },
+                artwork: {},
+              },
+            ]),
+          );
+      const result = await response.json();
+      return Response.json({
+        ...result,
+        items: result.items.map((item) => ({
+          ...item,
+          personId: item.report.personId,
+          name: item.report.name ?? 'Person',
+          disposition: 'eligible',
+        })),
+      });
     }
     if (address.pathname.endsWith('/cleanup/summary'))
       return Response.json({ smtpConfigured: true });
@@ -144,7 +165,7 @@ function setup(context, active, preview) {
   return {
     controller,
     calls,
-    previews: () => calls.filter((call) => call.path.endsWith('/preview')),
+    previews: () => calls.filter((call) => call.path.endsWith('/recipient-status')),
   };
 }
 
@@ -478,4 +499,59 @@ test('Explicit clear and fresh page loading reset the last empty visual context'
   response.resolve(Response.json(page([])));
   await loading;
   assert.equal(controller.hasConfirmedNoActivePlans, true);
+});
+
+test('Only typed recipient review conflicts open preparation; configuration conflicts retain the server action', async (context) => {
+  const opened = [];
+  const calls = [];
+  const controller = new ReportsController(
+    {
+      admin: true,
+      addController() {},
+      requestUpdate() {},
+      openModal: async (name) => opened.push(name),
+    },
+    {},
+  );
+  controller.state.selectedBatch = 'plan';
+  let kind = 'preparationConflict';
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method });
+    if (url.endsWith('/preparation'))
+      return Response.json({
+        revision: 1,
+        summary: {
+          total: 2,
+          eligible: 1,
+          heldReview: 1,
+          heldBlocked: 0,
+          excludable: 0,
+          existing: 0,
+          existingNeedsReview: 0,
+        },
+        canQueue: true,
+        blocker: null,
+      });
+    return Response.json(
+      {
+        error: 'Current server explanation',
+        noticePreparation: {
+          kind,
+          reason: 'smtpNotConfigured',
+          personId: null,
+          action: 'openSettings',
+        },
+      },
+      { status: 400 },
+    );
+  });
+  await assert.rejects(controller.sendNotices(), /Current server explanation/);
+  assert.deepEqual(opened, []);
+  assert.equal(controller.state.preparationProblem.action, 'openSettings');
+  assert.equal(controller.state.preparationMessage, 'Current server explanation');
+  kind = 'recipientReview';
+  await assert.rejects(controller.sendNotices(), /Current server explanation/);
+  assert.deepEqual(opened, ['recipientReview']);
+  assert.equal(calls.filter((call) => call.method === 'POST').length, 2);
+  assert.equal(calls.filter((call) => call.url.endsWith('/preparation')).length, 1);
 });
