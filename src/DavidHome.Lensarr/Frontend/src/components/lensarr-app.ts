@@ -18,6 +18,7 @@ import type { Session } from '../models/session';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { WorkspaceStatus } from '../models/workspace-status';
 import type { KeepDecisionEdit } from '../models/keep-decision-edit';
+import type { KeepBulkDecisionEdit } from '../models/keep-bulk-decision-edit';
 import { WorkspaceService } from '../services/workspace-service';
 import { requesterPerson } from '../services/requester-person';
 import { LightDomElement } from './light-dom-element';
@@ -38,6 +39,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       'days',
       'modal',
       'keepDecisionEdit',
+      'keepBulkDecisionEdit',
       'status',
     ].map((key) => [key, { state: true }]),
   );
@@ -51,6 +53,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
   days = '30';
   modal: ModalName | null = null;
   private keepDecisionEdit: KeepDecisionEdit | null = null;
+  private keepBulkDecisionEdit: KeepBulkDecisionEdit | null = null;
   status: WorkspaceStatus | null = null;
   readonly theme = new ThemeController(this);
   private readonly workspaceService = new WorkspaceService();
@@ -99,6 +102,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     this.error = '';
     this.modal = null;
     this.keepDecisionEdit = null;
+    this.keepBulkDecisionEdit = null;
     if (this.startup.state?.ready && this.session?.authenticated) void this.loadPage();
   };
 
@@ -107,6 +111,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
       this.session = { ...this.session, authenticated: false };
       this.modal = null;
       this.keepDecisionEdit = null;
+      this.keepBulkDecisionEdit = null;
       this.people.clearSelection();
       this.error = 'Your session expired. Sign in again.';
     }
@@ -145,6 +150,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.addEventListener('keydown', this.keydown);
     window.addEventListener('application-preparing', this.preparing);
     this.addEventListener('keep-decision-edit', this.keepDecisionRequested);
+    this.addEventListener('keep-bulk-decision', this.keepBulkDecisionRequested);
     void this.initialize();
     this.timer = window.setInterval(() => {
       if (this.startup.state?.ready && this.session?.authenticated && !this.modal && !this.busy)
@@ -162,6 +168,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     window.removeEventListener('keydown', this.keydown);
     window.removeEventListener('application-preparing', this.preparing);
     this.removeEventListener('keep-decision-edit', this.keepDecisionRequested);
+    this.removeEventListener('keep-bulk-decision', this.keepBulkDecisionRequested);
     this.startup.disconnect();
   }
 
@@ -338,6 +345,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     if (name === 'person') await import('../dialogs/person-form');
     if (name === 'recipientReview') await import('../dialogs/notice-recipient-review');
     if (name === 'keepDecision') await import('../dialogs/keep-decision-form');
+    if (name === 'keepBulkDecision') await import('../dialogs/keep-bulk-decision-form');
     if (name === 'cleanupNotices') await import('../dialogs/cleanup-notice-plan');
     if (name === 'cleanupReview') await import('../dialogs/cleanup-execution-review');
     if (name === 'cleanupCancel') await import('../dialogs/cleanup-cancel');
@@ -360,6 +368,7 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     ++this.modalEpoch;
     this.modal = null;
     if (closing === 'keepDecision') this.keepDecisionEdit = null;
+    if (closing === 'keepBulkDecision') this.keepBulkDecisionEdit = null;
     this.error = '';
     this.lastFocus?.focus();
   }
@@ -368,6 +377,12 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
     const detail = (event as CustomEvent<KeepDecisionEdit>).detail;
     this.keepDecisionEdit = detail;
     void this.openModal('keepDecision', detail.returnFocus);
+  };
+
+  private readonly keepBulkDecisionRequested = (event: Event): void => {
+    const detail = (event as CustomEvent<KeepBulkDecisionEdit>).detail;
+    this.keepBulkDecisionEdit = detail;
+    void this.openModal('keepBulkDecision', detail.returnFocus);
   };
 
   confirm(title: string, description: string, text: string, action: () => Promise<void>): void {
@@ -615,6 +630,14 @@ export class LensarrApp extends LightDomElement implements WorkspaceHost {
           .request=${this.keepDecisionEdit?.request ?? null}
           .onSave=${this.keepDecisionEdit?.onSave}
         ></keep-decision-form>`;
+        break;
+      case 'keepBulkDecision':
+        heading = 'Review selected keep requests';
+        content = html`<keep-bulk-decision-form
+          .workspace=${this}
+          .revision=${revision}
+          .edit=${this.keepBulkDecisionEdit}
+        ></keep-bulk-decision-form>`;
         break;
       default:
         heading = this.confirmation.state.confirmTitle;
