@@ -5,7 +5,8 @@ namespace DavidHome.Lensarr.Tests;
 
 internal static class PublicNoticeTestPlan
 {
-    internal static async Task<CleanupBatch> CreateAsync(TestFixture fixture, int items = 15, int days = 2, bool secondRecipient = true, int? recipientCount = null)
+    internal static async Task<CleanupBatch> CreateAsync(TestFixture fixture, int items = 15, int days = 2, bool secondRecipient = true, int? recipientCount = null,
+        Func<Person, Person>? configureRecipient = null)
     {
         await fixture.Store.WriteAsync(new AppSettings { NoticeDays = days, Smtp = new SmtpSettings { Host = "smtp.example.test" } });
         await fixture.Store.WriteAsync(fixture.Connection("plex"));
@@ -26,6 +27,10 @@ internal static class PublicNoticeTestPlan
             LibraryAccessConfirmed = true,
             AllowedLibraryIds = ["plex:movies"]
         });
+        if (configureRecipient is not null)
+        {
+            people = people.Select(configureRecipient);
+        }
         await fixture.Store.WriteManyAsync(people);
         var catalog = await fixture.Catalog.ReadAsync();
         var batch = await fixture.Cleanup.CreateAsync("Private reviewed plan", new CleanupPolicy { IncludeNeverPlayed = true },

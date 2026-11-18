@@ -52,12 +52,25 @@ public static class NoticeRecipientSafety
                 continue;
             }
             if (!evidence.People.TryGetValue(delivery.PersonId, out var person) || person.MergedIntoId is not null || person.IsSystemIdentity ||
-                !person.ReportEnabled || !person.LibraryAccessConfirmed ||
-                PersonEmail.Normalize(person.Email) != delivery.Recipient || delivery.NoticeContentCiphertext.Length == 0 ||
-                !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
-                !LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now))
+                !person.ReportEnabled || !person.LibraryAccessConfirmed)
             {
-                throw new ReportingException("A captured recipient's current identity, email, permissions or privacy preferences changed during rendering. Review People and prepare the notice again; nothing was queued.", 409);
+                throw new ReportingException($"Captured recipient {delivery.PersonId} is no longer eligible: current identity, report preference or verified library access does not permit this notice. Review the current profile; nothing was queued.", 409);
+            }
+            if (!PersonEmail.SameMailbox(person.Email, delivery.Recipient))
+            {
+                throw new ReportingException($"Captured recipient {delivery.PersonId} has a different or unusable email compared with the prepared notice (emailMismatch). Check current contact details before retrying; nothing was queued.", 409);
+            }
+            if (delivery.NoticeContentCiphertext.Length == 0)
+            {
+                throw new ReportingException($"Captured recipient {delivery.PersonId} has no protected prepared message (messageUnavailable). Review notice preparation; nothing was queued.", 409);
+            }
+            if (!NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)))
+            {
+                throw new ReportingException($"Captured recipient {delivery.PersonId} has changed privacy preferences compared with the prepared notice (preferencesChanged). Review current recipient facts; nothing was queued.", 409);
+            }
+            if (!LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now))
+            {
+                throw new ReportingException($"Captured recipient {delivery.PersonId} cannot currently access every prepared notice scope (permissionsUnavailable). Check permission verification and freshness; nothing was queued.", 409);
             }
         }
         return evidence.People;
