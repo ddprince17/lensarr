@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using DavidHome.Lensarr.Models;
@@ -7,6 +8,7 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class CleanupReviewHttpTests
 {
+    public TestContext TestContext { get; set; } = null!;
     [TestMethod]
     public async Task PrepareReturnsPollingLocationAndStrictInputWithoutLoadingProviders()
     {
@@ -65,5 +67,43 @@ public sealed class CleanupReviewHttpTests
         Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode, await stale.Content.ReadAsStringAsync());
         using var oversized = await app.Admin.GetAsync(route + $"?revision={job.Revision}&generation={job.Generation}&pageSize=101");
         Assert.AreEqual(HttpStatusCode.BadRequest, oversized.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task BackgroundReviewModalKeepsScopeVisibleAndUsesGenerationBoundPages()
+    {
+        if (Environment.GetEnvironmentVariable("LENSARR_BROWSER_TESTS") != "1" && TestContext.Properties["BrowserTests"]?.ToString() != "true")
+        {
+            Assert.Inconclusive("Opt in with tests/browser.runsettings after building frontend assets.");
+        }
+
+        await using var app = new PublicNoticeWebFixture();
+        await app.StartAsync();
+        var (store, job, evidence, review) = await CleanupReviewResultsTests.PrepareAsync(app.Data, items: 30, files: 30);
+        Assert.IsTrue(await store.CompleteAsync(job, evidence, review, app.Data.Now, default));
+
+        var repository = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(repository, "DavidHome.Lensarr.sln")))
+        {
+            repository = Directory.GetParent(repository)!.FullName;
+        }
+
+        var start = new ProcessStartInfo("node")
+        {
+            WorkingDirectory = repository,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add(Path.Combine(repository, "tests/browser/cleanup-review-background.cjs"));
+        start.Environment["LENSARR_TEST_URL"] = app.BaseUrl.TrimEnd('/');
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));
+        TestContext.WriteLine(await output);
+        TestContext.WriteLine(await error);
+        Assert.AreEqual(0, process.ExitCode, await error);
+        Assert.AreEqual(0, app.Data.Plex.Deletes);
     }
 }

@@ -1,6 +1,9 @@
 import type { CleanupAction } from './cleanup-action';
 
 export interface CleanupReviewItem {
+  position: number;
+  actionCount: number;
+  episodeCount: number;
   itemKey: string;
   title: string;
   scopeKind?: 'wholeTitle' | 'season' | 'episode';
