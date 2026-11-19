@@ -220,6 +220,17 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
     const page = state.reviewItems;
     const eligible = status?.eligibleCount ?? 0;
     const canExecute = !!status?.canConfirm && !!status.reviewId && eligible > 0;
+    const statusLabel = status
+      ? status.stale
+        ? 'Stale review'
+        : titleCase(status.status)
+      : 'Preparing review';
+    const refreshLabel =
+      state.reviewLoading || status?.status === 'queued' || status?.status === 'running'
+        ? 'Checks running…'
+        : status?.status === 'failed'
+          ? 'Retry checks'
+          : 'Refresh checks';
     return html`<div
       class="cleanup-review-dialog"
       aria-busy=${state.reviewLoading || state.reviewItemsLoading}
@@ -237,7 +248,10 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
           <span
             class="tag ${canExecute ? 'green' : status?.stale || status?.status === 'failed' ? 'amber' : ''}"
           >
-            ${status ? (status.stale ? 'Stale review' : titleCase(status.status)) : 'Preparing review'}
+            <span class="cleanup-review-label">
+              <span class="cleanup-review-label-sizer" aria-hidden="true">Preparing review</span>
+              <span>${statusLabel}</span>
+            </span>
           </span>
         </div>
         <p class="cleanup-review-status-copy" role="status">
@@ -332,20 +346,22 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
             aria-busy=${state.reviewLoading || status?.status === 'queued' || status?.status === 'running'}
             @click=${() => this.controller.refreshExecutionReview()}
           >
-            ${
-              state.reviewLoading || status?.status === 'queued' || status?.status === 'running'
-                ? 'Checks running…'
-                : status?.status === 'failed'
-                  ? 'Retry checks'
-                  : 'Refresh checks'
-            }
+            <span class="cleanup-review-label">
+              <span class="cleanup-review-label-sizer" aria-hidden="true">Checks running…</span>
+              <span>${refreshLabel}</span>
+            </span>
           </button>
           <button
             class="button danger"
             ?disabled=${this.workspace.busy || !canExecute || state.executionConfirmation !== 'DELETE MEDIA'}
             @click=${() => this.workspace.run(() => this.controller.executeBatch())}
           >
-            ${this.workspace.busy ? 'Queuing…' : 'Delete all eligible titles'}
+            <span class="cleanup-review-label">
+              <span class="cleanup-review-label-sizer" aria-hidden="true"
+                >Delete all eligible titles</span
+              >
+              <span>${this.workspace.busy ? 'Queuing…' : 'Delete all eligible titles'}</span>
+            </span>
           </button>
         </div>
       </section>
