@@ -1,6 +1,7 @@
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
+using Microsoft.Data.Sqlite;
 
 namespace DavidHome.Lensarr.Operations;
 
@@ -68,7 +69,8 @@ public sealed class CleanupReviewWorker(ICleanupReviewStore reviews, IServiceSco
         catch (OperationCanceledException exception) when (lease.IsCancellationRequested)
         {
             logger.LogDebug(await diagnostics.SanitizeAsync(exception).ConfigureAwait(false),
-                "Cleanup review generation {Generation} for {BatchId} stopped after host or lease cancellation.", job.Generation, job.BatchId);
+                "Cleanup review generation {Generation} for {BatchId} stopped after {Reason} cancellation.",
+                job.Generation, job.BatchId, stoppingToken.IsCancellationRequested ? "host shutdown" : "lease ownership or expiry");
         }
         catch (Exception exception)
         {
@@ -85,16 +87,46 @@ public sealed class CleanupReviewWorker(ICleanupReviewStore reviews, IServiceSco
 
     private async Task RenewAsync(CleanupReviewJob job, CancellationTokenSource lease)
     {
+        var confirmedUntil = job.LeaseUntil;
+        // Arm the deadline before any database work. A blocked renewal never extends ownership.
+        await using var deadline = clock.CreateTimer(_ => lease.Cancel(), null,
+            confirmedUntil > clock.GetUtcNow() ? confirmedUntil - clock.GetUtcNow() : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+        var delay = TimeSpan.FromSeconds(30);
         try
         {
             while (!lease.IsCancellationRequested)
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), clock, lease.Token).ConfigureAwait(false);
+                await Task.Delay(delay, clock, lease.Token).ConfigureAwait(false);
                 var now = clock.GetUtcNow();
-                if (!await reviews.RenewAsync(job, now, now.AddMinutes(2), lease.Token).ConfigureAwait(false))
+                if (now >= confirmedUntil)
                 {
                     await lease.CancelAsync().ConfigureAwait(false);
                     return;
+                }
+                var until = now.AddMinutes(2);
+                try
+                {
+                    if (!await reviews.RenewAsync(job, now, until, lease.Token).ConfigureAwait(false))
+                    {
+                        logger.LogWarning("Cleanup review generation {Generation} for {BatchId} lost lease ownership.", job.Generation, job.BatchId);
+                        await lease.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+                    if (lease.IsCancellationRequested || clock.GetUtcNow() >= confirmedUntil)
+                    {
+                        await lease.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+                    confirmedUntil = until;
+                    deadline.Change(confirmedUntil - clock.GetUtcNow(), Timeout.InfiniteTimeSpan);
+                    delay = TimeSpan.FromSeconds(30);
+                }
+                catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
+                {
+                    logger.LogWarning(await diagnostics.SanitizeAsync(exception).ConfigureAwait(false),
+                        "Cleanup review generation {Generation} for {BatchId} lease renewal is contended; retrying only within the confirmed lease ending {LeaseUntil}.",
+                        job.Generation, job.BatchId, confirmedUntil);
+                    delay = TimeSpan.FromSeconds(2);
                 }
             }
         }
