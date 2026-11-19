@@ -5,7 +5,10 @@ const loadTypeScript = require('./load-typescript.cjs');
 const { CleanupController } = loadTypeScript(
   path.resolve(__dirname, '../src/controllers/cleanup-controller.ts'),
 );
-const candidate = (i, eligible = true) => ({
+const { readCleanupPlanOwners } = loadTypeScript(
+  path.resolve(__dirname, '../src/services/cleanup-plan-ownership.ts'),
+);
+const candidate = (i, eligible = true, activePlan = null) => ({
   item: {
     key: `title-${i}`,
     title: `Quiet title ${i}`,
@@ -15,6 +18,7 @@ const candidate = (i, eligible = true) => ({
   eligible,
   reasons: eligible ? [] : ['Family animation'],
   warnings: [],
+  activePlan,
 });
 const eligibility = (pass = null) => ({
   policyEligible: pass,
@@ -45,6 +49,7 @@ const toHit = (candidate) => ({
     assetKeys: [],
     sourceItemIds: [],
     sourceLabels: {},
+    activePlan: candidate.activePlan,
   },
   eligibility: {
     ...eligibility(candidate.eligible),
@@ -75,7 +80,8 @@ function setup(context, count = 72) {
   );
   let records = Array.from({ length: count }, (_, i) => candidate(i, i % 3 !== 0)),
     submitted,
-    certify;
+    certify,
+    createConflict;
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = new URL(url, 'http://local.test');
     calls.push(request);
@@ -83,11 +89,14 @@ function setup(context, count = 72) {
     if (request.pathname.endsWith('/cleanup/selections/preview')) {
       const selected = JSON.parse(options.body).itemKeys;
       return Response.json({
-        items: records.filter((record) => selected.includes(record.item.key)),
+        items: records
+          .filter((record) => selected.includes(record.item.key))
+          .map((record) => ({ item: record.item, activePlan: record.activePlan })),
       });
     }
     if (options.method === 'POST' && request.pathname.endsWith('/cleanup/batches')) {
       submitted = JSON.parse(options.body);
+      if (createConflict) return Response.json(createConflict, { status: 409 });
       return Response.json({ id: 'reviewed-batch' });
     }
     if (!request.pathname.endsWith('/tv/discover/preview')) return Response.json(page([]));
@@ -118,6 +127,9 @@ function setup(context, count = 72) {
     },
     setRecords(value) {
       records = value;
+    },
+    setCreateConflict(value) {
+      createConflict = value;
     },
     submitted: () => submitted,
   };
@@ -217,6 +229,99 @@ test('draft submits only explicit cross-page selected roots for fresh server rev
   assert.deepEqual(submitted().itemKeys, ['title-0', 'title-24']);
   assert.equal(review.state.selected.size, 0);
   assert.equal(review.state.tab, 'batches');
+});
+
+test('active ownership blocks new selection while an existing selection can be removed', async (context) => {
+  const { review, calls, setRecords } = setup(context);
+  const owner = {
+    itemKey: 'title-1',
+    owningPlanId: 'plan-1',
+    owningPlanName: 'Current cleanup',
+    ownerCount: 1,
+    indexReady: true,
+  };
+  setRecords([candidate(1, true, owner)]);
+  await review.loadCandidates();
+  const row = review.tvBrowse.listing.state.items[0];
+  const before = calls.length;
+  assert.equal(review.preparedSelection(row, 'browse-v1'), null);
+  review.checkTvSelection(row, true, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(calls.length, before, 'selection changes issue no validation requests');
+
+  setRecords([candidate(1)]);
+  await review.loadCandidates();
+  const selectable = review.tvBrowse.listing.state.items[0];
+  review.checkTvSelection(selectable, true, 'browse-v1');
+  setRecords([candidate(1, true, owner)]);
+  await review.loadCandidates();
+  assert.deepEqual([...review.state.selected], ['title-1']);
+  assert.equal(review.hasBlockedSelections, true);
+  review.checkTvSelection(review.tvBrowse.listing.state.items[0], false, 'browse-v1');
+  assert.equal(review.state.selected.size, 0);
+});
+
+test('active-plan create conflicts retain selected scopes until an explicit ownership refresh', async (context) => {
+  const { review, calls, setCreateConflict, setRecords } = setup(context);
+  const owner = {
+    itemKey: 'title-1',
+    owningPlanId: 'plan-1',
+    owningPlanName: 'Current cleanup',
+    ownerCount: 2,
+    indexReady: true,
+  };
+  setRecords([candidate(1)]);
+  await review.loadCandidates();
+  review.checkTvSelection(review.tvBrowse.listing.state.items[0], true, 'browse-v1');
+  const selected = [...review.state.selected];
+  setCreateConflict({ error: 'Selected scopes are already planned.', cleanupPlans: [owner] });
+  await assert.rejects(review.createDraft(), /already planned/);
+  assert.deepEqual([...review.state.selected], selected);
+  assert.deepEqual(review.state.ownershipConflicts, [owner]);
+  const creates = calls.filter((request) => request.pathname.endsWith('/cleanup/batches'));
+  assert.equal(creates.length, 1);
+
+  review.selectionIssues.set('title-1', ['The previously verified scope changed.']);
+  setRecords([candidate(1, true, owner)]);
+  await review.refreshOwnershipCandidates();
+  assert.deepEqual([...review.state.selected], selected);
+  assert.deepEqual(review.state.ownershipConflicts, [owner]);
+  assert.deepEqual(review.selectionIssues.get('title-1'), [
+    'The previously verified scope changed.',
+    'This scope is already in an active cleanup plan. Remove it before creating a draft.',
+  ]);
+  assert.equal(calls.filter((request) => request.pathname.endsWith('/cleanup/batches')).length, 1);
+
+  setRecords([candidate(1)]);
+  await review.refreshOwnershipCandidates();
+  assert.deepEqual([...review.state.selected], selected);
+  assert.deepEqual(review.state.ownershipConflicts, []);
+  assert.deepEqual(review.selectionIssues.get('title-1'), [
+    'The previously verified scope changed.',
+  ]);
+  assert.equal(calls.filter((request) => request.pathname.endsWith('/cleanup/batches')).length, 1);
+});
+
+test('multiple active-plan details request a bounded page with repeated policy library IDs', async (context) => {
+  let requestUrl;
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    requestUrl = new URL(url, 'http://local.test');
+    return Response.json({ items: [], hasMore: false, nextCursor: null, pageSize: 25 });
+  });
+  await readCleanupPlanOwners(
+    'show~tv~1',
+    ['plex:movies', 'jellyfin:series'],
+    'cursor-next',
+    new AbortController().signal,
+  );
+  assert.equal(requestUrl.pathname, '/api/v1/cleanup/ownership/plans');
+  assert.equal(requestUrl.searchParams.get('itemKey'), 'show~tv~1');
+  assert.equal(requestUrl.searchParams.get('pageSize'), '25');
+  assert.equal(requestUrl.searchParams.get('cursor'), 'cursor-next');
+  assert.deepEqual(requestUrl.searchParams.getAll('libraryIds'), [
+    'plex:movies',
+    'jellyfin:series',
+  ]);
 });
 test('finite season narrowing removes the parent and whole-series scope never survives a child edit', (context) => {
   const { review } = setup(context);

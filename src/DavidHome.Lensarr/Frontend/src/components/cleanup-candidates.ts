@@ -4,6 +4,7 @@ import { html, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
 import type { CleanupController } from '../controllers/cleanup-controller';
 import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
+import type { CleanupPlanConflict } from '../models/cleanup-plan-conflict';
 import { checkbox } from '../templates/checkbox';
 import { tvViewControl } from '../templates/tv-view-control';
 import { icon } from '../templates/icon';
@@ -75,6 +76,55 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
         planning.${browse && browse.state.sort !== 'title' ? ' Activity/play rankings use all recorded history.' : nothing}
         ${state.search ? html`<button class="button small" @click=${() => controller.searchCandidates('')}>Clear search</button>` : nothing}
       </p>
+      ${
+        state.ownershipConflicts.length
+          ? html`<section
+              class="cleanup-ownership-conflicts"
+              role="alert"
+              aria-label="Active plan conflicts"
+            >
+              <div>
+                <h3>These selected scopes already have active plans</h3>
+                <p>
+                  The draft was not created. Your selection is still here. Remove blocked scopes or
+                  refresh their current ownership before creating a draft.
+                </p>
+              </div>
+              <ul>
+                ${state.ownershipConflicts.map(
+                  (conflict: CleanupPlanConflict) =>
+                    html`<li>
+                      <span>${controller.selectionTitle(conflict.itemKey)}</span>
+                      ${
+                        conflict.indexReady && conflict.ownerCount > 0
+                          ? html`<span
+                              >${number(conflict.ownerCount)}
+                              ${conflict.ownerCount === 1 ? 'active plan' : 'active plans'}${conflict.owningPlanName ? ` · ${conflict.owningPlanName}` : ''}</span
+                            >`
+                          : html`<span>Ownership is still being indexed.</span>`
+                      }
+                      ${
+                        conflict.owningPlanId && conflict.owningPlanName
+                          ? html`<a
+                              href="#cleanup"
+                              @click=${() => controller.openActivePlan({ name: conflict.owningPlanName! })}
+                              >Open plan: ${conflict.owningPlanName}</a
+                            >`
+                          : nothing
+                      }
+                    </li>`,
+                )}
+              </ul>
+              <button
+                class="button small"
+                ?disabled=${this.workspace.busy}
+                @click=${() => this.workspace.run(() => controller.refreshOwnershipCandidates())}
+              >
+                Refresh selected scopes
+              </button>
+            </section>`
+          : nothing
+      }
       <div class="cleanup-selection">
         <div class="cleanup-selection-summary" aria-live="polite">
           <strong

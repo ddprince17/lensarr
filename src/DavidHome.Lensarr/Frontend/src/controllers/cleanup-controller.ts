@@ -22,6 +22,7 @@ import type { CleanupSummary } from '../models/cleanup-summary';
 import type { CleanupReviewItem } from '../models/cleanup-review-item';
 import type { KeepBulkDecisionResult } from '../models/keep-bulk-decision-result';
 import type { KeepDecision } from '../models/keep-decision';
+import type { CleanupPlanConflict } from '../models/cleanup-plan-conflict';
 import { ApiRequestError } from '../models/api-request-error';
 import { submitBulkKeepDecision } from '../services/keep-bulk-decision';
 export class CleanupController extends FeatureController<CleanupState> {
@@ -87,6 +88,7 @@ export class CleanupController extends FeatureController<CleanupState> {
       reviewFiles: {},
       reviewLoading: false,
       executionConfirmation: '',
+      ownershipConflicts: [],
       keepRequests: [],
       showBlocked: false,
       view: 'grouped',
@@ -222,6 +224,9 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.selectionRequests.delete(key);
     this.state.selected = new Set([...this.state.selected].filter((selected) => selected !== key));
     this.selectionIssues.delete(key);
+    this.state.ownershipConflicts = this.state.ownershipConflicts.filter(
+      (conflict) => conflict.itemKey !== key,
+    );
     this.pruneSelectionProofs();
   }
 
@@ -239,12 +244,15 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.policyDecisions.clear();
     this.selectionNames.clear();
     this.selectionIssues.clear();
+    this.state.ownershipConflicts = [];
   }
 
   preparedSelection(row: MediaDiscoveryHit, revision: string) {
     const proof = row.preparedSelection;
+    const ownership = row.activePlan !== undefined ? row.activePlan : proof?.activePlan;
     return row.canReview &&
       !this.policyBlocked(row) &&
+      !ownership &&
       proof?.complete &&
       proof.eligible &&
       proof.fingerprint &&
@@ -298,9 +306,44 @@ export class CleanupController extends FeatureController<CleanupState> {
       return true;
     return [...this.policyDecisions.values()].some((decision) => cleanupPolicyBlock(row, decision));
   }
+  private updateOwnershipIssue(
+    key: string,
+    ownership: CleanupPlanConflict | null | undefined,
+  ): boolean {
+    const current = this.selectionIssues.get(key) ?? [];
+    const retained = current.filter(
+      (issue) =>
+        !issue.startsWith('This scope is already in an active cleanup plan.') &&
+        !issue.startsWith('Active plan ownership is still being indexed.'),
+    );
+    if (ownership) {
+      retained.push(
+        ownership.indexReady
+          ? 'This scope is already in an active cleanup plan. Remove it before creating a draft.'
+          : 'Active plan ownership is still being indexed. Refresh before creating a draft.',
+      );
+    }
+    if (
+      current.length === retained.length &&
+      current.every((issue, index) => issue === retained[index])
+    ) {
+      return false;
+    }
+    if (retained.length) {
+      this.selectionIssues.set(key, retained);
+    } else {
+      this.selectionIssues.delete(key);
+    }
+    return true;
+  }
   observeDiscovery(rows: MediaDiscoveryHit[]) {
     let changed = false;
     for (const row of rows) {
+      const ownership =
+        row.activePlan !== undefined ? row.activePlan : row.preparedSelection?.activePlan;
+      if (this.state.selected.has(row.key)) {
+        changed = this.updateOwnershipIssue(row.key, ownership) || changed;
+      }
       if (!row.eligibility) continue;
       const blocked =
         !!row.eligibility.blockingReasons?.length ||
@@ -670,17 +713,64 @@ export class CleanupController extends FeatureController<CleanupState> {
   async createDraft(): Promise<void> {
     if (this.hasSelectionChecks || this.hasBlockedSelections)
       throw new Error('Review the selected scopes before creating a draft.');
-    await api<Batch>('/cleanup/batches', 'POST', {
-      name: '',
-      policy: this.state.policy,
-      itemKeys: [...this.state.selected],
-      scopeFingerprints: Object.fromEntries(
-        [...this.state.selected].map((key) => [key, this.tvSelections.get(key)?.fingerprint || '']),
-      ),
-    });
+    try {
+      await api<Batch>('/cleanup/batches', 'POST', {
+        name: '',
+        policy: this.state.policy,
+        itemKeys: [...this.state.selected],
+        scopeFingerprints: Object.fromEntries(
+          [...this.state.selected].map((key) => [
+            key,
+            this.tvSelections.get(key)?.fingerprint || '',
+          ]),
+        ),
+      });
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 409 && error.cleanupPlans?.length) {
+        this.state.ownershipConflicts = error.cleanupPlans;
+        this.workspace.requestUpdate();
+      }
+      throw error;
+    }
+    this.state.ownershipConflicts = [];
     this.batchListing.reset();
     await this.refreshBatches();
     this.state.tab = 'batches';
     this.clearSelection();
+  }
+
+  async refreshOwnershipCandidates(): Promise<void> {
+    const keys = [...this.state.selected];
+    if (keys.length === 0) {
+      this.state.ownershipConflicts = [];
+      return;
+    }
+    const refreshed = await api<{
+      items: Array<{ item: { key: string }; activePlan: CleanupPlanConflict | null }>;
+    }>('/cleanup/selections/preview', 'POST', { policy: this.state.policy, itemKeys: keys });
+    const byKey = new Map(refreshed.items.map((item) => [item.item.key, item.activePlan]));
+    this.state.ownershipConflicts = refreshed.items
+      .map((item) => item.activePlan)
+      .filter((item): item is CleanupPlanConflict => !!item);
+    const browser = await this.ensureTvBrowse();
+    for (const row of browser.listing.state.items) {
+      if (byKey.has(row.key)) {
+        row.activePlan = byKey.get(row.key) ?? null;
+      }
+    }
+    for (const key of keys) {
+      this.updateOwnershipIssue(key, byKey.get(key));
+    }
+    this.workspace.requestUpdate();
+  }
+
+  openActivePlan(owner: { name: string }): void {
+    this.state.tab = 'batches';
+    this.state.activeStatus = 'active';
+    void this.batchListing.load(new URLSearchParams({ activity: 'active', search: owner.name }));
+    if (location.hash !== '#cleanup') {
+      location.hash = 'cleanup';
+    }
+    this.workspace.requestUpdate();
   }
 }

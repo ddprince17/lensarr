@@ -43,6 +43,7 @@ export async function api<T>(
       error.error || error.detail || error.title || `Request failed (${response.status}).`,
       error.noticePreparation,
       error.keepDecision,
+      error.cleanupPlans,
     );
   }
   const text = await response.text();

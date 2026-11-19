@@ -8,6 +8,7 @@ import type { CleanupReviewStatus } from './cleanup-review-status';
 import type { CleanupReviewItem } from './cleanup-review-item';
 import type { CleanupAction } from './cleanup-action';
 import type { MediaFile } from './media-file';
+import type { CleanupPlanConflict } from './cleanup-plan-conflict';
 import type { TvViewMode } from './tv-view-mode';
 export interface CleanupState {
   policy: Policy;
@@ -32,6 +33,7 @@ export interface CleanupState {
   reviewFiles: Record<string, CleanupReviewChildState<MediaFile>>;
   reviewLoading: boolean;
   executionConfirmation: string;
+  ownershipConflicts: CleanupPlanConflict[];
   keepRequests: KeepRequest[];
   showBlocked: boolean;
   view: TvViewMode;
