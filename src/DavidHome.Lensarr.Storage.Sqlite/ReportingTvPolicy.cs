@@ -212,6 +212,14 @@ internal static class ReportingTvPolicy
         {
             reasons.Add("Deletion is disabled on a source media server");
         }
+        if ((flags & 16) != 0)
+        {
+            reasons.Add("This scope already belongs to an active cleanup plan.");
+        }
+        if ((flags & 32) != 0)
+        {
+            reasons.Add("Existing plan ownership is still being indexed.");
+        }
         return [.. reasons];
     }
 

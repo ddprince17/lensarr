@@ -102,7 +102,7 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
         await using var transaction = connection.BeginTransaction();
         await using var command = ReportingDb.Command(connection, transaction, """
             SELECT batch,revision,generation,attempts,deadline_stamp,ready_requested FROM cleanup_review_jobs
-            WHERE batch IN (
+            WHERE coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)=1 AND batch IN (
               SELECT batch FROM (SELECT batch FROM cleanup_review_jobs
                 WHERE status IN ('queued','scheduled') AND eligible_at<=$now ORDER BY eligible_at,batch LIMIT 1)
               UNION ALL SELECT batch FROM (SELECT batch FROM cleanup_review_jobs
@@ -500,7 +500,8 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
                 AND json_extract(c.json,'$.revision')=json_extract(d.json,'$.revision')),
               j.revision,j.generation,j.status,j.phase,j.eligible_at,
               r.generation,r.checked_at,r.expires_at,r.valid_until,r.provisional,r.total_count,r.eligible_count,r.id,r.consumed_at,
-              r.evidence_generation=(SELECT generation FROM cleanup_review_evidence WHERE id=1),r.revision
+              r.evidence_generation=(SELECT generation FROM cleanup_review_evidence WHERE id=1),r.revision,
+              coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)
             FROM documents d LEFT JOIN cleanup_review_jobs j ON j.batch=d.id
               LEFT JOIN cleanup_review_results r ON r.id=(SELECT id FROM cleanup_review_results WHERE batch=d.id ORDER BY generation DESC LIMIT 1)
             WHERE d.type='CleanupBatch' AND d.id=$batch
@@ -521,7 +522,7 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
         var validUntil = ReportingDb.Date(reader[13]);
         var provisional = !reader.IsDBNull(14) && reader.GetBoolean(14);
         var matching = !reader.IsDBNull(5) && reader.GetInt32(5) == revision && !reader.IsDBNull(20) && reader.GetInt32(20) == revision && completed == generation;
-        var fresh = matching && !reader.IsDBNull(19) && reader.GetBoolean(19) && expires > now && validUntil > now && reader.IsDBNull(18);
+        var fresh = reader.GetBoolean(21) && matching && !reader.IsDBNull(19) && reader.GetBoolean(19) && expires > now && validUntil > now && reader.IsDBNull(18);
         var state = reader[7] as string ?? "scheduled";
         var authoritative = !unavailable && phase == "ready" && deadline <= now && state == "current" && fresh && !provisional && !reader.IsDBNull(16) && reader.GetInt32(16) > 0;
         if (state == "awaitingReady")

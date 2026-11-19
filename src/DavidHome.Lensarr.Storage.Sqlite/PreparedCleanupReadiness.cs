@@ -1,20 +1,26 @@
 using Microsoft.Data.Sqlite;
+using DavidHome.Lensarr.Models;
 
 namespace DavidHome.Lensarr.Storage.Sqlite;
 
 /// <summary>One request's policy and inventory decisions, confined to its connection and read transaction.</summary>
 internal sealed class PreparedCleanupReadiness(SqliteConnection connection, SqliteTransaction transaction) : IAsyncDisposable
 {
+    private string librariesJson = "[]";
+    private string? ownershipBatch;
     internal const string Table = "temp.prepared_cleanup_rows";
 
     internal async Task PrepareAsync(string candidates, Action<SqliteCommand> configure, CancellationToken ct,
-        bool useUnfilteredCatalogFacts = false)
+        bool useUnfilteredCatalogFacts = false, CleanupBatch? currentPlan = null)
     {
         // Scope/search candidates precede eligibility and paging. Ancestors supply policy
         // context only; they do not become operation candidates or acquire inventory proofs.
         var contexts = "id IN (SELECT id FROM visible UNION SELECT root FROM visible UNION SELECT parent FROM visible WHERE parent IS NOT NULL)";
         await using var command = ReportingDb.Command(connection, transaction, "");
         configure(command);
+        ownershipBatch = null;
+        librariesJson = command.Parameters["$libraries"].Value as string ?? "[]";
+        ownershipBatch = await ReportingCleanupOwnership.CurrentPlanAsync(connection, transaction, currentPlan, ct).ConfigureAwait(false);
         // The opt-in cannot replace scoped facts when the actual bound query is filtered.
         var unfiltered = useUnfilteredCatalogFacts && command.Parameters["$libraries"].Value is string libraries && libraries == "[]";
         command.CommandText = "CREATE TEMP TABLE prepared_cleanup_rows AS " +
@@ -25,6 +31,7 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
             " CASE WHEN p.id IN (SELECT id FROM visible) THEN 1 ELSE 0 END candidate" +
             " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id";
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await ReportingCleanupOwnership.PrepareAsync(connection, transaction, librariesJson, ownershipBatch, ct).ConfigureAwait(false);
     }
 
     internal async Task PrepareDescendantsAsync(string keysJson, CancellationToken ct, params (string Name, object? Value)[] parameters)
@@ -52,6 +59,7 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
             " SELECT p.*,r.flags inventory_flags,r.copies inventory_copies,0 candidate" +
             " FROM policy_rows p LEFT JOIN inventory_flags r ON r.id=p.id",
             ct, [.. parameters, ("$keys", keysJson), ("$unknown", ReportingTvPolicy.UnknownMask)]).ConfigureAwait(false);
+        await ReportingCleanupOwnership.PrepareAsync(connection, transaction, librariesJson, ownershipBatch, ct).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()

@@ -127,7 +127,7 @@ public static class CleanupScopes
             FileReferenceKeys = files.SelectMany(file => new[]
             {
                 AssetIdentity.Key(connections.Single(connection => connection.Id == file.Leaf.ConnectionId), file.File, out _),
-                "source:" + file.Leaf.ConnectionId + ":" + (AssetIdentity.Normalize(file.File.Path) ?? file.File.Path)
+                AssetIdentity.SourceReference(file.Leaf.ConnectionId, file.File.Path)
             }).Distinct().Order().ToArray(),
             SharedAssetsVerified = files.Length > 0 && files.All(file => !file.Key.StartsWith("unknown:", StringComparison.Ordinal)) &&
                 (leaves.Select(leaf => leaf.ConnectionId).Distinct().Count() <= 1 || files.All(file => file.Mapped)) &&

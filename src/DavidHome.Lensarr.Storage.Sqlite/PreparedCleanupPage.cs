@@ -36,6 +36,7 @@ internal static class PreparedCleanupPage
         {
             return result;
         }
+        var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction, rows.Select(row => row.Key).ToArray(), ct, policy.LibraryIds).ConfigureAwait(false);
         var rootsJson = JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct());
         var keysJson = JsonSerializer.Serialize(rows.Select(row => row.Key));
         var librariesJson = JsonSerializer.Serialize(policy.LibraryIds);
@@ -148,7 +149,8 @@ internal static class PreparedCleanupPage
                 SourceLabels = connections.ToDictionary(item => item.Id, item => item.Name),
                 Candidate = new(metrics[row.Key] with { Item = scope ?? row.Item }, complete, [.. reasons.Distinct()])
                 {
-                    Eligibility = eligibility[row.Key]
+                    Eligibility = eligibility[row.Key],
+                    ActivePlan = ownership.GetValueOrDefault(row.Key)
                 }
             });
         }

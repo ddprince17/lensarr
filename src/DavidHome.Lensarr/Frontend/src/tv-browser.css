@@ -148,6 +148,54 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.tv-row-ownership {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 3px 0 3px 8px;
+  border-left: 2px solid var(--green);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.tv-owner-link {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--green);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.cleanup-owner-list > summary {
+  cursor: pointer;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 2px;
+}
+.cleanup-owner-list-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 6px;
+}
+.cleanup-owner-list-body ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+.cleanup-owner-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cleanup-owner-pagination > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .tv-row-facts {
   display: flex;
   justify-content: flex-end;

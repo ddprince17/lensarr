@@ -1903,6 +1903,49 @@ tbody tr:hover {
   display: block;
   line-height: 1.7;
 }
+.cleanup-ownership-conflicts {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--green);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.cleanup-ownership-conflicts h3,
+.cleanup-ownership-conflicts p {
+  margin: 0;
+}
+.cleanup-ownership-conflicts h3 {
+  font-size: 14px;
+}
+.cleanup-ownership-conflicts p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cleanup-ownership-conflicts ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 20px;
+  min-width: 0;
+}
+.cleanup-ownership-conflicts li {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cleanup-ownership-conflicts a {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
 .watch-time-estimate {
   max-width: 72ch;
   white-space: normal;

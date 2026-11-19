@@ -21,7 +21,8 @@ internal static class ReportingCleanupReviewConfirmation
               json_extract(d.json,'$.cancellationRequestedAt'),json_extract(d.json,'$.executionConfirmedAt'),
               EXISTS(SELECT 1 FROM documents c WHERE c.type='CleanupCancellation' AND c.id=d.id
                 AND json_extract(c.json,'$.revision')=json_extract(d.json,'$.revision')),
-              (SELECT generation FROM cleanup_review_evidence WHERE id=1)
+              (SELECT generation FROM cleanup_review_evidence WHERE id=1),
+              coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)
             FROM cleanup_review_results r JOIN documents d ON d.type='CleanupBatch' AND d.id=r.batch
               LEFT JOIN cleanup_review_jobs j ON j.batch=r.batch
             WHERE r.id=$id AND r.batch=$batch
@@ -37,7 +38,7 @@ internal static class ReportingCleanupReviewConfirmation
                 string.IsNullOrWhiteSpace(reader.GetString(8)) || reader.IsDBNull(9) || reader.GetInt32(0) != reader.GetInt32(9) ||
                 reader.GetInt64(1) != reader.GetInt64(10) || reader.GetString(11) != "current" || reader.GetInt32(0) != reader.GetInt32(12) ||
                 reader.GetString(13) != "ready" || reader.IsDBNull(14) || reader.IsDBNull(15) || !reader.IsDBNull(16) || !reader.IsDBNull(17) ||
-                reader.GetBoolean(18) || reader.GetInt64(2) != reader.GetInt64(19))
+                reader.GetBoolean(18) || reader.GetInt64(2) != reader.GetInt64(19) || !reader.GetBoolean(20))
             {
                 throw Changed();
             }

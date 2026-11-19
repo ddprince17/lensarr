@@ -156,7 +156,7 @@ public sealed class ExceptionBoundaryTests
         var catalog = new CatalogService(store);
         var runtime = new ReportingRuntime(false);
         var sync = new SyncService(store, catalog, fixture.Gate, [fixture.Plex], runtime, new(), fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);
-        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime, NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance, fixture.Coordinator, fixture.Clock, fixture.CleanupReviews);
+        var cleanup = new CleanupService(store, catalog, fixture.Analytics, sync, fixture.Gate, runtime, NullLogger<CleanupService>.Instance, FakeExceptionDiagnostics.Instance, fixture.Coordinator, fixture.Clock, fixture.CleanupReviews, fixture.Ownership);
 
         var actual = await Assert.ThrowsExceptionAsync<IOException>(() => cleanup.ExecuteAsync(batch.Id, "admin", default));
 

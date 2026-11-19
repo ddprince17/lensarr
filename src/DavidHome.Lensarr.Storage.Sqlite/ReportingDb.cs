@@ -11,6 +11,7 @@ internal static class ReportingDb
     // Keep their page cache small instead of turning retained history into a process-wide memory cache.
     internal static Task ConfigureAsync(SqliteConnection connection, CancellationToken ct)
     {
+        connection.CreateFunction<string, string, string>("cleanup_source_reference", AssetIdentity.SourceReference, isDeterministic: true);
         connection.CreateFunction<string?, string?>("reporting_email", PersonEmail.Normalize, isDeterministic: true);
         connection.CreateFunction<string?, string?>("reporting_username", PersonUsername.Normalize, isDeterministic: true);
         connection.CreateFunction<string?, string, bool>("reporting_placeholder_name", ImportedPerson.IsPlaceholderName, isDeterministic: true);

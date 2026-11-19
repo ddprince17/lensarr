@@ -39,6 +39,12 @@ public static class AssetIdentity
         return "source:" + connection.Id + ":" + path;
     }
 
+    /// <summary>Returns the source-qualified fallback used alongside reviewed storage identities.</summary>
+    /// <param name="connectionId">The exact source connection; unrelated servers never share this namespace.</param>
+    /// <param name="path">The provider-reported path.</param>
+    /// <returns>The existing canonical source reference, without inferring cross-server equivalence.</returns>
+    public static string SourceReference(string connectionId, string path) => "source:" + connectionId + ":" + (Normalize(path) ?? path);
+
     /// <summary>Normalizes absolute filesystem paths and rejects traversal or non-filesystem URLs.</summary>
     /// <param name="input">The path to normalize; traversal and non-filesystem URLs are rejected.</param>
     /// <returns>The normalized absolute path, or null when it cannot safely identify a file.</returns>

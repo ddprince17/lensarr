@@ -16,8 +16,9 @@ namespace DavidHome.Lensarr.Core;
 /// <param name="coordinator">Arbitrates cancellation acceptance and side-effect claims.</param>
 /// <param name="clock">The controllable workflow clock.</param>
 /// <param name="reviews">Immutable captured manifests loaded only in background execution.</param>
+/// <param name="ownership">Indexed exact-scope ownership and atomic creation.</param>
 public sealed class CleanupService(IReportingStore store, CatalogService catalog, AnalyticsService analytics,
-    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics, CleanupCoordinator coordinator, TimeProvider clock, ICleanupReviewStore reviews)
+    SyncService sync, OperationGate gate, ReportingRuntime runtime, ILogger<CleanupService> logger, IExceptionDiagnostics diagnostics, CleanupCoordinator coordinator, TimeProvider clock, ICleanupReviewStore reviews, ICleanupPlanOwnership ownership)
 {
     private readonly ILogger<CleanupService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -48,17 +49,49 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         Validate(policy);
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        return Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false));
+        return await OwnershipAsync(Evaluate(snapshot, settings, policy, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false)), ct, catalog: new CatalogSnapshot(snapshot.Connections, snapshot.Sources, snapshot.Titles, snapshot.Identities), libraryIds: policy.LibraryIds).ConfigureAwait(false);
     }
 
     /// <summary>Evaluates exact whole-title or finite TV scopes against leaf activity and inherited safeguards.</summary>
-    public async Task<CleanupCandidate[]> PreviewSelectionsAsync(CleanupPolicy policy, string[] keys, CancellationToken ct)
+    public Task<CleanupCandidate[]> PreviewSelectionsAsync(CleanupPolicy policy, string[] keys, CancellationToken ct)
+    {
+        return PreviewSelectionsCoreAsync(policy, keys, ct, null);
+    }
+
+    internal Task<CleanupCandidate[]> PreviewCurrentPlanAsync(CleanupBatch batch, CancellationToken ct)
+    {
+        return PreviewSelectionsCoreAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch);
+    }
+
+    private async Task<CleanupCandidate[]> PreviewSelectionsCoreAsync(CleanupPolicy policy, string[] keys, CancellationToken ct, CleanupBatch? currentPlan)
     {
         Validate(policy);
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        return EvaluateSelections(snapshot, settings, policy, keys, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false),
-            clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false));
+        return await OwnershipAsync(EvaluateSelections(snapshot, settings, policy, keys, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false),
+            clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false)), ct, currentPlan).ConfigureAwait(false);
+    }
+
+    private async Task<CleanupCandidate[]> OwnershipAsync(CleanupCandidate[] candidates, CancellationToken ct, CleanupBatch? currentPlan = null, CatalogSnapshot? catalog = null, string[]? libraryIds = null)
+    {
+        var conflicts = new Dictionary<string, CleanupPlanConflict>(StringComparer.Ordinal);
+        foreach (var group in candidates.Chunk(200))
+        {
+            foreach (var conflict in await ownership.CheckAsync(group.Select(candidate => catalog is not null && libraryIds is { Length: > 0 }
+                ? CleanupScopes.Resolve(catalog, candidate.Metrics.Item.Key, libraryIds) : candidate.Metrics.Item).ToArray(), ct, currentPlan).ConfigureAwait(false))
+            {
+                conflicts[conflict.ItemKey] = conflict;
+            }
+        }
+        return candidates.Select(candidate => conflicts.TryGetValue(candidate.Metrics.Item.Key, out var conflict)
+            ? candidate with
+            {
+                Eligible = false,
+                ActivePlan = conflict,
+                Reasons = [.. candidate.Reasons,
+                conflict.IndexReady ? "This scope already belongs to an active cleanup plan." : "Existing plan ownership is still being indexed."]
+            }
+            : candidate).ToArray();
     }
 
     /// <summary>Uses selected leaf evidence without borrowing aggregate series counts or timestamps.</summary>
@@ -219,6 +252,11 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("Select non-overlapping scopes and at most 200 finite episodes. Remove a whole parent before choosing its children.");
         }
+        if (selected.Any(candidate => candidate.ActivePlan is not null))
+        {
+            throw new ReportingException("Selected scopes are already planned or ownership is still being indexed. Refresh the preview.", 409)
+            { CleanupPlans = selected.Select(candidate => candidate.ActivePlan).OfType<CleanupPlanConflict>().ToArray() };
+        }
         if (selected.Any(x => !x.Eligible))
         {
             throw new ReportingException("Some selected items are protected or ineligible. Refresh the preview.", 409);
@@ -254,8 +292,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 })
             ]
         };
-        await _store.WriteAsync(batch, ct).ConfigureAwait(false);
-        await AuditAsync(actor, "batch.created", batch.Id, ct).ConfigureAwait(false);
+        await ownership.CreateAsync(batch, scopes, actor, ct).ConfigureAwait(false);
         return batch;
     }
 
@@ -280,6 +317,26 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 (!item.Eligible || item.Fingerprint == target.Fingerprint))))
         {
             throw new ReportingException("The recorded final authorization does not match this plan. A fresh review is required.", 409);
+        }
+        var included = batch.Targets.Where(target => target.Status == TargetStatus.Pending &&
+            confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey && item.Eligible)).Select(target => new CatalogTitle
+            {
+                Key = target.ItemKey,
+                ScopeKind = target.ScopeKind,
+                SeasonNumber = target.SeasonNumber,
+                EpisodeNumber = target.EpisodeNumber,
+                LibraryIds = target.LibraryIds,
+                AssetKeys = target.AssetKeys,
+                Sources = target.SourceItemIds.Concat(target.EpisodeSourceItemIds).Distinct().Select(source => new SourceItem { Id = source }).ToArray()
+            }).ToArray();
+        if (included.Length > 0)
+        {
+            var conflicts = await ownership.CheckAsync(included, ct, batch).ConfigureAwait(false);
+            if (conflicts.Length > 0)
+            {
+                throw new ReportingException("Existing plan ownership changed. Review the owning plans before executing this selection.", 409)
+                { CleanupPlans = conflicts };
+            }
         }
         foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
         {

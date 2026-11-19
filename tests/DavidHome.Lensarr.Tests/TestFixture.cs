@@ -29,6 +29,7 @@ internal sealed class TestFixture : IAsyncDisposable
     public OperationGate Gate { get; } = new();
     public CleanupCoordinator Coordinator { get; } = new();
     public TimeProvider Clock { get; }
+    public ICleanupPlanOwnership Ownership => new SqliteCleanupPlanOwnership(DatabasePath, Clock);
     public SqliteCleanupReviewStore CleanupReviews => new(DatabasePath, Clock, NoticeChanges);
     public CleanupReviewPreparationService ReviewPreparation => new(CleanupReviews, Sync, Cleanup, Clock);
     public CleanupWorkflowService Workflow { get; }
@@ -84,7 +85,7 @@ internal sealed class TestFixture : IAsyncDisposable
         Diagnostics = new ExceptionDiagnostics(Store, new PlainSecrets(), DiagnosticsLogger);
         History = new SyncHistoryService(Store, HistoryStore, runtime, clock ?? TimeProvider.System, SyncLogger, Diagnostics);
         Sync = new SyncService(Store, Catalog, Gate, [Plex, Jellyfin, Tautulli, Sonarr, Radarr], runtime, SyncStatus, History, SamplingLogger, Diagnostics, clock: Clock);
-        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock, CleanupReviews);
+        Cleanup = new CleanupService(Store, Catalog, Analytics, Sync, Gate, runtime, CleanupLogger, Diagnostics, Coordinator, Clock, CleanupReviews, Ownership);
         Workflow = new CleanupWorkflowService(Store, Cleanup, CleanupReviews, Gate, Coordinator, Clock);
         Lifecycle = new CleanupLifecycleService(Store, Gate, Coordinator, Cleanup, Clock,
             new ReadinessDeliveryService(Store, new SqliteReadinessOutbox(DatabasePath), Gate, Coordinator, Sender, runtime, Clock,

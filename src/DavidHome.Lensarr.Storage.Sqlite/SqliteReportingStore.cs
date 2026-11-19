@@ -113,6 +113,7 @@ public sealed class SqliteReportingStore : IReportingStore, IDisposable
         await using var transaction = connection.BeginTransaction();
         await ReportingDb.ExecuteAsync(connection, transaction, ReportingSchema.Sql, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, PublicNoticeStorage.Schema, cancellationToken).ConfigureAwait(false);
+        await ReportingDb.ExecuteAsync(connection, transaction, CleanupOwnershipSchema.Sql, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction, CleanupReviewSchema.Sql, cancellationToken).ConfigureAwait(false);
         await ReportingDb.ExecuteAsync(connection, transaction,
             "UPDATE cleanup_review_config SET lead_hours=$hours WHERE id=1", cancellationToken,

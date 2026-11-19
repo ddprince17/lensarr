@@ -1,6 +1,7 @@
 import '../tv-browser.css';
 import './lens-poster';
 import './listing-pagination';
+import './cleanup-plan-owners';
 import { html, nothing, type PropertyValues } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
@@ -10,6 +11,7 @@ import type { CleanupController } from '../controllers/cleanup-controller';
 import type { WorkspaceHost } from '../models/workspace-host';
 import type { MediaDiscoveryHit } from '../models/media-discovery-hit';
 import type { MediaDiscoveryTreeNode } from '../models/media-discovery-tree-node';
+import type { CleanupPlanOwner } from '../models/cleanup-plan-owner';
 import { mediaPrimaryTitle } from '../utils/media-primary-title';
 import { mediaDiscoveryTree } from '../utils/media-discovery-tree';
 import { mediaArtworkSources } from '../utils/media-artwork';
@@ -199,6 +201,8 @@ export class TvBrowseList extends LightDomElement {
       ) ?? 0;
     const checking = !!this.cleanup?.checkingSelection(row.key),
       policyBlocked = this.cleanup?.policyBlocked(row) ?? false;
+    const ownership =
+      row.activePlan !== undefined ? row.activePlan : row.preparedSelection?.activePlan;
     const reasons = this.cleanup?.selectionIssues.get(row.key) ?? [];
     const policyReasons = row.eligibility
       ? [...row.eligibility.ancestorReasons, ...row.eligibility.ownReasons]
@@ -224,10 +228,10 @@ export class TvBrowseList extends LightDomElement {
             ? html`<input
                 type="checkbox"
                 aria-label=${row.kind === 'series' ? `Select whole series ${row.title}` : row.kind === 'season' ? `Select entire ${row.title} of ${row.root.title}` : `Select ${row.displayTitle}`}
-                aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}`}
+                aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}${ownership ? ` scope-ownership-${row.key}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${this.workspace.busy || state.loading || policyBlocked || !this.cleanup.preparedSelection(row, this.controller.state.revision) || (!selected && (this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                ?disabled=${this.workspace.busy || state.loading || (!selected && (policyBlocked || !!ownership || !this.cleanup.preparedSelection(row, this.controller.state.revision) || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
                 aria-disabled=${checking}
                 @click=${(event: Event) => {
                   if (checking) event.preventDefault();
@@ -259,6 +263,46 @@ export class TvBrowseList extends LightDomElement {
             >${this.cleanup && parent ? (row.kind === 'series' ? (selected ? 'Whole series selected' : `Select whole series${count ? ` / ${number(count)} ${count === 1 ? 'episode' : 'episodes'} selected` : ''}`) : `${selected ? 'Entire season selected' : 'Select entire season'} / ${count && !selected ? `${number(count)} of ` : ''}${number(row.episodeCount)} ${episodeNoun}${count && !selected ? ' selected' : ''}`) : row.kind === 'season' ? `${number(row.episodeCount)} ${episodeNoun}` : nothing}
             ${policyBlocked ? html`<span class="tv-short-reason">Read-only: ${row.eligibility.blockingReasons?.[0] || (inheritedReason ? `${parentPolicy} policy` : `${row.eligibility.ancestorPolicyEligible === false ? `${parentPolicy} excluded by cleanup policy` : 'excluded by cleanup policy'}${policyReasons[0] ? ` / ${policyReasons[0].message}` : ''}`)}</span>` : this.cleanup ? html`<span class="tv-short-reason">${this.unavailable(row)}</span>` : nothing}
           </span>
+          ${
+            ownership
+              ? html`<div id=${`scope-ownership-${row.key}`} class="tv-row-ownership">
+                  ${
+                    !ownership.indexReady
+                      ? html`<span class="tv-short-reason" role="status"
+                          >Checking active plan ownership. Selection is temporarily disabled.</span
+                        >`
+                      : ownership.ownerCount < 1
+                        ? html`<span class="tv-short-reason" role="status"
+                            >Active plan ownership is not ready to display. Refresh this list.</span
+                          >`
+                        : html`<span class="tv-short-reason"
+                              >Already in
+                              ${ownership.ownerCount === 1 ? '1 active plan' : `${number(ownership.ownerCount)} active plans`}.</span
+                            >
+                            ${
+                              ownership.owningPlanId && ownership.owningPlanName
+                                ? html`<a
+                                    class="tv-owner-link"
+                                    href="#cleanup"
+                                    @click=${() => this.cleanup?.openActivePlan({ name: ownership.owningPlanName! })}
+                                    >Open plan: ${ownership.owningPlanName}</a
+                                  >`
+                                : nothing
+                            }
+                            ${
+                              ownership.ownerCount > 1
+                                ? html`<cleanup-plan-owners
+                                    .itemKey=${row.key}
+                                    .ownerCount=${ownership.ownerCount}
+                                    .libraryIds=${this.cleanup?.state.policy.libraryIds ?? []}
+                                    .onOpenPlan=${(owner: CleanupPlanOwner) => this.cleanup?.openActivePlan(owner)}
+                                  ></cleanup-plan-owners>`
+                                : nothing
+                            }`
+                  }
+                </div>`
+              : nothing
+          }
           ${checking ? html`<span role="status" class="tv-selection-state">Checking ${row.kind}…</span>` : nothing}
           ${
             reasons.length
@@ -294,7 +338,9 @@ export class TvBrowseList extends LightDomElement {
           ? 'whole titles'
           : '';
     const bulkRows = state.items.filter(
-      (row) => !!this.cleanup?.preparedSelection(row, this.controller.state.revision),
+      (row) =>
+        !!this.cleanup?.tvSelected(row.key, row.rootKey, row.preparedSelection?.episodeKeys) ||
+        !!this.cleanup?.preparedSelection(row, this.controller.state.revision),
     );
     const bulkSelected = bulkRows.filter((row) =>
       this.cleanup?.tvSelected(row.key, row.rootKey, row.preparedSelection?.episodeKeys),
