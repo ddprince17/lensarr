@@ -118,9 +118,11 @@ public sealed class TvBrowseQueryTests
         await fixture.Store.WriteManyAsync(seed.Episodes.Select(e => e with { SeasonNumber = 1, EpisodeNumber = Array.IndexOf(seed.Episodes, e) + 1 }));
         var large = await queries.ReadAsync("seasons", "1", new() { TitleKey = seed.Roots[0] }, null, default);
         Assert.AreEqual(240, large.Items.Single().EpisodeCount);
-        Assert.IsFalse(large.Items[0].CanReview);
-        Assert.AreEqual("selection-limit", large.Items[0].CanReviewReason);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => queries.ReviewAsync(seed.Roots[0], large.Items[0].Key, large.Revision, new(), default));
+        Assert.IsTrue(large.Items[0].CanReview);
+        Assert.IsNull(large.Items[0].CanReviewReason);
+        var complete = await queries.ReviewAsync(seed.Roots[0], large.Items[0].Key, large.Revision, new() { IncludeNeverPlayed = true }, default);
+        Assert.IsTrue(complete.Node.Complete);
+        Assert.AreEqual(240, complete.Node.EpisodeKeys.Length);
         var episodes = await queries.ReadAsync("episodes", "1", new() { TitleKey = seed.Roots[0] }, null, default);
         Assert.AreEqual(240L, episodes.TotalCount);
         Assert.IsTrue(episodes.HasMore);

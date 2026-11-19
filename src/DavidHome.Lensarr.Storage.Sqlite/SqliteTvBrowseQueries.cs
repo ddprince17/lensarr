@@ -51,9 +51,9 @@ public sealed class SqliteTvBrowseQueries(string path) : ITvBrowseQueries
             {
                 throw new ReportingException("Scope not found.", 404);
             }
-            if (reader.GetInt32(3) > CleanupScopes.EpisodeLimit || reader.GetInt32(4) == 0)
+            if (reader.GetInt32(4) == 0)
             {
-                throw new ReportingException("This scope has unknown numbering or exceeds 200 source items. Choose a smaller verified episode selection.", 409);
+                throw new ReportingException("This scope has unknown numbering. Choose a verified episode selection.", 409);
             }
             kind = reader.GetString(0);
             season = reader.GetInt32(1);

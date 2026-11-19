@@ -142,7 +142,7 @@ public sealed class TvDiscoveryQueryTests
     }
 
     [TestMethod]
-    public async Task LargePolicyPassSeasonRemainsDiscoverableWithoutCertifyingBroadAction()
+    public async Task LargePolicyPassSeasonHasCompleteUntruncatedPreparedAction()
     {
         await using var fixture = new TestFixture();
         var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 501, unknown: false);
@@ -151,8 +151,12 @@ public sealed class TvDiscoveryQueryTests
         var query = new SqliteTvDiscoveryQueries(fixture.DatabasePath);
         var season = (await query.ReadAsync("seasons", new(), policy, default)).Items.Single();
         Assert.AreEqual(501, season.EpisodeCount);
-        Assert.IsFalse(season.CanReview);
-        Assert.AreEqual("selection-limit", season.CanReviewReason);
+        Assert.IsTrue(season.CanReview);
+        Assert.IsNull(season.CanReviewReason);
+        Assert.IsTrue(season.PreparedSelection!.Complete);
+        Assert.AreEqual(501, season.PreparedSelection.EpisodeKeys.Length);
+        Assert.AreEqual(501, season.PreparedSelection.EpisodeFingerprints.Count);
+        Assert.AreEqual(501, season.PreparedSelection.EpisodeAssets.Count);
         Assert.AreEqual(true, season.Eligibility.PolicyEligible);
         var episodes = await query.ReadAsync("episodes", new() { PageSize = 1 }, policy, default);
         Assert.AreEqual(501L, episodes.TotalCount);

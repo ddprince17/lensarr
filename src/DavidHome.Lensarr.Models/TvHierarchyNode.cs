@@ -11,11 +11,11 @@ public sealed record TvHierarchyNode
     public int? EpisodeNumber { get; init; }
     /// <summary>The complete distinct episode count, independent of the visible page.</summary>
     public int EpisodeCount { get; init; }
-    /// <summary>Whether all members fit the finite bound and have verified identity.</summary>
+    /// <summary>Whether the complete finite membership has verified identity, without truncation.</summary>
     public bool Complete { get; init; }
-    /// <summary>Exact current source identities for scoped history, at most 200.</summary>
+    /// <summary>Exact current source identities for scoped history, without truncation.</summary>
     public string[] SourceItemIds { get; init; } = [];
-    /// <summary>Complete episode keys for explicit season selection normalization, at most 200.</summary>
+    /// <summary>Complete episode keys for explicit season selection normalization, without truncation.</summary>
     public string[] EpisodeKeys { get; init; } = [];
     /// <summary>Opaque verified asset identities used only for unique selection totals.</summary>
     public string[] AssetKeys { get; init; } = [];

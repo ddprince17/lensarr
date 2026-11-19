@@ -42,7 +42,7 @@ internal sealed class PreparedCleanupReadiness(SqliteConnection connection, Sqli
             WITH selected AS MATERIALIZED (
               SELECT root,kind,level,season FROM temp.prepared_cleanup_rows
               WHERE id IN (SELECT value FROM json_each($keys)) AND kind IN ('series','season')
-                AND inventory_flags=0 AND inventory_copies<=200 AND safety_flags=0 AND own_flags=0
+                AND inventory_flags=0 AND safety_flags=0 AND own_flags=0
                 AND (root_flags & ~$unknown)=0 AND (parent_flags & ~$unknown)=0
             ), child_ids AS MATERIALIZED (
               SELECT d.id,d.parent FROM reporting_tv_discovery d

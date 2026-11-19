@@ -228,13 +228,13 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     /// <param name="actor">The authenticated administrator name or background operation actor.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <param name="expectedScopes">Observed finite inventory digests captured by the selection UI.</param>
-    /// <returns>The persisted unapproved plan, containing at most two hundred selected titles.</returns>
+    /// <returns>The persisted unapproved plan, containing every explicitly selected verified scope.</returns>
     public async Task<CleanupBatch> CreateAsync(string name, CleanupPolicy policy, string[] keys, string actor, CancellationToken ct, IReadOnlyDictionary<string, string>? expectedScopes = null)
     {
         Validate(policy);
-        if (keys.Length is < 1 or > 200 || keys.Distinct().Count() != keys.Length)
+        if (keys.Length < 1 || keys.Distinct().Count() != keys.Length)
         {
-            throw new ReportingException("Select between 1 and 200 distinct items per batch.");
+            throw new ReportingException("Select at least one distinct item per batch.");
         }
         using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
         var candidates = await PreviewSelectionsAsync(policy, keys, ct).ConfigureAwait(false);
@@ -247,10 +247,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             throw new ReportingException("The selected inventory changed. Review the selection again; no new children were added to a plan.", 409);
         }
         if (scopes.Any(left => scopes.Any(right => left.Key != right.Key &&
-            CleanupScopes.ParentKey(left.Key) == CleanupScopes.ParentKey(right.Key) && CleanupScopes.Intersects(left.Key, right.Key))) ||
-            scopes.Where(scope => scope.ScopeKind != CleanupScopeKind.WholeTitle).Sum(scope => scope.EpisodeCount) > CleanupScopes.EpisodeLimit)
+            CleanupScopes.ParentKey(left.Key) == CleanupScopes.ParentKey(right.Key) && CleanupScopes.Intersects(left.Key, right.Key))))
         {
-            throw new ReportingException("Select non-overlapping scopes and at most 200 finite episodes. Remove a whole parent before choosing its children.");
+            throw new ReportingException("Select non-overlapping scopes. Remove a whole parent before choosing its children.");
         }
         if (selected.Any(candidate => candidate.ActivePlan is not null))
         {
