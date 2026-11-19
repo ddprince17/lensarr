@@ -31,7 +31,7 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         command.Transaction = transaction;
         var scope = batchId is null ? "" : "AND json_extract(d.json,'$.batchId')=$batch AND json_extract(d.json,'$.batchRevision')=json_extract(b.json,'$.revision')";
         command.CommandText = $"""
-            SELECT json AS document,batch_json,person_json,grant_json,grant_revoked,grant_deadline,has_message,ack_json,ack_revoked,ack_plan,{cursor.Columns}
+            SELECT json AS document,batch_json,person_json,grant_json,grant_revoked,grant_deadline,has_message,ack_json,ack_revoked,ack_plan,current_scope_revoked,{cursor.Columns}
             FROM (
                 SELECT d.id,julianday(json_extract(d.json,'$.createdAt')) AS created_at,json_set(json_remove(d.json,'$.html','$.subject','$.noticeContentCiphertext','$.smtpClaimId'),
                     '$.recipientName',coalesce(CASE WHEN json_extract(p.json,'$.mergedIntoId') IS NULL THEN nullif(json_extract(p.json,'$.name'),'') END,
@@ -44,13 +44,18 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
                     CASE WHEN a.id IS NOT NULL THEN b.json ELSE NULL END AS ack_plan,
                     coalesce(t.revoked,1) AS grant_revoked,t.deadline AS grant_deadline,
                     coalesce(length(json_extract(d.json,'$.noticeContentCiphertext')),0)>0 AS has_message,
+                    EXISTS(SELECT 1 FROM documents current_scope_revocation WHERE current_scope_revocation.type='CurrentNoticeScopeCaptureRevocation'
+                        AND json_extract(current_scope_revocation.json,'$.batchId')=json_extract(d.json,'$.currentNoticeScopeCapture.batchId')
+                        AND json_extract(current_scope_revocation.json,'$.revision')=json_extract(d.json,'$.currentNoticeScopeCapture.revision')
+                        AND json_extract(current_scope_revocation.json,'$.personId')=json_extract(d.json,'$.currentNoticeScopeCapture.personId')) AS current_scope_revoked,
                     CASE WHEN b.id IS NULL THEN NULL ELSE json_object(
                         'id',b.id,'status',json_extract(b.json,'$.status'),'revision',json_extract(b.json,'$.revision'),
                         'noticesStartedAt',json_extract(b.json,'$.noticesStartedAt'),'noticesCompletedAt',json_extract(b.json,'$.noticesCompletedAt'),
                         'deleteAfter',json_extract(b.json,'$.deleteAfter'),'noticeDays',json_extract(b.json,'$.noticeDays'),
                         'cancellationRequestedAt',coalesce(json_extract(c.json,'$.requestedAt'),json_extract(b.json,'$.cancellationRequestedAt')),
                         'noticeRecipientIds',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(b.json,'$.noticeRecipientIds') r WHERE r.value=json_extract(d.json,'$.personId'))
-                            THEN json_array(json_extract(d.json,'$.personId')) ELSE '[]' END)) END AS batch_json
+                            THEN json_array(json_extract(d.json,'$.personId')) ELSE '[]' END),
+                        'targets',json(json_extract(b.json,'$.targets'))) END AS batch_json
                 FROM documents d
                 LEFT JOIN documents b ON b.type='CleanupBatch' AND b.id=json_extract(d.json,'$.batchId')
                 LEFT JOIN documents p ON p.type='Person' AND p.id=json_extract(d.json,'$.personId')
@@ -89,10 +94,16 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
         var acknowledged = batch is not null && person is not null && delivery.RecipientAcknowledgementId is not null &&
             acknowledgement?.Id == delivery.RecipientAcknowledgementId && NoticeRecipientAcknowledgementBinding.Valid(acknowledgement,
                 acknowledgementRevoked, acknowledgementPlan ?? batch, person, delivery.RecipientAcknowledgementScope ?? "", now);
+        var currentScope = batch is not null && person is not null && delivery.RecipientAcknowledgementId is null &&
+            CurrentNoticeScopeCaptureBinding.Valid(delivery.CurrentNoticeScopeCapture, batch, person, now);
         var blocker = NoticeRetryRules.Blocker(delivery, batch, now, reader.GetBoolean(reader.GetOrdinal("has_message")), smtpAvailableAt);
+        if (blocker is null && reader.GetBoolean(reader.GetOrdinal("current_scope_revoked")))
+        {
+            blocker = "authorizationChanged";
+        }
         if (blocker is null && (person is null || person.MergedIntoId is not null || person.IsSystemIdentity ||
             delivery.RecipientAcknowledgementId is not null && !acknowledged ||
-            !acknowledged && (person.LibraryAccessInvalidatedAt >= batch!.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= batch.NoticesStartedAt) ||
+            !acknowledged && !currentScope && (person.LibraryAccessInvalidatedAt >= batch!.NoticesStartedAt || person.SystemIdentityInvalidatedAt >= batch.NoticesStartedAt) ||
             !PersonEmail.SameMailbox(person.Email, delivery.Recipient) || !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
             !LibraryAccessRules.RequirementsAvailable(person, delivery.LibraryAccessRequirements, now)))
         {
@@ -104,6 +115,7 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
             var deadline = reader.IsDBNull(deadlineOrdinal) ? (DateTimeOffset?)null : DateTimeOffset.Parse(reader.GetString(deadlineOrdinal), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             if (grant is null || grant.RecipientAcknowledgementId != delivery.RecipientAcknowledgementId ||
                 grant.RecipientAcknowledgementScope != delivery.RecipientAcknowledgementScope ||
+                grant.CurrentNoticeScopeCapture != delivery.CurrentNoticeScopeCapture ||
                 !NoticeLinkLifetime.Active(new(grant, person!, batch!.Status, batch.Revision, batch.NoticesStartedAt,
                     batch.NoticesCompletedAt, batch.DeleteAfter, batch.NoticeDays, batch.NoticeRecipientIds.Contains(delivery.PersonId),
                     batch.CancellationRequestedAt is not null, reader.GetBoolean(reader.GetOrdinal("grant_revoked")), deadline,

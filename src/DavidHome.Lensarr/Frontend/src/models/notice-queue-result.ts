@@ -7,5 +7,6 @@ export interface NoticeQueueResult {
   heldReview: number;
   heldBlocked: number;
   excludedNoSend: number;
+  notNotified: number;
   existingNeedsReview: number;
 }

@@ -380,33 +380,18 @@ const {
     await sendTrigger.click();
     const reviewDialog = page.getByRole('dialog', { name: 'Review captured recipients', exact: true });
     await expect(reviewDialog).toContainText('2 captured');
-    await expect(reviewDialog.locator('li')).toHaveCount(0);
+    await expect(reviewDialog.locator('li')).toHaveCount(1);
     await expect(reviewDialog.getByRole('searchbox')).toHaveCount(0);
     const reviewPaintMs = Date.now() - reviewStarted;
     expect(reviewPaintMs).toBeLessThan(1000);
+    await expect(reviewDialog.getByRole('button', { name: 'Send 1 notices', exact: true })).toBeVisible();
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(reviewDialog.getByRole('button', { name: 'Review changes', exact: true })).toBeVisible();
+      await expect(reviewDialog.getByRole('button', { name: 'Send 1 notices', exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     }
-    await reviewDialog.getByRole('button', { name: 'Review changes', exact: true }).click();
-    await expect(page.getByLabel('Search recipients')).toBeFocused();
-    await page.getByLabel('Search recipients').fill('Notice recipient');
-    const changedRecipient = page.locator('.report-select').filter({ hasText: 'Notice recipient' });
-    await expect(changedRecipient).toContainText('Needs attention');
-    await changedRecipient.click();
-    await page.getByRole('button', { name: 'Review recipient', exact: true }).click();
-    await page.getByRole('button', { name: 'Approve current facts', exact: true }).click();
-    const reviewedPlans = await (await context.request.get(`${origin}/api/v1/cleanup/batches?pageSize=100`)).json();
-    const reviewedPlan = reviewedPlans.items.find(plan => plan.id === 'shared-impact-plan');
-    expect(reviewedPlan.revision).toBe(unchangedPlan.revision);
-    expect(reviewedPlan.noticeRecipientIds).toEqual(unchangedPlan.noticeRecipientIds);
-    expect(reviewedPlan.targets).toEqual(unchangedPlan.targets);
-    expect(reviewedPlan.noticeDays).toBe(unchangedPlan.noticeDays);
-    expect((await (await context.request.get(`${origin}/api/v1/reports/deliveries?pageSize=24`)).json()).items).toHaveLength(0);
-    console.log(JSON.stringify({ recipientReviewPaintMs: reviewPaintMs, conditions: 'small synthetic Release Kestrel, 2 captured recipients, 1 frozen shared movie; no SMTP or providers' }));
-    await page.getByRole('button', { name: 'Send notices', exact: true }).click();
-    await reviewDialog.getByRole('button', { name: 'Send to 1 eligible', exact: true }).click();
+    console.log(JSON.stringify({ sendPreflightPaintMs: reviewPaintMs, currentPermissionNeedsNoApproval: true, conditions: 'small synthetic Release Kestrel, 2 captured recipients, 1 frozen shared movie; no SMTP or providers' }));
+    await reviewDialog.getByRole('button', { name: 'Send 1 notices', exact: true }).click();
     const summary = page.getByRole('status', { name: 'Notice preparation summary', exact: true });
     await expect(summary).toContainText('1 notices queued');
     await expect(summary).toContainText('1 recipients without a usable email excluded');

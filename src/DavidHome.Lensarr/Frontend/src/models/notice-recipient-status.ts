@@ -4,7 +4,8 @@ export interface NoticeRecipientStatus {
   batchId: string;
   personId: string;
   name: string;
-  disposition: 'eligible' | 'heldReview' | 'heldBlocked' | 'excludable' | 'existing' | null;
+  disposition:
+    'eligible' | 'heldReview' | 'heldBlocked' | 'excludable' | 'existing' | 'notNotified' | null;
   reason: string;
   action: string;
   missingEmail: boolean;

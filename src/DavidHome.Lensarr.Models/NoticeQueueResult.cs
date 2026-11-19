@@ -12,6 +12,8 @@ public sealed record NoticeQueueResult(int Queued, int ExcludedSystem, int Exclu
     public int ExistingNeedsReview { get; init; }
     /// <summary>Captured obligations explicitly marked Not notified by an administrator.</summary>
     public int ExcludedNoSend { get; init; }
+    /// <summary>Recipients safely marked Not notified before SMTP because current first-send facts did not permit delivery.</summary>
+    public int NotNotified { get; init; }
     /// <summary>Never-attempted obligations held for explicit current-facts review.</summary>
     public int HeldReview { get; init; }
     /// <summary>Never-attempted obligations held because current eligibility cannot be established.</summary>
