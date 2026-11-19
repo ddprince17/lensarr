@@ -38,6 +38,54 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     await expect(legacy).toContainText('no structured preservation-rule ownership record');
     await expect(legacy.getByRole('button', { name: 'Change answer' })).toHaveCount(0);
     await expect(legacy.getByRole('link')).toHaveAttribute('href', '#exceptions');
+    const legacyDecisionMessage = legacy
+      .locator('[data-label="Decision"]')
+      .getByText(/no structured preservation-rule ownership record/);
+    await expect(legacyDecisionMessage).toBeVisible();
+    await expect(legacyDecisionMessage).toHaveCount(1);
+    const legacySelectionReason = legacy.locator(
+      '[data-label="Selection"] .keep-selection-reason',
+    );
+    const selectionReasonStyle = await legacySelectionReason.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        position: style.position,
+        clip: style.clip,
+        width: style.width,
+        height: style.height,
+        overflow: style.overflow,
+      };
+    });
+    expect(selectionReasonStyle).toEqual({
+      position: 'absolute',
+      clip: 'rect(0px, 0px, 0px, 0px)',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+    });
+    const legacySelection = legacy.locator('[data-label="Selection"] input');
+    const descriptionId = await legacySelection.getAttribute('aria-describedby');
+    expect(descriptionId).toBeTruthy();
+    const descriptionText = await legacySelection.evaluate((element) => {
+      const id = element.getAttribute('aria-describedby');
+      return id ? element.ownerDocument.getElementById(id)?.textContent : null;
+    });
+    expect(descriptionText).toContain('no structured preservation-rule ownership record');
+    if (data.width > 720) {
+      const toolbarAlignment = await page.evaluate(() => {
+        const toolbar = document.querySelector('.keep-bulk-toolbar');
+        const elements = [
+          toolbar.querySelector('.keep-page-selection'),
+          toolbar.querySelector('.keep-selection-count'),
+          toolbar.querySelector('.keep-bulk-actions button'),
+        ];
+        return elements.map((element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        });
+      });
+      expect(Math.max(...toolbarAlignment) - Math.min(...toolbarAlignment)).toBeLessThan(2);
+    }
     const searchStarted = Date.now();
     const filtered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/keep-requests') && response.request().method() === 'GET' && response.status() === 200);
     await page.getByRole('searchbox', { name: 'Search keep requests', exact: true }).fill('first');
@@ -141,7 +189,7 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
     expect(errors).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole('searchbox', { name: 'Search keep requests', exact: true })).toHaveValue('first');
-    console.log(JSON.stringify({ width: data.width, initialMs, filterMs, editOpenMs, initialKeepReads, filterDataRequests: 1, filterPayloadBytes, decisionPosts: writes, documentLoads: documents, keepButtonGeometry, editorGeometry, targetedCommittedRow: true, conditions: 'small synthetic Release Kestrel, normal admin login, light/dark modal captures; no SMTP/provider calls; server and serialization timings not separately measured' }));
+    console.log(JSON.stringify({ width: data.width, initialMs, filterMs, editOpenMs, initialKeepReads, filterDataRequests: 1, filterPayloadBytes, decisionPosts: writes, documentLoads: documents, keepButtonGeometry: keepTitleGeometry, editorGeometry, targetedCommittedRow: true, conditions: 'small synthetic Release Kestrel, normal admin login, light/dark modal captures; no SMTP/provider calls; server and serialization timings not separately measured' }));
   } finally {
     await browser.close();
   }
