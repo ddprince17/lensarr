@@ -9,7 +9,7 @@ public interface ICleanupReviewStore
     /// <param name="batchId">The exact plan.</param>
     /// <param name="expectedRevision">The administrator's displayed revision.</param>
     /// <param name="lastSeenGeneration">The displayed generation, if any.</param>
-    /// <param name="refresh">Whether this explicitly requests refreshed checks.</param>
+    /// <param name="refresh">False reuses stored work/results (including stale evidence); true explicitly refreshes only when no job is queued or running.</param>
     /// <param name="now">The authoritative clock.</param>
     /// <param name="ct">Caller cancellation.</param>
     /// <returns>The authoritative current status.</returns>

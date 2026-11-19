@@ -1,3 +1,4 @@
+using DavidHome.Lensarr.Storage.Sqlite;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 
@@ -47,9 +48,10 @@ public sealed class CleanupReviewPreparationTests
             var status = await store.StatusAsync(job.BatchId, fixture.Clock.GetUtcNow(), timeout.Token).WaitAsync(TimeSpan.FromSeconds(1));
             Assert.AreEqual("running", status.Status);
             Assert.IsFalse(status.CanConfirm);
-            var duplicate = await store.RequestAsync(job.BatchId, job.Revision, job.Generation, true, fixture.Clock.GetUtcNow(), timeout.Token)
-                .WaitAsync(TimeSpan.FromSeconds(1));
-            Assert.AreEqual(job.Generation, duplicate.RequestedGeneration);
+            var duplicates = await Task.WhenAll(Enumerable.Range(0, 12).Select(index => Task.Run(() =>
+                new SqliteCleanupReviewStore(fixture.DatabasePath).RequestAsync(job.BatchId, job.Revision,
+                    job.Generation, index % 2 == 0, fixture.Clock.GetUtcNow(), timeout.Token))));
+            Assert.IsTrue(duplicates.All(duplicate => duplicate.RequestedGeneration == job.Generation && duplicate.Status == "running"));
             using var account = await fixture.Gate.EnterAccountChangeAsync(timeout.Token).WaitAsync(TimeSpan.FromSeconds(1));
             Assert.IsFalse(processing.IsCompleted);
         }

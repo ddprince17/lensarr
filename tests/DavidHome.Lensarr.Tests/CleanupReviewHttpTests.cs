@@ -10,6 +10,33 @@ public sealed class CleanupReviewHttpTests
 {
     public TestContext TestContext { get; set; } = null!;
     [TestMethod]
+    public async Task StaleReviewReopenReturnsStoredSnapshotWithoutEnqueueAndExplicitRefreshIsDeduplicated()
+    {
+        await using var app = new PublicNoticeWebFixture();
+        await app.StartAsync();
+        var (store, job, evidence, review) = await CleanupReviewResultsTests.PrepareAsync(app.Data);
+        Assert.IsTrue(await store.CompleteAsync(job, evidence, review, app.Data.Now, default));
+        await app.Data.Store.WriteAsync(new Protection { Id = "changed-proof", ItemKey = review.Items.Single().ItemKey });
+        var route = $"api/v1/cleanup/batches/{job.BatchId}/review";
+        using var reopened = await app.PostAsync(route, new { expectedRevision = job.Revision, lastSeenGeneration = job.Generation, refresh = false });
+        Assert.AreEqual(HttpStatusCode.Accepted, reopened.StatusCode);
+        var stale = (await reopened.Content.ReadFromJsonAsync<CleanupReviewStatus>())!;
+        Assert.AreEqual(job.Generation, stale.RequestedGeneration);
+        Assert.AreEqual(review.Id, stale.ReviewId);
+        Assert.IsTrue(stale.Stale);
+        Assert.IsFalse(stale.CanConfirm);
+        Assert.IsNull(await store.TryClaimAsync("unexpected-reopen", app.Data.Now, app.Data.Now.AddMinutes(1), default));
+        using var refreshed = await app.PostAsync(route, new { expectedRevision = job.Revision, lastSeenGeneration = job.Generation, refresh = true });
+        Assert.AreEqual(HttpStatusCode.Accepted, refreshed.StatusCode);
+        var queued = (await refreshed.Content.ReadFromJsonAsync<CleanupReviewStatus>())!;
+        Assert.AreEqual(job.Generation + 1, queued.RequestedGeneration);
+        using var repeated = await app.PostAsync(route, new { expectedRevision = job.Revision, lastSeenGeneration = job.Generation, refresh = true });
+        Assert.AreEqual(queued.RequestedGeneration, (await repeated.Content.ReadFromJsonAsync<CleanupReviewStatus>())!.RequestedGeneration);
+        Assert.AreEqual(0, app.Data.Plex.Deletes);
+        Assert.AreEqual(0, app.Data.Sender.Calls);
+    }
+
+    [TestMethod]
     public async Task PrepareReturnsPollingLocationAndStrictInputWithoutLoadingProviders()
     {
         await using var app = new PublicNoticeWebFixture();
