@@ -236,63 +236,21 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("Select at least one distinct item per batch.");
         }
-        using var lease = await _gate.EnterAsync(ct).ConfigureAwait(false);
-        var candidates = await PreviewSelectionsAsync(policy, keys, ct).ConfigureAwait(false);
-        var selected = keys.Select(k => candidates.FirstOrDefault(x => x.Metrics.Item.Key == k) ??
-            throw new ReportingException("A selected item no longer matches the policy.", 409)).ToArray();
-        var scopes = selected.Select(candidate => candidate.Metrics.Item).ToArray();
-        if (expectedScopes is not null && scopes.Any(scope =>
-            (!expectedScopes.TryGetValue(scope.Key, out var expected) || expected != scope.Fingerprint)))
-        {
-            throw new ReportingException("The selected inventory changed. Review the selection again; no new children were added to a plan.", 409);
-        }
-        if (scopes.Any(left => scopes.Any(right => left.Key != right.Key &&
-            CleanupScopes.ParentKey(left.Key) == CleanupScopes.ParentKey(right.Key) && CleanupScopes.Intersects(left.Key, right.Key))))
+        using var activity = ReportingActivity.Source.StartActivity("cleanup.draft");
+        if (keys.GroupBy(CleanupScopes.ParentKey).Any(group => group.Any(left => group.Any(right => left != right && CleanupScopes.Intersects(left, right)))))
         {
             throw new ReportingException("Select non-overlapping scopes. Remove a whole parent before choosing its children.");
         }
-        if (selected.Any(candidate => candidate.ActivePlan is not null))
-        {
-            throw new ReportingException("Selected scopes are already planned or ownership is still being indexed. Refresh the preview.", 409)
-            { CleanupPlans = selected.Select(candidate => candidate.ActivePlan).OfType<CleanupPlanConflict>().ToArray() };
-        }
-        if (selected.Any(x => !x.Eligible))
-        {
-            throw new ReportingException("Some selected items are protected or ineligible. Refresh the preview.", 409);
-        }
-        var defaults = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
         var batch = new CleanupBatch
         {
-            NoticeDays = defaults.NoticeDays,
-            RequireNotices = defaults.RequireNotices,
             Name = string.IsNullOrWhiteSpace(name) ? "Library cleanup " + clock.GetUtcNow().ToString("yyyy-MM-dd") : name[..Math.Min(name.Length, 160)],
             Policy = policy,
             CreatedAt = clock.GetUtcNow(),
             CreatedBy = actor,
             Revision = 1,
-            Targets =
-            [
-                .. selected.Select(x => new CleanupTarget
-                {
-                    ItemKey = x.Metrics.Item.Key,
-                    ParentTitleKey = x.Metrics.Item.ParentTitleKey,
-                    LibraryIds = x.Metrics.Item.LibraryIds,
-                    ScopeKind = x.Metrics.Item.ScopeKind,
-                    SeasonNumber = x.Metrics.Item.SeasonNumber,
-                    EpisodeNumber = x.Metrics.Item.EpisodeNumber,
-                    EpisodeSourceItemIds = [.. x.Metrics.Item.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).Select(leaf => leaf.Id).Order()],
-                    EpisodeLabels = [.. x.Metrics.Item.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).OrderBy(leaf => leaf.SeasonNumber).ThenBy(leaf => leaf.EpisodeNumber).Select(leaf => CleanupScopes.Label(leaf)).Distinct()],
-                    Title = x.Metrics.Item.Title,
-                    Fingerprint = x.Metrics.Item.Fingerprint,
-                    SourceItemIds = [.. x.Metrics.Item.Sources.Select(s => s.Id)],
-                    AssetKeys = x.Metrics.Item.AssetKeys,
-                    EstimatedBytes = x.Metrics.Item.EstimatedBytes,
-                    Reason = x.Metrics.LastPlayedAt is DateTimeOffset played ? "Last played " + played.ToString("yyyy-MM-dd") : "No recorded plays in imported history"
-                })
-            ]
+            Targets = keys.Select(key => new CleanupTarget { ItemKey = key }).ToList()
         };
-        await ownership.CreateAsync(batch, scopes, actor, ct).ConfigureAwait(false);
-        return batch;
+        return await ownership.CreateDraftAsync(batch, expectedScopes, ct).ConfigureAwait(false);
     }
 
     /// <summary>Executes only a fresh administrator-confirmed action snapshot; timers cannot call this path.</summary>
