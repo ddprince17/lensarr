@@ -23,7 +23,8 @@ public sealed class CleanupPlanRecordTests
         var serializationMs = watch.Elapsed.TotalMilliseconds - queryMs;
         var summary = headers.Items.Single();
         Assert.AreEqual(441, summary.TargetCount);
-        Assert.AreEqual(441000L, summary.TotalEstimatedBytes);
+        Assert.AreEqual(1298000L, summary.TotalEstimatedBytes);
+        Assert.AreEqual(898, batch.Targets.Sum(target => target.EpisodeSourceItemIds.Length));
         Assert.AreEqual(0, summary.Targets.Count);
         Assert.IsTrue(summary.HasAttemptedActions);
         Assert.IsTrue(summary.HasUncertainTargets);
@@ -46,6 +47,7 @@ public sealed class CleanupPlanRecordTests
         Assert.AreEqual(batch.Targets[440].Actions.Single().Result, found.Items.Single().Actions.Single().Result);
         Assert.AreEqual(0, (await fixture.Listings.CleanupTargetsAsync(batch.Id, batch.Revision, summary.RecordsVersion, new() { Search = "absent" }, default)).Items.Length);
         Assert.AreEqual(24, (await fixture.Listings.CleanupTargetsAsync(batch.Id, batch.Revision, summary.RecordsVersion, new() { Search = "" }, default)).Items.Length);
+        Assert.AreEqual(batch.Targets[440].ItemKey, (await fixture.Listings.CleanupTargetsAsync(batch.Id, batch.Revision, summary.RecordsVersion, new() { Search = "été" }, default)).Items.Single().ItemKey);
         var legacy = await fixture.Listings.ReadAsync<CleanupBatch>(new());
         Assert.AreEqual(441, legacy.Items.Single().Targets.Count, "The existing full API remains available to other callers.");
         TestContext.WriteLine(JsonSerializer.Serialize(new { queryMs, serializationMs, headerBytes = bytes.Length, fullBytes = JsonSerializer.SerializeToUtf8Bytes(legacy, ModelJson.Options).Length, pageBytes = JsonSerializer.SerializeToUtf8Bytes(first, ModelJson.Options).Length }));

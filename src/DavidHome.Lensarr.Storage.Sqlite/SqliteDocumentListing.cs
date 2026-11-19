@@ -97,6 +97,7 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
         using var activity = ReportingActivity.Source.StartActivity("cleanup.plan-targets");
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        connection.CreateFunction<string, string>("cleanup_plan_upper", static value => value.ToUpperInvariant(), isDeterministic: true);
         await using var transaction = connection.BeginTransaction(deferred: true);
         await using var header = ReportingDb.Command(connection, transaction,
             "SELECT json_extract(json,'$.revision'),updated_at FROM documents WHERE type='CleanupBatch' AND id=$id", ("$id", batchId));
@@ -120,7 +121,7 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
               WHERE b.type='CleanupBatch' AND b.id=$id AND json_extract(b.json,'$.revision')=$revision)
             SELECT json AS document,
             """ + cursor.Columns + " FROM frozen WHERE " + cursor.Predicate(command) + """
-             AND ($search='' OR instr(upper(coalesce(json_extract(json,'$.title'),'')||' '||coalesce(json_extract(json,'$.itemKey'),'')),$search)>0)
+             AND ($search='' OR instr(cleanup_plan_upper(coalesce(json_extract(json,'$.title'),'')||' '||coalesce(json_extract(json,'$.itemKey'),'')),$search)>0)
             """ + " ORDER BY " + cursor.OrderBy + " LIMIT $limit";
         command.Parameters.AddWithValue("$id", batchId);
         command.Parameters.AddWithValue("$revision", revision);

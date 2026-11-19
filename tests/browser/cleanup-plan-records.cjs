@@ -213,7 +213,7 @@ const {
       window.fetch = async (url, options) => {
         if (
           String(url).includes("/batches/frozen/targets") &&
-          new URL(url, location.href).searchParams.get("search") === "440"
+          new URL(url, location.href).searchParams.get("search") === "été"
         ) {
           const response = await original(url, { ...options, signal: null });
           window.__planHeld = true;
@@ -225,7 +225,7 @@ const {
     });
     await records
       .getByRole("searchbox", { name: "Search plan titles", exact: true })
-      .fill("440");
+      .fill("été");
     await page.waitForFunction(() => window.__planHeld);
     await plan.locator(".cleanup-plan-details > summary").click();
     const other = page.locator('[aria-labelledby="plan-other"]');
@@ -278,7 +278,7 @@ const {
     await expect(historical.locator(".cleanup-target")).toHaveCount(24);
     await historical
       .getByRole("searchbox", { name: "Search plan titles", exact: true })
-      .fill("440");
+      .fill("été");
     await expect(historical).toContainText(
       "Independently verify this original outcome",
     );
