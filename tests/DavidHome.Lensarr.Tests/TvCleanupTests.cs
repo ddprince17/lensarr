@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using DavidHome.Lensarr.Core;
 using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Storage.Sqlite;
@@ -365,25 +367,65 @@ public sealed class TvCleanupTests
     }
 
     [TestMethod]
-    public async Task FiniteScopeOverTwoHundredOrMovedLeafLibraryNeverAuthorizesMutation()
+    public async Task FiniteScopeOverTwoHundredHasCompleteProofWhileMovedLeafLibraryRemainsBlocked()
     {
         await using var fixture = new TestFixture();
         var root = await SeedAsync(fixture, 201);
         var key = CleanupScopes.Key(root, 1);
         var policy = new CleanupPolicy { IncludeNeverPlayed = true };
         var preview = (await fixture.Cleanup.PreviewSelectionsAsync(policy, [key], default)).Single();
-        Assert.IsFalse(preview.Eligible);
-        Assert.IsTrue(preview.Reasons.Any(reason => reason.Contains("200")));
+        Assert.IsTrue(preview.Eligible, string.Join("; ", preview.Reasons));
+        Assert.AreEqual(201, preview.Metrics.Item.EpisodeCount);
         var query = new SqliteTvHierarchyQueries(fixture.DatabasePath);
         var page = await query.ReadAsync(root, null, false, new(), policy, default);
-        Assert.IsFalse(page.Items.Single().Complete);
-        Assert.AreEqual(0, page.Items.Single().EpisodeKeys.Length);
-        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.CreateAsync("Too broad", policy, [key], "admin", default));
+        var proof = page.Items.Single();
+        Assert.IsTrue(proof.Complete);
+        Assert.AreEqual(201, proof.EpisodeKeys.Length);
+        Assert.AreEqual(201, proof.EpisodeFingerprints.Count);
+        Assert.AreEqual(201, proof.EpisodeAssets.Count);
+        var batch = await fixture.Cleanup.CreateAsync("Complete finite scope", policy, [key], "admin", default,
+            new Dictionary<string, string> { [key] = proof.Candidate.Metrics.Item.Fingerprint });
+        Assert.AreEqual(201, batch.Targets.Single().EpisodeSourceItemIds.Length);
+        await fixture.Workflow.CancelAsync(batch.Id, "admin", default);
         var leaf = fixture.Plex.Verified[1];
         await fixture.Store.WriteAsync(leaf with { LibraryId = "moved" });
         Assert.IsFalse((await fixture.Cleanup.PreviewSelectionsAsync(policy, [CleanupScopes.Key(root, 1, 1)], default)).Single().Eligible);
         Assert.AreEqual(0, fixture.Plex.Deletes);
         Assert.AreEqual(0, fixture.Sonarr.Unmonitors);
+    }
+
+    [TestMethod]
+    public async Task MoreThanTwoHundredMoviesAndMixedFiniteScopesCommitEveryExactTarget()
+    {
+        await using var app = new PublicNoticeWebFixture();
+        await app.StartAsync();
+        var fixture = app.Data;
+        var root = await SeedAsync(fixture, 202);
+        var movies = Enumerable.Range(0, 201).Select(index => fixture.Movie("plex", "movie-" + index, "movie-" + index) with
+        {
+            Files = [new MediaFile("/movies/independent-" + index + ".mkv", 1000)]
+        }).ToArray();
+        await fixture.Store.WriteManyAsync(movies);
+        await fixture.Catalog.ReconcileAsync();
+        var movieKeys = (await fixture.Catalog.ReadCatalogAsync()).Titles.Where(title => title.Kind == MediaKind.Movie).Select(title => title.Key).ToArray();
+        var policy = new CleanupPolicy { IncludeNeverPlayed = true };
+        var keys = movieKeys.Concat(Enumerable.Range(1, 202).Select(number => CleanupScopes.Key(root, 1, number))).ToArray();
+        using var previewResponse = await app.PostAsync("api/v1/cleanup/selections/preview", new { policy, itemKeys = keys });
+        Assert.AreEqual(HttpStatusCode.OK, previewResponse.StatusCode);
+        var preview = await fixture.Cleanup.PreviewSelectionsAsync(policy, keys, default);
+        Assert.AreEqual(403, preview.Length);
+        Assert.IsTrue(preview.All(candidate => candidate.Eligible), string.Join("; ", preview.SelectMany(candidate => candidate.Reasons)));
+        var fingerprints = preview.ToDictionary(candidate => candidate.Metrics.Item.Key, candidate => candidate.Metrics.Item.Fingerprint);
+        var wrong = new Dictionary<string, string>(fingerprints) { [keys[^1]] = "stale" };
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.CreateAsync("Stale", policy, keys, "admin", default, wrong));
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<CleanupBatch>()).Length);
+        using var created = await app.PostAsync("api/v1/cleanup/batches", new { name = "All explicit targets", policy, itemKeys = keys, scopeFingerprints = fingerprints });
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var batch = (await created.Content.ReadFromJsonAsync<CleanupBatch>(ModelJson.Options))!;
+        CollectionAssert.AreEquivalent(keys, batch.Targets.Select(target => target.ItemKey).ToArray());
+        Assert.AreEqual(202, batch.Targets.Sum(target => target.EpisodeSourceItemIds.Length));
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        Assert.AreEqual(0, fixture.Sender.Calls);
     }
 
     [TestMethod]

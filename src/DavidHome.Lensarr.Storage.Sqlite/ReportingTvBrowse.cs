@@ -102,7 +102,7 @@ internal static class ReportingTvBrowse
         var items = page.Items.Select(item =>
         {
             var count = metadata[item.Key];
-            var reason = !count.Known ? "numbering-unavailable" : count.Copies > CleanupScopes.EpisodeLimit || count.Count > CleanupScopes.EpisodeLimit ? "selection-limit" : null;
+            var reason = !count.Known ? "numbering-unavailable" : null;
             var facts = metrics[item.Key];
             return new TvBrowseNode
             {

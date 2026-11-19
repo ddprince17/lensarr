@@ -9,7 +9,7 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class PreparedCleanupPage
 {
     internal const string PageCte = "WITH selected AS MATERIALIZED (SELECT * FROM " + PreparedCleanupReadiness.Table + """
-             WHERE id IN (SELECT value FROM json_each($keys)) AND inventory_flags=0 AND inventory_copies<=200),
+             WHERE id IN (SELECT value FROM json_each($keys)) AND inventory_flags=0),
              members AS (
                SELECT n.root,s.id FROM selected n CROSS JOIN reporting_tv_members m CROSS JOIN reporting_tv_sources s
                WHERE m.node=n.id AND s.id=m.source AND ($libraries='[]' OR s.library IN (SELECT value FROM json_each($libraries)))
@@ -97,13 +97,9 @@ internal static class PreparedCleanupPage
             reasons.AddRange(eligibility[row.Key].BlockingReasons);
             reasons.AddRange(eligibility[row.Key].OwnReasons.Concat(eligibility[row.Key].AncestorReasons
                 .Where(issue => CleanupPolicyRules.Eligible(issue.Code) == false)).Select(issue => issue.Message));
-            if (ready.Copies > CleanupScopes.EpisodeLimit)
-            {
-                reasons.Add("This parent exceeds the finite proof bound. Open it and choose verified smaller scopes.");
-            }
             CatalogTitle? scope = null;
             var children = new Dictionary<string, CatalogTitle>();
-            if (ready.Flags == 0 && ready.Copies <= CleanupScopes.EpisodeLimit && sources.TryGetValue(row.Root, out var inventory))
+            if (ready.Flags == 0 && sources.TryGetValue(row.Root, out var inventory))
             {
                 var parents = inventory.Where(item => item.Kind is MediaKind.Movie or MediaKind.Series).ToArray();
                 var leaves = inventory.Where(item => item.Kind is MediaKind.Movie or MediaKind.Episode).ToArray();
@@ -132,7 +128,9 @@ internal static class PreparedCleanupPage
                     }
                 }
             }
-            var complete = scope is not null && reasons.Count == 0 && ready.Eligible;
+            // Finite scopes may only be narrowed using a fingerprint for every exact child.
+            var complete = scope is not null && reasons.Count == 0 && ready.Eligible &&
+                (scope.ScopeKind == CleanupScopeKind.WholeTitle || children.Count == scope.EpisodeCount);
             result.Add(row.Key, new TvHierarchyNode
             {
                 Key = row.Key,

@@ -44,20 +44,20 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
             throw new ReportingException("Complete notices before preparing final review checks.", 409);
         }
         await using var inflight = ReportingDb.Command(connection, transaction, """
-            SELECT EXISTS(SELECT 1 FROM cleanup_review_jobs WHERE batch=$batch AND revision=$revision
-              AND (status='queued' OR status='running' AND lease_until>$now))
-            """, ("$batch", batchId), ("$revision", expectedRevision), ("$now", ReportingDb.Date(now)));
+            SELECT EXISTS(SELECT 1 FROM cleanup_review_jobs WHERE batch=$batch AND status IN ('queued','running'))
+            """, ("$batch", batchId));
         var busy = Convert.ToInt32(await inflight.ExecuteScalarAsync(ct).ConfigureAwait(false)) == 1;
-        var reusable = !refresh && (current.CanConfirm || (current.Status is "scheduled" or "provisional") && current.CompletedGeneration is not null);
-        var superseded = lastSeenGeneration is { } seen && current.RequestedGeneration > seen && current.CanConfirm;
+        // Only the worker reclaims an expired lease. Request retries and modal lifetime
+        // never replace active generations or touch their durable timing/ownership.
         if (busy)
         {
-            await ReportingDb.ExecuteAsync(connection, transaction,
-                "UPDATE cleanup_review_jobs SET eligible_at=min(eligible_at,$now) WHERE batch=$batch AND revision=$revision AND status='queued'", ct,
-                ("$now", ReportingDb.Date(now)), ("$batch", batchId), ("$revision", expectedRevision)).ConfigureAwait(false);
-            transaction.Commit();
             return current;
         }
+        // Opening a previous review is display-only, even when stale, expired or failed.
+        // A scheduled first attempt may still be promoted once when no result has run.
+        var reusable = !refresh && (current.ReviewId is not null ||
+            current.RequestedGeneration > 0 && current.Status != "scheduled");
+        var superseded = lastSeenGeneration is { } seen && current.RequestedGeneration > seen && current.CanConfirm;
         if (reusable || superseded)
         {
             return current;

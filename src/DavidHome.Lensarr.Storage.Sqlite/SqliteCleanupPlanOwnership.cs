@@ -46,7 +46,7 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
     /// <inheritdoc />
     public async Task CreateAsync(CleanupBatch batch, CatalogTitle[] scopes, string actor, CancellationToken ct)
     {
-        if (batch.Status != BatchStatus.Draft || scopes.Length is < 1 or > 200 || batch.Targets.Count != scopes.Length ||
+        if (batch.Status != BatchStatus.Draft || scopes.Length < 1 || batch.Targets.Count != scopes.Length ||
             scopes.Any(scope => !batch.Targets.Any(target => target.ItemKey == scope.Key && target.Fingerprint == scope.Fingerprint)))
         {
             throw new ReportingException("The proposed selection changed. Refresh the preview before creating a draft.", 409);
@@ -171,9 +171,9 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
 
     internal static async Task<CleanupPlanConflict[]> CheckAsync(SqliteConnection connection, SqliteTransaction transaction, CatalogTitle[] scopes, CancellationToken ct, CleanupBatch? currentPlan = null)
     {
-        if (scopes.Length is < 1 or > 200)
+        if (scopes.Length < 1)
         {
-            throw new ReportingException("Select between one and two hundred explicit scopes.");
+            throw new ReportingException("Select at least one explicit scope.");
         }
         await using var readiness = ReportingDb.Command(connection, transaction, "SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1");
         if (Convert.ToInt32(await readiness.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0) != 1)

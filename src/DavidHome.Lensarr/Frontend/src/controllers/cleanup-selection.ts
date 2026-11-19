@@ -10,7 +10,6 @@ export function changeCleanupSelection(
   current: CleanupSelection,
   nodes: TvNode[],
   selected: boolean,
-  limit: number,
 ): CleanupSelection | null {
   const next = { selected: new Set(current.selected), proofs: new Map(current.proofs) };
   for (const node of nodes) {
@@ -70,11 +69,6 @@ export function changeCleanupSelection(
       next.selected.delete(node.key);
     }
   }
-  const episodes = new Set<string>();
-  for (const key of next.selected) {
-    for (const episode of next.proofs.get(key)?.episodeKeys ?? []) episodes.add(episode);
-  }
-  if (next.selected.size > limit || episodes.size > limit) return null;
   for (const key of next.proofs.keys()) {
     if (!next.selected.has(key)) next.proofs.delete(key);
   }

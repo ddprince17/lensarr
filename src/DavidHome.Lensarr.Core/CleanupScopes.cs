@@ -6,8 +6,6 @@ namespace DavidHome.Lensarr.Core;
 /// <summary>Resolves explicit finite TV selections without widening them to provider parent addresses.</summary>
 public static class CleanupScopes
 {
-    /// <summary>The maximum number of episode coordinates in a finite selection.</summary>
-    public const int EpisodeLimit = 200;
     private const string Marker = "~tv~";
 
     /// <summary>Creates an opaque catalog scope key from a canonical parent and verified coordinates.</summary>
@@ -75,10 +73,6 @@ public static class CleanupScopes
             if (roots.Any(source => string.IsNullOrWhiteSpace(connections.Single(connection => connection.Id == source.ConnectionId).ServerIdentity)))
             {
                 reasons.Add("The media-server identity has not been verified. Test/sync this connection before selecting episodes.");
-            }
-            if (coordinates > EpisodeLimit)
-            {
-                reasons.Add("Choose at most 200 episodes in a finite scope. Nothing was selected automatically.");
             }
             if (leaves.Any(leaf => !leaf.ItemDeletionVerified || leaf.SeasonNumber is not >= 0 || leaf.EpisodeNumber is not > 0 ||
                 leaf.EpisodeEndNumber is { } end && end != leaf.EpisodeNumber || leaf.Files.Count == 0))

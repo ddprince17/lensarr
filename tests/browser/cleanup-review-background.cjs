@@ -17,6 +17,7 @@ const path = require("node:path");
     });
     const errors = [];
     const reviewRequests = [];
+    const reviewResponses = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("request", (request) => {
       const url = new URL(request.url());
@@ -26,6 +27,16 @@ const path = require("node:path");
           path: url.pathname,
           body: request.method() === "POST" ? request.postDataJSON() : null,
         });
+      }
+    });
+    page.on("response", async (response) => {
+      const url = new URL(response.url());
+      if (url.pathname.endsWith("/cleanup/batches/ready/review")) {
+        try {
+          reviewResponses.push(await response.json());
+        } catch {
+          reviewResponses.push(null);
+        }
       }
     });
 
@@ -143,6 +154,8 @@ const path = require("node:path");
     ).toBeEnabled();
     const reviewRoute = "**/api/v1/cleanup/batches/ready/review";
     let failNextRefresh = true;
+    let holdNextRefresh = true;
+    let releaseHeldRefresh;
     await page.route(reviewRoute, async (route) => {
       if (
         failNextRefresh &&
@@ -153,11 +166,23 @@ const path = require("node:path");
         await route.abort();
         return;
       }
+      if (
+        holdNextRefresh &&
+        route.request().method() === "POST" &&
+        route.request().postDataJSON().refresh
+      ) {
+        holdNextRefresh = false;
+        await new Promise((resolve) => {
+          releaseHeldRefresh = resolve;
+        });
+      }
       await route.continue();
     });
-    await dialog
-      .getByRole("button", { name: "Refresh checks", exact: true })
-      .click();
+    const refresh = dialog.getByRole("button", {
+      name: "Refresh checks",
+      exact: true,
+    });
+    await refresh.click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await expect(rows).toHaveCount(25);
     await expect(
@@ -166,13 +191,18 @@ const path = require("node:path");
         exact: true,
       }),
     ).toBeDisabled();
-    await page.unroute(reviewRoute);
-    await dialog
-      .getByRole("button", { name: "Refresh checks", exact: true })
-      .click();
+    const retry = dialog.locator(".cleanup-review-actions button").nth(1);
+    await retry.click();
+    await expect(retry).toBeDisabled();
+    await retry.evaluate((element) =>
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    await expect.poll(() => releaseHeldRefresh !== undefined).toBe(true);
+    releaseHeldRefresh();
     await expect(
       dialog.getByText("Stale review", { exact: true }),
     ).toBeVisible();
+    await page.unroute(reviewRoute);
     await expect(rows).toHaveCount(25);
     await expect(
       dialog.getByRole("button", {
@@ -228,9 +258,29 @@ const path = require("node:path");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(open).toBeFocused();
+    const reusedGeneration = reviewResponses.at(-1)?.requestedGeneration;
+    await open.click();
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByText("Stale review", { exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(
+        () =>
+          reviewRequests.filter((request) => request.method === "POST").length,
+      )
+      .toBe(4);
+    const reopened = reviewRequests.filter(
+      (request) => request.method === "POST",
+    )[3];
+    expect(reopened.body.refresh).toBe(false);
+    await expect(dialog.locator(".cleanup-review-items")).toBeVisible();
+    expect(reviewResponses.at(-1)?.requestedGeneration).toBe(reusedGeneration);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
     expect(
       reviewRequests.filter((request) => request.method === "POST"),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(
       reviewRequests.filter((request) => request.path.endsWith("/actions")),
     ).toHaveLength(1);
@@ -239,7 +289,7 @@ const path = require("node:path");
     ).toHaveLength(2);
     expect(
       reviewRequests.filter((request) => request.path.endsWith("/items")),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(
       reviewRequests.filter((request) => request.path.endsWith("/status"))
         .length,
@@ -251,6 +301,7 @@ const path = require("node:path");
         rowsPerPage: 25,
         staleRowsRetained: 25,
         reviewRequests: reviewRequests.length,
+        reopenReusedGeneration: reusedGeneration,
       }),
     );
   } finally {

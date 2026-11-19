@@ -177,6 +177,55 @@ public sealed class CleanupReviewStoreTests
         Assert.IsFalse((await store.StatusAsync(batch.Id, fixture.Now, default)).CanConfirm);
     }
 
+    [TestMethod]
+    public async Task ExpiredWorkerLeaseRequestsReuseGenerationUntilWorkerReclaimsIt()
+    {
+        await using var fixture = new TestFixture();
+        var batch = await WaitingAsync(fixture);
+        var store = new SqliteCleanupReviewStore(fixture.DatabasePath);
+        await store.RequestAsync(batch.Id, batch.Revision, 0, true, fixture.Now, default);
+        var job = (await store.TryClaimAsync("original", fixture.Now, fixture.Now.AddMinutes(1), default))!;
+        var later = fixture.Now.AddMinutes(2);
+        await using var connection = new SqliteConnection("Data Source=" + fixture.DatabasePath);
+        await connection.OpenAsync();
+        await using var metadata = connection.CreateCommand();
+        metadata.CommandText = "SELECT generation||'|'||status||'|'||phase||'|'||eligible_at||'|'||requested_at||'|'||owner||'|'||lease_until||'|'||attempts FROM cleanup_review_jobs WHERE batch=$batch";
+        metadata.Parameters.AddWithValue("$batch", batch.Id);
+        var before = await metadata.ExecuteScalarAsync();
+        var requests = await Task.WhenAll(Enumerable.Range(0, 8).Select(index => Task.Run(() =>
+            new SqliteCleanupReviewStore(fixture.DatabasePath).RequestAsync(batch.Id, batch.Revision,
+                job.Generation, index % 2 == 0, later, default))));
+        Assert.IsTrue(requests.All(status => status.RequestedGeneration == job.Generation && status.Status == "running"));
+        Assert.AreEqual(before, await metadata.ExecuteScalarAsync(), "Duplicate requests must not touch the durable job.");
+        var reclaimed = (await store.TryClaimAsync("replacement", later, later.AddMinutes(1), default))!;
+        Assert.AreEqual(job.Generation, reclaimed.Generation);
+        Assert.AreEqual(2, reclaimed.Attempts);
+        Assert.IsFalse(await store.RenewAsync(job, later, later.AddMinutes(1), default));
+    }
+
+    [TestMethod]
+    public async Task ReopeningExpiredCompletedReviewReusesSnapshotWithoutRequestingWork()
+    {
+        await using var fixture = new TestFixture();
+        var (store, job, evidence, review) = await CleanupReviewResultsTests.PrepareAsync(fixture);
+        Assert.IsTrue(await store.CompleteAsync(job, evidence, review, fixture.Now, default));
+        var fresh = await store.RequestAsync(job.BatchId, job.Revision, job.Generation, false, fixture.Now, default);
+        Assert.AreEqual(job.Generation, fresh.RequestedGeneration);
+        Assert.IsTrue(fresh.CanConfirm);
+        Assert.IsNull(await store.TryClaimAsync("fresh-reopen", fixture.Now, fixture.Now.AddMinutes(1), default));
+        var later = fixture.Now.AddDays(1);
+        var opened = await store.RequestAsync(job.BatchId, job.Revision, job.Generation, false, later, default);
+        Assert.AreEqual(job.Generation, opened.RequestedGeneration);
+        Assert.AreEqual(review.Id, opened.ReviewId);
+        Assert.AreEqual("stale", opened.Status);
+        Assert.IsFalse(opened.CanConfirm);
+        Assert.IsNull(await store.TryClaimAsync("must-not-run", later, later.AddMinutes(1), default));
+        var refreshed = await store.RequestAsync(job.BatchId, job.Revision, job.Generation, true, later, default);
+        Assert.AreEqual(job.Generation + 1, refreshed.RequestedGeneration);
+        Assert.AreEqual(review.Id, refreshed.ReviewId);
+        Assert.IsFalse(refreshed.CanConfirm);
+    }
+
     private static async Task<CleanupBatch> WaitingAsync(TestFixture fixture)
     {
         await fixture.InitializeAsync();

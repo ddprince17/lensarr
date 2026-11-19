@@ -77,8 +77,7 @@ internal static class ReportingTvDiscovery
         var hits = page.Items.Select(row =>
         {
             var count = counts[row.Key];
-            var reason = row.Key == row.Root ? null : !count.Known ? "numbering-unavailable" :
-                count.Sources > CleanupScopes.EpisodeLimit || count.Episodes > CleanupScopes.EpisodeLimit ? "selection-limit" : null;
+            var reason = row.Key == row.Root || count.Known ? null : "numbering-unavailable";
             return new TvDiscoveryHit
             {
                 Key = row.Key,

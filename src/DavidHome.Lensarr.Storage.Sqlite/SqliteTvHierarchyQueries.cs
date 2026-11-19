@@ -118,17 +118,16 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         foreach (var group in groups.Take(request.PageSize))
         {
             var selected = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
-                "WITH children AS (" + Children + ") SELECT json FROM children WHERE season=$season AND ($node IS NULL OR member=$node) AND json_extract(json,'$.available')=1 AND ($libraries='[]' OR json_extract(json,'$.connectionId')||':'||json_extract(json,'$.libraryId') IN (SELECT value FROM json_each($libraries))) ORDER BY id LIMIT 201",
+                "WITH children AS (" + Children + ") SELECT json FROM children WHERE season=$season AND ($node IS NULL OR member=$node) AND json_extract(json,'$.available')=1 AND ($libraries='[]' OR json_extract(json,'$.connectionId')||':'||json_extract(json,'$.libraryId') IN (SELECT value FROM json_each($libraries))) ORDER BY id",
                 ct, ("$root", titleKey), ("$season", group.Season), ("$node", episodes ? group.Node : null), ("$libraries", JsonSerializer.Serialize(policy?.LibraryIds ?? []))).ConfigureAwait(false);
-            var bounded = group.Copies <= 200 && group.Count <= 200;
             var known = group.Season >= 0 && selected.All(leaf => leaf.EpisodeNumber is > 0);
             var closure = await ReportingDb.ReadAsync<SourceItem>(connection, transaction, """
                 SELECT DISTINCT s.json FROM json_each($selected) p JOIN reporting_tv_files f ON f.root=$root AND f.path=p.value
-                JOIN documents s ON s.type='SourceItem' AND s.id=f.source WHERE json_extract(s.json,'$.available')=1 LIMIT 401
+                JOIN documents s ON s.type='SourceItem' AND s.id=f.source WHERE json_extract(s.json,'$.available')=1
                 """, ct, ("$root", titleKey), ("$selected", JsonSerializer.Serialize(selected.SelectMany(source => source.Files).Select(file => file.Path.Replace('\\', '/')).Distinct()))).ConfigureAwait(false);
             var roots = root.Sources.Where(source => policy?.LibraryIds is not { Length: > 0 } || policy.LibraryIds.Contains(source.ConnectionId + ":" + source.LibraryId)).ToArray();
             var catalog = root with { Leaves = selected.Concat(closure).DistinctBy(leaf => leaf.Id).ToArray() };
-            var item = known && bounded ? CleanupScopes.Build(catalog, roots, selected, connections,
+            var item = known ? CleanupScopes.Build(catalog, roots, selected, connections,
                 episodes ? CleanupScopeKind.Episode : CleanupScopeKind.Season, group.Season, episodes ? group.Episode : null) :
                 root with
                 {
@@ -138,15 +137,15 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
                     SeasonNumber = group.Season < 0 ? null : group.Season,
                     EpisodeNumber = group.Episode < 0 ? null : group.Episode,
                     Title = episodes ? selected.FirstOrDefault()?.Title ?? "Episode" : group.Season < 0 ? "Season not provided" : "Season " + group.Season,
-                    ScopeReasons = [!bounded ? "This scope exceeds 200 episode source items. Choose a smaller finite selection." : "Numbering is unknown; this scope cannot be certified for selective deletion."],
+                    ScopeReasons = ["Numbering is unknown; this scope cannot be certified for selective deletion."],
                     Sources = selected,
                     Leaves = selected,
                     AssetKeys = [],
                     EpisodeCount = group.Count
                 };
-            var children = known && bounded ? selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)).Select(member =>
+            var children = known ? selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)).Select(member =>
                 CleanupScopes.Build(catalog, roots, member.ToArray(), connections, CleanupScopeKind.Episode, member.Key.SeasonNumber, member.Key.EpisodeNumber)).ToArray() : [];
-            if (!episodes && policy is not null && known && bounded)
+            if (!episodes && policy is not null && known)
             {
                 var blocked = new List<string>();
                 foreach (var member in selected.GroupBy(leaf => (leaf.SeasonNumber, leaf.EpisodeNumber)))
@@ -193,9 +192,9 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
                 SeasonNumber = item.SeasonNumber,
                 EpisodeNumber = item.EpisodeNumber,
                 EpisodeCount = group.Count,
-                Complete = bounded && known && closure.Length <= 400,
-                SourceItemIds = bounded ? selected.Select(leaf => leaf.Id).Order().ToArray() : [],
-                EpisodeKeys = bounded && known ? selected.Select(leaf => CleanupScopes.Key(titleKey, leaf.SeasonNumber!.Value, leaf.EpisodeNumber!.Value)).Distinct().Order().ToArray() : [],
+                Complete = known && selected.Length == group.Copies,
+                SourceItemIds = selected.Select(leaf => leaf.Id).Order().ToArray(),
+                EpisodeKeys = known ? selected.Select(leaf => CleanupScopes.Key(titleKey, leaf.SeasonNumber!.Value, leaf.EpisodeNumber!.Value)).Distinct().Order().ToArray() : [],
                 EpisodeFingerprints = children.ToDictionary(child => child.Key, child => child.Fingerprint),
                 EpisodeAssets = children.ToDictionary(child => child.Key, child => child.AssetKeys),
                 AssetKeys = item.AssetKeys,
@@ -218,11 +217,11 @@ public sealed class SqliteTvHierarchyQueries(string path) : ITvHierarchyQueries
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
         var sources = await ReportingDb.ReadAsync<SourceItem>(connection, transaction,
-            "WITH children AS (" + Children + ") SELECT json FROM children WHERE season=$season AND ($episode IS NULL OR episode=$episode) ORDER BY id LIMIT 201",
+            "WITH children AS (" + Children + ") SELECT json FROM children WHERE season=$season AND ($episode IS NULL OR episode=$episode) ORDER BY id",
             ct, ("$root", titleKey), ("$season", season), ("$episode", episode)).ConfigureAwait(false);
-        if (sources.Length is < 1 or > 200)
+        if (sources.Length < 1)
         {
-            throw new ReportingException("The complete season membership is unavailable or exceeds 200 source items. Choose one episode or view series history.", 409);
+            throw new ReportingException("The complete season membership is unavailable. Refresh the source inventory before reviewing this scope.", 409);
         }
         return sources.Select(source => source.Id).Order().ToArray();
     }

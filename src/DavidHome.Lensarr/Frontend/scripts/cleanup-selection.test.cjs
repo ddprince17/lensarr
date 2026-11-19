@@ -21,16 +21,14 @@ function scope(key, numbers, validChildren = numbers) {
 }
 const empty = () => ({ selected: new Set(), proofs: new Map() });
 
-test('a page selection is atomic and does not mutate its input', () => {
+test('a page selection above 200 is atomic and does not mutate its input', () => {
   const before = empty();
-  const nodes = Array.from({ length: 201 }, (_, n) => scope(episode(n + 1), [n + 1]));
-  assert.equal(changeCleanupSelection(before, nodes, true, 200), null);
+  const nodes = Array.from({ length: 401 }, (_, n) => scope(episode(n + 1), [n + 1]));
+  const after = changeCleanupSelection(before, nodes, true);
+  assert.equal(after.selected.size, 401);
+  assert.equal(after.proofs.size, 401);
   assert.equal(before.selected.size, 0);
   assert.equal(before.proofs.size, 0);
-  const after = changeCleanupSelection(before, nodes.slice(0, 200), true, 200);
-  assert.equal(after.selected.size, 200);
-  assert.equal(after.proofs.size, 200);
-  assert.equal(before.selected.size, 0);
 });
 
 test('overlapping parent and child bulk selections normalize to the frozen parent', () => {
@@ -39,7 +37,7 @@ test('overlapping parent and child bulk selections normalize to the frozen paren
     [parent, scope(episode(2), [2])],
     [scope(episode(2), [2]), parent],
   ]) {
-    const after = changeCleanupSelection(empty(), nodes, true, 200);
+    const after = changeCleanupSelection(empty(), nodes, true);
     assert.deepEqual([...after.selected], ['series']);
     assert.equal(after.proofs.size, 1);
     assert.deepEqual(after.proofs.get('series').episodeKeys, [episode(1), episode(2), episode(3)]);
@@ -48,8 +46,8 @@ test('overlapping parent and child bulk selections normalize to the frozen paren
 
 test('child deselection narrows a whole parent to its frozen independently verified children', () => {
   const parent = scope('series', [1, 2, 3]);
-  const before = changeCleanupSelection(empty(), [parent], true, 200);
-  const after = changeCleanupSelection(before, [scope(episode(2), [2])], false, 200);
+  const before = changeCleanupSelection(empty(), [parent], true);
+  const after = changeCleanupSelection(before, [scope(episode(2), [2])], false);
   assert.deepEqual([...after.selected], [episode(1), episode(3)]);
   assert.equal(after.proofs.get(episode(1)).fingerprint, 'proof:1');
   assert.equal(after.proofs.get(episode(1)).item.scopeKind, 'episode');
@@ -60,9 +58,9 @@ test('child deselection narrows a whole parent to its frozen independently verif
 
 test('a valid closed parent cannot manufacture independently invalid shared-file children', () => {
   const parent = scope('series', [1, 2, 3], [3]);
-  const before = changeCleanupSelection(empty(), [parent], true, 200);
+  const before = changeCleanupSelection(empty(), [parent], true);
   assert.deepEqual([...before.selected], ['series']);
-  assert.equal(changeCleanupSelection(before, [scope(episode(1), [1])], false, 200), null);
+  assert.equal(changeCleanupSelection(before, [scope(episode(1), [1])], false), null);
   assert.deepEqual([...before.selected], ['series']);
 });
 
@@ -79,7 +77,6 @@ test('invalid proof in a mixed page cannot partially select the valid rows', () 
         },
       ],
       true,
-      200,
     ),
     null,
   );

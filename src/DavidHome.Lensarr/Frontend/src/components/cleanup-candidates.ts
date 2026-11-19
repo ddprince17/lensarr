@@ -138,8 +138,8 @@ export class CleanupCandidates extends ControllerView<CleanupController> {
           <details class="selection-review">
             <summary>Review selection (${number(state.selected.size)})</summary>
             <p>
-              Up to 200 selected titles or finite episodes per plan. Browsing is unrestricted.
-              Parent choices require complete verification.
+              Select verified titles or finite episode scopes. Selections keep their exact prepared
+              membership across pages; overlapping scopes are normalized safely.
             </p>
             <ul>
               ${[...state.selected].map((key) => html`<li><span>${controller.selectionTitle(key)}${controller.selectionIssues.has(key) ? html`<span class="tv-short-reason">${controller.selectionIssues.get(key)![0]}</span>` : nothing}</span><button class="button small" ?disabled=${this.workspace.busy} @click=${() => controller.removeSelection(key)}>Remove</button></li>`)}

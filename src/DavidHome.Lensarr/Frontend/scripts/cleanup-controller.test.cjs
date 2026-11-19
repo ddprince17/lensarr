@@ -73,7 +73,13 @@ function setup(context, count = 72) {
   const notifications = [],
     calls = [];
   const review = new CleanupController(
-    { requestUpdate() {}, addController() {}, notify: (message) => notifications.push(message) },
+    (workspace = {
+      requestUpdate() {},
+      addController() {},
+      notify: (message) => notifications.push(message),
+      modal: null,
+      error: '',
+    }),
     {},
     {},
     {},
@@ -94,6 +100,24 @@ function setup(context, count = 72) {
           .map((record) => ({ item: record.item, activePlan: record.activePlan })),
       });
     }
+    if (options.method === 'POST' && /\/cleanup\/batches\/[^/]+\/review$/.test(request.pathname))
+      return Response.json({
+        batchId: 'reviewed-batch',
+        batchRevision: 1,
+        requestedGeneration: 1,
+        completedGeneration: null,
+        status: 'queued',
+        phase: 'Preparing',
+        eligibleAt: null,
+        checkedAt: null,
+        expiresAt: null,
+        waitRemainingSeconds: 0,
+        stale: false,
+        canConfirm: false,
+        totalCount: 1,
+        eligibleCount: 1,
+        reviewId: null,
+      });
     if (options.method === 'POST' && request.pathname.endsWith('/cleanup/batches')) {
       submitted = JSON.parse(options.body);
       if (createConflict) return Response.json(createConflict, { status: 409 });
@@ -120,6 +144,7 @@ function setup(context, count = 72) {
   });
   return {
     review,
+    workspace,
     calls,
     notifications,
     setCertification(handler) {
@@ -158,6 +183,44 @@ test('cleanup discovery forwards policy/show-ineligible and bounded page size, r
   assert.equal(calls.at(-1).searchParams.has('cursor'), false);
   review.hostDisconnected();
 });
+test('review refresh sets busy synchronously and ignores button mash while queued or loading', async (context) => {
+  const { review, calls, workspace } = setup(context);
+  workspace.modal = 'cleanupReview';
+  review.state.actionBatch = { id: 'batch-1', revision: 1 };
+  review.state.reviewStatus = {
+    batchId: 'batch-1',
+    batchRevision: 1,
+    requestedGeneration: 1,
+    completedGeneration: null,
+    status: 'stale',
+    phase: '',
+    eligibleAt: null,
+    checkedAt: null,
+    expiresAt: null,
+    waitRemainingSeconds: 0,
+    stale: true,
+    canConfirm: false,
+    totalCount: 1,
+    eligibleCount: 0,
+    reviewId: null,
+  };
+  const first = review.refreshExecutionReview();
+  assert.equal(review.state.reviewLoading, true);
+  const second = review.refreshExecutionReview();
+  await Promise.all([first, second]);
+  assert.equal(
+    calls.filter((request) => /\/cleanup\/batches\/[^/]+\/review$/.test(request.pathname)).length,
+    1,
+  );
+  assert.equal(review.state.reviewStatus.status, 'queued');
+  await review.refreshExecutionReview();
+  assert.equal(
+    calls.filter((request) => /\/cleanup\/batches\/[^/]+\/review$/.test(request.pathname)).length,
+    1,
+  );
+  review.cancelReview();
+  review.hostDisconnected();
+});
 test('global server search and view changes preserve exact off-page whole-title selections', async (context) => {
   const { review, calls } = setup(context);
   await review.loadCandidates();
@@ -187,7 +250,7 @@ test('page bulk checks only reviewable policy-allowed exact roots; deselection r
   review.selectCandidate(candidate(0, false), true);
   assert.ok(!review.state.selected.has('title-0'));
 });
-test('overflow bulk leaves the existing selection intact instead of silently truncating a page', async (context) => {
+test('select all spans pages beyond 200 without truncating verified selection', async (context) => {
   const { review, setRecords, notifications } = setup(context, 250);
   setRecords(Array.from({ length: 250 }, (_, i) => candidate(i)));
   await review.loadCandidates();
@@ -198,11 +261,8 @@ test('overflow bulk leaves the existing selection intact instead of silently tru
   assert.equal(review.state.selected.size, 192);
   await review.tvBrowse.listing.navigate(1);
   await selectPage(review);
-  assert.equal(review.state.selected.size, 192);
-  assert.match(notifications.at(-1), /No selection was changed/);
-  for (const row of review.tvBrowse.listing.state.items.slice(0, 8))
-    await review.checkTvSelection(row, true, 'browse-v1');
-  assert.equal(review.state.selected.size, 200);
+  assert.equal(review.state.selected.size, 250);
+  assert.deepEqual(notifications, []);
 });
 test('fresh known policy rejection marks selected targets and blocks drafts without discarding them', async (context) => {
   const { review, setRecords } = setup(context);
@@ -361,15 +421,15 @@ test('finite season narrowing removes the parent and whole-series scope never su
   assert.deepEqual([...review.state.selected], keys.slice(1));
 });
 
-test('finite selections reject overflow atomically and submit observed inventory digests', async (context) => {
+test('finite selections above 200 retain exact scope proofs and submit observed inventory digests', async (context) => {
   const { review, submitted } = setup(context);
-  const keys = Array.from({ length: 200 }, (_, i) => 'series~tv~1:' + (i + 1));
+  const keys = Array.from({ length: 401 }, (_, i) => 'series~tv~1:' + (i + 1));
   const season = {
     key: 'series~tv~1',
     item: candidate(0).item,
     complete: true,
     eligible: true,
-    episodeCount: 200,
+    episodeCount: 401,
     episodeKeys: keys,
     fingerprint: 'reviewed-inventory',
     episodeFingerprints: {},
@@ -378,12 +438,22 @@ test('finite selections reject overflow atomically and submit observed inventory
   };
   review.selectTv(season, true);
   review.selectTv(
-    { ...season, key: 'other~tv~1:1', episodeCount: 1, episodeKeys: ['other~tv~1:1'] },
+    {
+      ...season,
+      key: 'other~tv~1:1',
+      episodeCount: 1,
+      episodeKeys: ['other~tv~1:1'],
+      fingerprint: 'other-inventory',
+    },
     true,
   );
-  assert.deepEqual([...review.state.selected], [season.key]);
+  assert.deepEqual([...review.state.selected], [season.key, 'other~tv~1:1']);
+  assert.equal(review.partialEpisodeCount, 402);
   await review.createDraft();
-  assert.deepEqual(submitted().scopeFingerprints, { [season.key]: 'reviewed-inventory' });
+  assert.deepEqual(submitted().scopeFingerprints, {
+    [season.key]: 'reviewed-inventory',
+    'other~tv~1:1': 'other-inventory',
+  });
 });
 
 const tvRow = () => ({

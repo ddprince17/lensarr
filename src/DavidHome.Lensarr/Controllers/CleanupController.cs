@@ -31,15 +31,15 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     }
 
     /// <summary>Reviews explicit whole-title or finite child selections without creating drafts or provider actions.</summary>
-    /// <param name="input">Captured policy and exact canonical keys; whole-series membership is not capped to 200 episodes.</param>
+    /// <param name="input">Captured policy and exact canonical keys; membership is verified in full without a user count limit.</param>
     /// <param name="ct">Cancellation requested by the caller.</param>
     /// <returns>Current authoritative action eligibility and independent policy states for each selected scope.</returns>
     [HttpPost("selections/preview")]
     public async Task<IActionResult> SelectionPreviewAsync([FromBody] CleanupSelectionInput input, CancellationToken ct)
     {
-        if (input.ItemKeys is not { Length: > 0 and <= 200 } || input.ItemKeys.Any(string.IsNullOrWhiteSpace))
+        if (input.ItemKeys is not { Length: > 0 } || input.ItemKeys.Any(string.IsNullOrWhiteSpace))
         {
-            throw new ReportingException("Choose between 1 and 200 explicit catalog scopes.");
+            throw new ReportingException("Choose at least one explicit catalog scope.");
         }
         var candidates = await cleanup.PreviewSelectionsAsync(input.Policy, input.ItemKeys, ct);
         return Ok(new
@@ -76,7 +76,7 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     public async Task<IActionResult> CreateAsync([FromBody] BatchInput input, CancellationToken ct)
     {
         if (input.ItemKeys.Any(key => key.Contains("~tv~", StringComparison.Ordinal)) &&
-            (input.ScopeFingerprints is null || input.ScopeFingerprints.Count > 200 || input.ItemKeys.Where(key => key.Contains("~tv~", StringComparison.Ordinal)).Any(key => !input.ScopeFingerprints.ContainsKey(key))))
+            (input.ScopeFingerprints is null || input.ItemKeys.Where(key => key.Contains("~tv~", StringComparison.Ordinal)).Any(key => !input.ScopeFingerprints.ContainsKey(key))))
         {
             throw new ReportingException("Refresh and review the exact finite episode inventory before creating a draft.", 409);
         }
