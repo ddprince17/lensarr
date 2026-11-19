@@ -129,10 +129,6 @@ export class TvBrowseList extends LightDomElement {
         row.preparedSelection?.reasons[0] ||
         'This scope is not ready for cleanup. Reload this page.'
       );
-    if (row.canReviewReason === 'selection-limit')
-      return row.episodeCount > 200
-        ? 'Over 200 episodes; choose individual episodes'
-        : 'Over 200 source copies; choose individual episodes';
     return '';
   }
   private contextRow(node: MediaDiscoveryTreeNode, depth: number) {
@@ -231,7 +227,7 @@ export class TvBrowseList extends LightDomElement {
                 aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}${ownership ? ` scope-ownership-${row.key}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${this.workspace.busy || state.loading || (!selected && (policyBlocked || !!ownership || !this.cleanup.preparedSelection(row, this.controller.state.revision) || this.cleanup.state.selected.size >= 200 || (row.kind === 'episode' && this.cleanup.partialEpisodeCount >= 200)))}
+                ?disabled=${this.workspace.busy || state.loading || (!selected && (policyBlocked || !!ownership || !this.cleanup.preparedSelection(row, this.controller.state.revision)))}
                 aria-disabled=${checking}
                 @click=${(event: Event) => {
                   if (checking) event.preventDefault();

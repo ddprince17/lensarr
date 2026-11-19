@@ -36,6 +36,13 @@ export class CleanupReviewFlow {
   private async requestReview(refresh: boolean): Promise<void> {
     const batch = this.state.actionBatch;
     if (!batch || this.workspace.modal !== 'cleanupReview') return;
+    if (
+      refresh &&
+      (this.state.reviewStatus?.status === 'queued' ||
+        this.state.reviewStatus?.status === 'running')
+    ) {
+      return;
+    }
     const sequence = ++this.sequence;
     this.request?.abort();
     const request = (this.request = new AbortController());

@@ -26,7 +26,6 @@ import type { CleanupPlanConflict } from '../models/cleanup-plan-conflict';
 import { ApiRequestError } from '../models/api-request-error';
 import { submitBulkKeepDecision } from '../services/keep-bulk-decision';
 export class CleanupController extends FeatureController<CleanupState> {
-  readonly selectionLimit = 200;
   private tvBrowseController?: TvBrowseController;
   private browseModule?: Promise<TvBrowseController>;
   private viewEpoch = 0;
@@ -167,7 +166,7 @@ export class CleanupController extends FeatureController<CleanupState> {
     for (const key of next)
       if (key === candidate.item.key || key.startsWith(candidate.item.key + '~tv~'))
         next.delete(key);
-    if (selected && next.size < this.selectionLimit) next.add(candidate.item.key);
+    if (selected) next.add(candidate.item.key);
     this.state.selected = next;
     if (selected) this.selectionNames.set(candidate.item.key, candidate.item.title);
     this.pruneSelectionProofs();
@@ -282,11 +281,10 @@ export class CleanupController extends FeatureController<CleanupState> {
       { selected: this.state.selected, proofs: this.tvSelections },
       nodes,
       selected,
-      this.selectionLimit,
     );
     if (!next) {
       this.workspace.notify(
-        'This change cannot form a verified selection within 200 episodes. No selection was changed. Remove the parent first to choose independent safe scopes.',
+        'This change cannot form a verified selection. No selection was changed. Remove the parent first to choose independent safe scopes.',
       );
       return;
     }
@@ -592,8 +590,21 @@ export class CleanupController extends FeatureController<CleanupState> {
   }
 
   async refreshExecutionReview(): Promise<void> {
+    if (
+      this.state.reviewLoading ||
+      this.state.reviewStatus?.status === 'queued' ||
+      this.state.reviewStatus?.status === 'running'
+    ) {
+      return;
+    }
+    this.state.reviewLoading = true;
     this.state.executionConfirmation = '';
-    await (await this.loadReviewFlow()).start(true);
+    try {
+      await (await this.loadReviewFlow()).start(true);
+    } catch (error) {
+      this.workspace.error = (error as Error).message;
+      this.state.reviewLoading = false;
+    }
   }
 
   cancelReview(): void {

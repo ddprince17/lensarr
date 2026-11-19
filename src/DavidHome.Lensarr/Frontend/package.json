@@ -10,7 +10,7 @@
     "test:build": "node --test --test-isolation=none scripts/minify-lit-loader.test.cjs",
     "test:startup": "node --test --test-isolation=none scripts/startup-controller.test.cjs",
     "test:artwork": "node --test --test-isolation=none --test-concurrency=1 scripts/artwork-loader.test.cjs",
-    "test:cleanup": "node --test --test-isolation=none scripts/cleanup-controller.test.cjs scripts/cleanup-selection.test.cjs",
+    "test:cleanup": "node --test --test-isolation=none scripts/cleanup-controller.test.cjs scripts/cleanup-selection.test.cjs scripts/cleanup-action-summary.test.cjs",
     "test:dashboard": "node --test --test-isolation=none scripts/dashboard-controller.test.cjs",
     "test:listings": "node --test --test-isolation=none scripts/paged-listing.test.cjs scripts/reports-controller.test.cjs scripts/keep-bulk-decision.test.cjs scripts/tv-browse-controller.test.cjs ../../../tests/browser/cleanup-load-budget.test.cjs",
     "test:people": "node --test --test-isolation=none --test-concurrency=1 scripts/people*.test.cjs",

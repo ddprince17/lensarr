@@ -7,6 +7,7 @@ import type { CleanupReviewItem } from '../models/cleanup-review-item';
 import type { CleanupAction } from '../models/cleanup-action';
 import type { MediaFile } from '../models/media-file';
 import { cleanupTime } from '../utils/cleanup-time';
+import { cleanupActionSummary } from '../utils/cleanup-action-summary';
 import { size, titleCase } from '../utils/formatting';
 
 export class CleanupExecutionReview extends ControllerView<CleanupController> {
@@ -95,13 +96,7 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
     const files = state.reviewFiles[key];
     return html`<article class="cleanup-review-action">
       <div class="cleanup-review-action-heading">
-        <strong
-          >${
-            action.kind === 'unmonitor'
-              ? `Unmonitor ${action.monitoringEpisodeCount} exact episode${action.monitoringEpisodeCount === 1 ? '' : 's'}`
-              : `Delete ${action.fileCount} reviewed file${action.fileCount === 1 ? '' : 's'}`
-          }</strong
-        >
+        <strong>${cleanupActionSummary(action)}</strong>
         <span>through ${action.connectionName} (${titleCase(action.provider)})</span>
       </div>
       ${
@@ -328,10 +323,22 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
           </button>
           <button
             class="button"
-            ?disabled=${state.reviewLoading || this.workspace.busy}
+            ?disabled=${
+              state.reviewLoading ||
+              status?.status === 'queued' ||
+              status?.status === 'running' ||
+              this.workspace.busy
+            }
+            aria-busy=${state.reviewLoading || status?.status === 'queued' || status?.status === 'running'}
             @click=${() => this.controller.refreshExecutionReview()}
           >
-            ${status?.status === 'failed' ? 'Retry checks' : 'Refresh checks'}
+            ${
+              state.reviewLoading || status?.status === 'queued' || status?.status === 'running'
+                ? 'Checks running…'
+                : status?.status === 'failed'
+                  ? 'Retry checks'
+                  : 'Refresh checks'
+            }
           </button>
           <button
             class="button danger"
