@@ -91,6 +91,29 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
         expect(navigationMs).toBeLessThan(1000);
         expect(toggleMs).toBeLessThan(1000);
       }
+      await page.getByRole('button', { name: 'Prepare notices', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Wait after notices (days)').fill('7');
+      await dialog.getByLabel('Email when this plan is ready for review').check();
+      await dialog.getByLabel('Send reminder to').fill('admin@example.invalid');
+      const noticeResponse = page.waitForResponse(response => response.url().endsWith('/prepare-notices'));
+      const noticeRequestStart = apiCount;
+      await page.evaluate(() => { window.__draftParse = []; });
+      const noticeStart = performance.now();
+      await dialog.getByRole('button', { name: 'Prepare notices', exact: true }).click();
+      const prepared = await noticeResponse;
+      expect(prepared.status()).toBe(200);
+      await expect(page.getByRole('button', { name: 'Review and send notices', exact: true })).toBeEnabled();
+      await paint();
+      const noticeMs = performance.now() - noticeStart;
+      const noticeTiming = prepared.request().timing();
+      const noticeParsing = await page.evaluate(() => ({
+        jsonParseMs: window.__draftParse.reduce((sum, item) => sum + item.end - item.start, 0),
+        lastParseToUsableMs: window.__draftParse.length ? performance.now() - window.__draftParse.at(-1).end : null,
+      }));
+      console.log(JSON.stringify({ width, temperature, noticeMs, noticeParsing, requests: apiCount - noticeRequestStart,
+        postNetworkMs: noticeTiming.responseEnd - noticeTiming.requestStart, bytes: (await prepared.request().sizes()).responseBodySize }));
+      if (process.env.LENSARR_CLEANUP_STRICT_LATENCY === '1') expect(noticeMs).toBeLessThan(1000);
       const csrf = await (await context.request.get(`${data.origin}/api/v1/auth/session`)).json();
       expect((await context.request.post(`${data.origin}/api/v1/cleanup/batches/${batch.id}/cancel`, { headers: { 'X-CSRF-TOKEN': csrf.csrf } })).status()).toBe(200);
     }

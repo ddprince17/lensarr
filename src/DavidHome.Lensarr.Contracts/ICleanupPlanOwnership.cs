@@ -26,6 +26,12 @@ public interface ICleanupPlanOwnership
     /// <returns>The fully verified persisted draft.</returns>
     Task<CleanupBatch> CreateDraftAsync(CleanupBatch draft, IReadOnlyDictionary<string, string>? expectedScopes, CancellationToken ct);
 
+    /// <summary>Rechecks the exact draft and commits its notice state and audits in one writer transaction.</summary>
+    /// <param name="draft">Original authorized draft.</param>
+    /// <param name="prepared">Captured recipient, reminder and waiting decisions.</param>
+    /// <param name="ct">Caller cancellation before commit.</param>
+    Task CommitNoticePreparationAsync(CleanupBatch draft, CleanupBatch prepared, CancellationToken ct);
+
     /// <summary>Reads one revision-bound administrator owner page for an exact effective scope.</summary>
     /// <param name="itemKey">The canonical movie or TV scope.</param>
     /// <param name="request">Bounded result size and opaque continuation.</param>
