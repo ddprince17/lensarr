@@ -1,10 +1,10 @@
 import type { CursorPage } from '../models/cursor-page';
 import type { ListingState } from '../models/listing-state';
-import type { WorkspaceHost } from '../models/workspace-host';
+import type { ReactiveControllerHost } from 'lit';
 import { FeatureController } from './feature-controller';
 
 /** Shared navigation, cancellation, filter resets and retry behavior for every listing. */
-export class PagedListing<T> extends FeatureController<ListingState<T>> {
+export class PagedListing<T> extends FeatureController<ListingState<T>, ReactiveControllerHost> {
   private request?: AbortController;
   private epoch = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -15,7 +15,7 @@ export class PagedListing<T> extends FeatureController<ListingState<T>> {
   private nextCursor: string | null = null;
 
   constructor(
-    workspace: WorkspaceHost,
+    workspace: ReactiveControllerHost,
     private readonly fetchPage: (
       query: URLSearchParams,
       signal: AbortSignal,

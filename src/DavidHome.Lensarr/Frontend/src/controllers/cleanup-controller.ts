@@ -97,7 +97,12 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.batchListing = new PagedListing(
       workspace,
       (query, signal) =>
-        api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
+        api<CursorPage<Batch>>(
+          `/cleanup/batches?summaries=true&${query}`,
+          'GET',
+          undefined,
+          signal,
+        ),
       (page) => {
         this.state.batches = page.items;
       },
@@ -105,7 +110,12 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.historyListing = new PagedListing(
       workspace,
       (query, signal) =>
-        api<CursorPage<Batch>>(`/cleanup/batches?${query}`, 'GET', undefined, signal),
+        api<CursorPage<Batch>>(
+          `/cleanup/batches?summaries=true&${query}`,
+          'GET',
+          undefined,
+          signal,
+        ),
       (page) => {
         this.state.history = page.items;
       },

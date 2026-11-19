@@ -28,14 +28,16 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
     /// <inheritdoc />
     public async Task<CursorPage<T>> ReadAsync<T>(ListingRequest request, string? personId = null, CancellationToken cancellationToken = default) where T : Entity
     {
-        var (field, descending) = typeof(T).Name switch
+        using var activity = typeof(T) == typeof(CleanupPlanSummary) ? ReportingActivity.Source.StartActivity("cleanup.plan-summaries") : null;
+        var type = typeof(T) == typeof(CleanupPlanSummary) ? typeof(CleanupBatch) : typeof(T);
+        var (field, descending) = type.Name switch
         {
             nameof(AuditEntry) => ("at", true),
             nameof(CleanupBatch) or nameof(KeepRequest) or nameof(ReportDelivery) => ("createdAt", true),
             nameof(Protection) => ("name", false),
             _ => throw new ArgumentException("This document type is not an exposed listing.")
         };
-        var searchFields = typeof(T).Name switch
+        var searchFields = type.Name switch
         {
             nameof(AuditEntry) => new[] { "actor", "action", "detail" },
             nameof(CleanupBatch) => ["name", "createdBy", "status"],
@@ -46,19 +48,31 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
         };
         var searchable = string.Join("||' '||", searchFields.Select(name => $"coalesce(json_extract(json,'$.{name}'),'')"));
         var expression = descending ? $"julianday(json_extract(json,'$.{field}'))" : $"upper(json_extract(json,'$.{field}'))";
-        var cursor = new ListingCursor(request, typeof(T).Name + ":" + personId, [new(expression, descending), new("id")]);
+        var cursor = new ListingCursor(request, type.Name + ":" + personId, [new(expression, descending), new("id")]);
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await ReportingDb.ConfigureAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, null, "");
-        var json = typeof(T) == typeof(ReportDelivery) ? "json_remove(json,'$.html','$.subject')" : "json";
-        var source = typeof(T) == typeof(CleanupBatch) ? CleanupSource : $"SELECT id,json FROM documents WHERE type='{typeof(T).Name}'";
+        var json = type == typeof(ReportDelivery) ? "json_remove(json,'$.html','$.subject')" : "json";
+        if (typeof(T) == typeof(CleanupPlanSummary))
+        {
+            json = """
+                json_set(json_remove(json,'$.targets'),'$.targets',json('[]'),
+                  '$.targetCount',json_array_length(json,'$.targets'),
+                  '$.totalEstimatedBytes',coalesce((SELECT sum(json_extract(t.value,'$.estimatedBytes')) FROM json_each(listed.json,'$.targets') t),0),
+                  '$.hasAttemptedActions',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t,json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.attemptedAt') IS NOT NULL) THEN 'true' ELSE 'false' END),
+                  '$.hasUncertainTargets',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain') THEN 'true' ELSE 'false' END),
+                  '$.hasFailedTargets',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='failed') THEN 'true' ELSE 'false' END),
+                  '$.recordsVersion',(SELECT updated_at FROM documents d WHERE d.type='CleanupBatch' AND d.id=listed.id))
+                """;
+        }
+        var source = type == typeof(CleanupBatch) ? CleanupSource : $"SELECT id,json FROM documents WHERE type='{type.Name}'";
         var status = request.Activity switch
         {
-            "active" when typeof(T) == typeof(CleanupBatch) => "json_extract(json,'$.status') NOT IN ('cancelled','completed')",
-            "history" when typeof(T) == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('cancelled','completed')",
-            "issues" when typeof(T) == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('cancelled','completed') AND EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain')",
-            "published" when typeof(T) == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('notices','waiting','ready')",
+            "active" when type == typeof(CleanupBatch) => "json_extract(json,'$.status') NOT IN ('cancelled','completed')",
+            "history" when type == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('cancelled','completed')",
+            "issues" when type == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('cancelled','completed') AND EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain')",
+            "published" when type == typeof(CleanupBatch) => "json_extract(json,'$.status') IN ('notices','waiting','ready')",
             _ => "($status IS NULL OR json_extract(json,'$.status')=$status)"
         };
         command.CommandText = $"""
@@ -69,12 +83,52 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
             ORDER BY {cursor.OrderBy} LIMIT $limit
             """;
         cursor.AddPeriod(command, request);
-        command.Parameters.AddWithValue("$type", typeof(T).Name);
+        command.Parameters.AddWithValue("$type", type.Name);
         command.Parameters.AddWithValue("$person", (object?)personId ?? DBNull.Value);
         command.Parameters.AddWithValue("$status", request.Activity == "all" ? DBNull.Value : request.Activity);
         command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
         return await SqliteReportingQueries.PageAsync(command, request, cursor,
             reader => JsonSerializer.Deserialize<T>((string)reader["document"], ModelJson.Options)!, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CursorPage<CleanupTarget>> CleanupTargetsAsync(string batchId, int revision, string? version, ListingRequest request, CancellationToken cancellationToken = default)
+    {
+        using var activity = ReportingActivity.Source.StartActivity("cleanup.plan-targets");
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        connection.CreateFunction<string, string>("cleanup_plan_upper", static value => value.ToUpperInvariant(), isDeterministic: true);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        await using var header = ReportingDb.Command(connection, transaction,
+            "SELECT json_extract(json,'$.revision'),updated_at FROM documents WHERE type='CleanupBatch' AND id=$id", ("$id", batchId));
+        string currentVersion;
+        await using (var reader = await header.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new ReportingException("Plan not found.", 404);
+            }
+            currentVersion = reader.GetString(1);
+            if (reader.GetInt32(0) != revision || version is not null && version != currentVersion)
+            {
+                throw new ReportingException("The plan records changed. Refresh the plan before continuing.", 409);
+            }
+        }
+        var cursor = new ListingCursor(request, "cleanup-targets:" + batchId + ":" + revision + ":" + currentVersion, [new("position")]);
+        await using var command = ReportingDb.Command(connection, transaction, "");
+        command.CommandText = """
+            WITH frozen AS (SELECT CAST(t.key AS INTEGER) position,t.value json FROM documents b,json_each(b.json,'$.targets') t
+              WHERE b.type='CleanupBatch' AND b.id=$id AND json_extract(b.json,'$.revision')=$revision)
+            SELECT json AS document,
+            """ + cursor.Columns + " FROM frozen WHERE " + cursor.Predicate(command) + """
+             AND ($search='' OR instr(cleanup_plan_upper(coalesce(json_extract(json,'$.title'),'')||' '||coalesce(json_extract(json,'$.itemKey'),'')),$search)>0)
+            """ + " ORDER BY " + cursor.OrderBy + " LIMIT $limit";
+        command.Parameters.AddWithValue("$id", batchId);
+        command.Parameters.AddWithValue("$revision", revision);
+        command.Parameters.AddWithValue("$search", request.Search?.Trim().ToUpperInvariant() ?? "");
+        cursor.AddPeriod(command, request);
+        return await SqliteReportingQueries.PageAsync(command, request, cursor,
+            reader => JsonSerializer.Deserialize<CleanupTarget>((string)reader["document"], ModelJson.Options)!, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

@@ -12,6 +12,14 @@ public interface IDocumentListing
     /// <param name="cancellationToken">Cancellation requested by the caller.</param>
     /// <returns>One matching document page without an exact total.</returns>
     Task<CursorPage<T>> ReadAsync<T>(ListingRequest request, string? personId = null, CancellationToken cancellationToken = default) where T : Entity;
+    /// <summary>Reads one administrator-only frozen target page, bound to its exact plan and revision.</summary>
+    /// <param name="batchId">The owning plan identifier.</param>
+    /// <param name="revision">The displayed frozen plan revision.</param>
+    /// <param name="version">The displayed record version, when supplied.</param>
+    /// <param name="request">Search across all frozen titles and a bounded cursor page.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    Task<CursorPage<CleanupTarget>> CleanupTargetsAsync(string batchId, int revision, string? version, ListingRequest request, CancellationToken cancellationToken = default);
+
     /// <summary>Counts active, terminal and actionable plans across all pages, honoring durable cancellation.</summary>
     Task<CleanupPlanCounts> CleanupCountsAsync(CancellationToken cancellationToken = default);
 }

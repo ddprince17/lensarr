@@ -14,8 +14,8 @@ export class CleanupNoticePlan extends ControllerView<CleanupController> {
       }}
     >
       <p class="cleanup-guidance">
-        Prepare notices for <strong>${batch.targets.length} titles</strong> in ${batch.name}. No
-        deletion or monitoring change is authorized here.
+        Prepare notices for <strong>${batch.targetCount ?? batch.targets.length} titles</strong> in
+        ${batch.name}. No deletion or monitoring change is authorized here.
       </p>
       <div class="field mt-5">
         <label for="cleanup-wait-days">Wait after notices (days)</label>

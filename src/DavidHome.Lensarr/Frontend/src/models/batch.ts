@@ -6,6 +6,12 @@ export interface Batch {
   name: string;
   policy: Policy;
   targets: Target[];
+  targetCount?: number;
+  totalEstimatedBytes?: number;
+  hasAttemptedActions?: boolean;
+  hasUncertainTargets?: boolean;
+  hasFailedTargets?: boolean;
+  recordsVersion?: string;
   status: string;
   createdAt: string;
   noticesStartedAt: string | null;

@@ -66,9 +66,20 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
 
     /// <summary>Returns a bounded active or historical plan page.</summary>
     [HttpGet("batches")]
-    public async Task<IActionResult> BatchesAsync([FromQuery] ListingRequest request, CancellationToken ct)
+    public async Task<IActionResult> BatchesAsync([FromQuery] ListingRequest request, CancellationToken ct, [FromQuery] bool summaries = false)
     {
+        if (summaries)
+        {
+            return Ok(await listings.ReadAsync<CleanupPlanSummary>(request, cancellationToken: ct));
+        }
         return Ok(await listings.ReadAsync<CleanupBatch>(request, cancellationToken: ct));
+    }
+
+    /// <summary>Reads one bounded administrator-only page of the plan's frozen title records.</summary>
+    [HttpGet("batches/{id}/targets")]
+    public async Task<IActionResult> TargetsAsync(string id, [FromQuery] int revision, [FromQuery] string? version, [FromQuery] ListingRequest request, CancellationToken ct)
+    {
+        return Ok(await listings.CleanupTargetsAsync(id, revision, version, request, ct));
     }
 
     /// <summary>Creates an unapproved exact title selection.</summary>
