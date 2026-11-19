@@ -146,6 +146,9 @@
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.ActiveRootProtectionAlsoHidesUnnumberedChildrenWithoutChangingTheirPolicyState",
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.KnownProtectionsAndKeepsAreFilteredBeforePagingAndCountsWhileReasonsRemainVisible",
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.ScopedProtectionDoesNotDisableSiblingsAndRefreshesWhenRuleOrCatalogChanges",
+    "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.ChangedSelectionRejectsEveryTargetWithoutPartialDraft",
+    "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndependentDraftWritersHaveOneWinnerAndAuditFailureRollsBack",
+    "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndexedDraftDoesNotWaitForGlobalGateOrReadWholesaleHistory",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.AHealthyMediaServerCanQualifyWithoutTautulliOrConfirmedCoverage",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.AShortConfirmedWindowAddsAReviewNoteInsteadOfBlockingOlderRecordedActivity",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.HealthyTautulliHistoryStillSuppliesCoverageAndRecentPlayback",
@@ -803,6 +806,7 @@
     "DavidHome.Lensarr.Tests.WebApplicationTests.ViewerCannotReadAdminSettingsOtherPeopleOrFilePaths"
   ],
   "browser": [
+    "DavidHome.Lensarr.Tests.CleanupDraftBrowserTests.RepresentativeDraftClickReportsActualApiAndUsableRendering",
     "DavidHome.Lensarr.Tests.CleanupEligibilityBrowserTests.KnownIneligibleRowsAreHiddenOrDisabledBeforeSelection",
     "DavidHome.Lensarr.Tests.CleanupPlanOwnershipBrowserTests.OwnedCandidateShowsCurrentPlansAndCannotBeSelectedAcrossDesktopAndMobile",
     "DavidHome.Lensarr.Tests.CleanupReviewHttpTests.BackgroundReviewModalKeepsScopeVisibleAndUsesGenerationBoundPages",
@@ -834,6 +838,7 @@
     "DavidHome.Lensarr.Tests.AnalyticsScalabilityTests.RetainedIdentityEvidenceSurvivesMissingSourceMetadata",
     "DavidHome.Lensarr.Tests.AnalyticsScalabilityTests.TitleViewerProjectionsMatchScopedLibraryMetricsIncludingMergedAccountsAndOwnerAliases",
     "DavidHome.Lensarr.Tests.AnalyticsScalabilityTests.ViewerNameFallbackAndMissingTitlesRetainTheirApiBehavior",
+    "DavidHome.Lensarr.Tests.CleanupDraftLatencyTests.RepresentativeDraftReportsColdAndRepeatStagesWithoutProviderWork",
     "DavidHome.Lensarr.Tests.CleanupLoadBrowserTests.CounterHeavyNavigationAndToggleLatency",
     "DavidHome.Lensarr.Tests.CleanupLoadLatencyTests.CounterHeavyGlobalPagesReportLatencyAndEnforceControlledBudget",
     "DavidHome.Lensarr.Tests.CleanupProofQueryPlanTests.RequestedParentsReuseBoundedSelectionInsteadOfRescanningEveryPreparedRow",

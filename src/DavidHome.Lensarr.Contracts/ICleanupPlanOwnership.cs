@@ -19,6 +19,13 @@ public interface ICleanupPlanOwnership
     /// <param name="ct">Caller cancellation.</param>
     Task CreateAsync(CleanupBatch batch, CatalogTitle[] scopes, string actor, CancellationToken ct);
 
+    /// <summary>Resolves only selected keys and atomically verifies current proof, policy, ownership and draft persistence.</summary>
+    /// <param name="draft">New unapproved header with exact selected keys; target data is constructed by the server.</param>
+    /// <param name="expectedScopes">Observed inventory fingerprints; any change rejects the complete selection.</param>
+    /// <param name="ct">Caller cancellation before atomic commit.</param>
+    /// <returns>The fully verified persisted draft.</returns>
+    Task<CleanupBatch> CreateDraftAsync(CleanupBatch draft, IReadOnlyDictionary<string, string>? expectedScopes, CancellationToken ct);
+
     /// <summary>Reads one revision-bound administrator owner page for an exact effective scope.</summary>
     /// <param name="itemKey">The canonical movie or TV scope.</param>
     /// <param name="request">Bounded result size and opaque continuation.</param>

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Diagnostics;
+using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Core;
 using Microsoft.Data.Sqlite;
@@ -22,6 +24,10 @@ internal static class ReportingDb
     internal static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction, string sql,
         params (string Name, object? Value)[] parameters)
     {
+        if (Activity.Current?.Source == ReportingActivity.Source)
+        {
+            Activity.Current.AddEvent(new ActivityEvent("storage.sql.command"));
+        }
         var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = sql;

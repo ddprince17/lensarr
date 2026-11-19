@@ -52,8 +52,13 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
             throw new ReportingException("The proposed selection changed. Refresh the preview before creating a draft.", 409);
         }
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        using var writerWait = ReportingActivity.Source.StartActivity("cleanup.draft.writer-wait");
         await using var transaction = connection.BeginTransaction();
+        writerWait?.Stop();
+        using var writerActivity = ReportingActivity.Source.StartActivity("cleanup.draft.writer");
+        using var ownershipActivity = ReportingActivity.Source.StartActivity("cleanup.draft.ownership");
         var conflicts = await CheckAsync(connection, transaction, scopes, ct).ConfigureAwait(false);
+        ownershipActivity?.Dispose();
         if (conflicts.Length > 0)
         {
             throw new ReportingException(conflicts.Any(conflict => !conflict.IndexReady)
@@ -61,12 +66,89 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
                 : "Some selected scopes already belong to an active plan. Review the owning plans before creating a draft.", 409)
             { CleanupPlans = conflicts };
         }
+        using var proofActivity = ReportingActivity.Source.StartActivity("cleanup.draft.proof");
         var current = await ReportingCleanupReview.ReadAsync(connection, transaction, batch, (clock ?? TimeProvider.System).GetUtcNow(), ct).ConfigureAwait(false);
+        proofActivity?.Dispose();
         if (current.Length != scopes.Length || current.Any(candidate => !candidate.Eligible ||
             !scopes.Any(scope => scope.Key == candidate.Metrics.Item.Key && scope.Fingerprint == candidate.Metrics.Item.Fingerprint)))
         {
             throw new ReportingException("The selected inventory or current safeguards changed. Refresh the preview; no draft was created.", 409);
         }
+        await PersistAsync(connection, transaction, batch, current, actor, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupBatch> CreateDraftAsync(CleanupBatch draft, IReadOnlyDictionary<string, string>? expectedScopes, CancellationToken ct)
+    {
+        CleanupService.Validate(draft.Policy);
+        var keys = draft.Targets.Select(target => target.ItemKey).ToArray();
+        if (draft.Status != BatchStatus.Draft || draft.Revision != 1 || keys.Length == 0 || keys.Any(string.IsNullOrWhiteSpace) || keys.Distinct().Count() != keys.Length)
+        {
+            throw new ReportingException("Choose distinct exact scopes for a new draft.");
+        }
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        using var writerWait = ReportingActivity.Source.StartActivity("cleanup.draft.writer-wait");
+        await using var transaction = connection.BeginTransaction();
+        writerWait?.Dispose();
+        using var writer = ReportingActivity.Source.StartActivity("cleanup.draft.writer");
+        using var proof = ReportingActivity.Source.StartActivity("cleanup.draft.proof");
+        var current = await ReportingCleanupReview.ReadAsync(connection, transaction, draft,
+            (clock ?? TimeProvider.System).GetUtcNow(), ct, verifyFingerprint: false).ConfigureAwait(false);
+        proof?.Dispose();
+        var scopes = current.Select(candidate => candidate.Metrics.Item).ToArray();
+        if (current.Length != draft.Targets.Count || expectedScopes is not null && scopes.Any(scope =>
+            !expectedScopes.TryGetValue(scope.Key, out var expected) || expected != scope.Fingerprint))
+        {
+            throw new ReportingException("The selected inventory changed. Review the selection again; no new children were added to a plan.", 409);
+        }
+        using var ownership = ReportingActivity.Source.StartActivity("cleanup.draft.ownership");
+        var conflicts = await CheckAsync(connection, transaction, scopes, ct).ConfigureAwait(false);
+        ownership?.Dispose();
+        if (conflicts.Length > 0)
+        {
+            throw new ReportingException("Selected scopes are already planned or ownership is still being indexed. Refresh the preview.", 409)
+            { CleanupPlans = conflicts };
+        }
+        if (current.Any(candidate => !candidate.Eligible))
+        {
+            throw new ReportingException("Some selected items are protected or ineligible. Refresh the preview.", 409);
+        }
+        var defaults = (await ReportingDb.ReadAsync<AppSettings>(connection, transaction,
+            "SELECT json FROM documents WHERE type='AppSettings' AND id='settings'", ct).ConfigureAwait(false)).SingleOrDefault() ?? new();
+        draft.NoticeDays = defaults.NoticeDays;
+        draft.RequireNotices = defaults.RequireNotices;
+        var selected = current.ToDictionary(candidate => candidate.Metrics.Item.Key, StringComparer.Ordinal);
+        draft.Targets = keys.Select(key => Capture(selected[key])).ToList();
+        await PersistAsync(connection, transaction, draft, current, draft.CreatedBy, ct).ConfigureAwait(false);
+        return draft;
+    }
+
+    private static CleanupTarget Capture(CleanupCandidate candidate)
+    {
+        var scope = candidate.Metrics.Item;
+        return new CleanupTarget
+        {
+            ItemKey = scope.Key,
+            ParentTitleKey = scope.ParentTitleKey,
+            LibraryIds = scope.LibraryIds,
+            ScopeKind = scope.ScopeKind,
+            SeasonNumber = scope.SeasonNumber,
+            EpisodeNumber = scope.EpisodeNumber,
+            EpisodeSourceItemIds = [.. scope.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).Select(leaf => leaf.Id).Order()],
+            EpisodeLabels = [.. scope.Leaves.Where(leaf => leaf.Kind == MediaKind.Episode).OrderBy(leaf => leaf.SeasonNumber).ThenBy(leaf => leaf.EpisodeNumber).Select(leaf => CleanupScopes.Label(leaf)).Distinct()],
+            Title = scope.Title,
+            Fingerprint = scope.Fingerprint,
+            SourceItemIds = [.. scope.Sources.Select(source => source.Id)],
+            AssetKeys = scope.AssetKeys,
+            EstimatedBytes = scope.EstimatedBytes,
+            Reason = candidate.Metrics.LastPlayedAt is DateTimeOffset played ? "Last played " + played.ToString("yyyy-MM-dd") : "No recorded plays in imported history"
+        };
+    }
+
+    private static async Task PersistAsync(SqliteConnection connection, SqliteTransaction transaction, CleanupBatch batch,
+        CleanupCandidate[] current, string actor, CancellationToken ct)
+    {
+        using var persistActivity = ReportingActivity.Source.StartActivity("cleanup.draft.persist");
         var audit = new AuditEntry { At = batch.CreatedAt, Actor = actor, Action = "batch.created", Detail = batch.Id };
         var changes = new ReportingChanges();
         foreach (var change in new[] { ModelJson.Change(batch), ModelJson.Change(audit) })
@@ -74,7 +156,9 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
             changes.Add(change, null);
             await SqliteReportingStore.WriteDocumentAsync(connection, transaction, change, ct, insertOnly: true).ConfigureAwait(false);
         }
+        using var projectionActivity = ReportingActivity.Source.StartActivity("cleanup.draft.projection");
         await new ReportingProjection(connection, transaction).ApplyAsync(changes, ct).ConfigureAwait(false);
+        projectionActivity?.Dispose();
         await RetainReferencesAsync(connection, transaction, current.SelectMany(candidate => candidate.Metrics.Item.FileReferenceKeys.Select(key =>
             (Batch: batch.Id, Item: candidate.Metrics.Item.Key, Key: key))), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
