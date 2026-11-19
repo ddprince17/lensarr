@@ -195,6 +195,7 @@
     "DavidHome.Lensarr.Tests.CleanupReviewHttpTests.StaleReviewReopenReturnsStoredSnapshotWithoutEnqueueAndExplicitRefreshIsDeduplicated",
     "DavidHome.Lensarr.Tests.CleanupReviewPreparationTests.ProviderHeldRefreshAllowsMetadataAndAccountReadsAndDeduplicatesRequests",
     "DavidHome.Lensarr.Tests.CleanupReviewPreparationTests.ProvisionalPreparationDoesNotReadProvidersAndNeverAuthorizesExecution",
+    "DavidHome.Lensarr.Tests.CleanupReviewResultsTests.ActionPagePreservesOriginalWholeTitleVersusFiniteMonitoringDiscriminator",
     "DavidHome.Lensarr.Tests.CleanupReviewResultsTests.ExpiryDuringResultWritesRollsBackBeforeCurrentCanBePublished",
     "DavidHome.Lensarr.Tests.CleanupReviewResultsTests.FailedRefreshCannotRestoreOldAuthority",
     "DavidHome.Lensarr.Tests.CleanupReviewResultsTests.ImmutableItemsAndFilesPageWithoutArraysAndRoundTripTheExactManifest",

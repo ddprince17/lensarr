@@ -8,6 +8,41 @@ namespace DavidHome.Lensarr.Tests;
 [TestClass]
 public sealed class CleanupReviewResultsTests
 {
+    [DataTestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ActionPagePreservesOriginalWholeTitleVersusFiniteMonitoringDiscriminator(bool finite)
+    {
+        await using var fixture = new TestFixture();
+        var (store, job, evidence, review) = await PrepareAsync(fixture);
+        review.Items[0] = review.Items[0] with
+        {
+            Actions = [new CleanupAction
+        {
+            Kind = "unmonitor", Provider = finite ? ProviderKind.Sonarr : ProviderKind.Radarr,
+            ConnectionId = "manager", ConnectionName = "Reviewed manager", SourceItemId = "original-source",
+            EpisodeMonitoring = finite ? new EpisodeMonitoringPlan { SeriesId = 1, EpisodeIds = [11, 12, 13], SourceItemIds = ["a", "b", "c"] } : null
+        }]
+        };
+        Assert.IsTrue(await store.CompleteAsync(job, evidence, review, fixture.Now, default));
+        var page = await store.ActionsAsync(job.BatchId, job.Revision, job.Generation, 0, new(), fixture.Now, default);
+        var action = page.Items.Single();
+        Assert.AreEqual(finite, action.EpisodeMonitoring is not null);
+        Assert.AreEqual(finite ? 3 : 0, action.MonitoringEpisodeCount);
+        Assert.AreEqual(finite ? ProviderKind.Sonarr : ProviderKind.Radarr, action.Provider);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(action, ModelJson.Options);
+        Assert.AreEqual(finite ? System.Text.Json.JsonValueKind.Object : System.Text.Json.JsonValueKind.Null,
+            json.GetProperty("episodeMonitoring").ValueKind);
+        if (finite)
+        {
+            Assert.AreEqual(0, action.EpisodeMonitoring!.EpisodeIds.Length);
+        }
+        var manifest = await store.ManifestAsync(job.BatchId, review.Id, job.Revision, false, default);
+        Assert.AreEqual(finite, manifest.Items.Single().Actions.Single().EpisodeMonitoring is not null);
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        Assert.AreEqual(0, fixture.Sonarr.Unmonitors);
+    }
+
     [TestMethod]
     public async Task ImmutableItemsAndFilesPageWithoutArraysAndRoundTripTheExactManifest()
     {
