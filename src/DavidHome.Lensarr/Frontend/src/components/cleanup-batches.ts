@@ -1,11 +1,10 @@
 import './listing-search';
 import './listing-pagination';
+import './cleanup-plan-targets';
 import { html, nothing } from 'lit';
 import { ControllerView } from './controller-view';
 import type { CleanupController } from '../controllers/cleanup-controller';
 import type { Batch } from '../models/batch';
-import type { Target } from '../models/target';
-import { badge } from '../templates/badge';
 import { listingEmpty } from '../templates/listing-empty';
 import { cleanupTime } from '../utils/cleanup-time';
 import { size, titleCase } from '../utils/formatting';
@@ -13,6 +12,7 @@ import { size, titleCase } from '../utils/formatting';
 export class CleanupBatches extends ControllerView<CleanupController> {
   static properties = { ...ControllerView.properties, history: { type: Boolean } };
   history = false;
+  private readonly expanded = new Set<string>();
 
   render() {
     const listing = this.history ? this.controller.historyListing : this.controller.batchListing;
@@ -89,8 +89,8 @@ export class CleanupBatches extends ControllerView<CleanupController> {
         <div>
           <h2 id=${`plan-${batch.id}`}>${batch.name}</h2>
           <p class="cleanup-plan-meta">
-            ${batch.targets.length} titles ·
-            ${size(batch.targets.reduce((sum, target) => sum + (target.estimatedBytes ?? 0), 0))}
+            ${batch.targetCount ?? batch.targets.length} titles ·
+            ${size(batch.totalEstimatedBytes ?? batch.targets.reduce((sum, target) => sum + (target.estimatedBytes ?? 0), 0))}
             ${!this.history ? ` · Created ${cleanupTime(batch.createdAt)}` : ''}
           </p>
         </div>
@@ -121,8 +121,18 @@ export class CleanupBatches extends ControllerView<CleanupController> {
             </div>`
           : nothing
       }
-      <details class="cleanup-plan-details">
-        <summary>Review ${batch.targets.length} titles and plan records</summary>
+      <details
+        class="cleanup-plan-details"
+        .open=${this.expanded.has(batch.id)}
+        @toggle=${(event: Event) => {
+          if ((event.currentTarget as HTMLDetailsElement).open) this.expanded.add(batch.id);
+          else this.expanded.delete(batch.id);
+          this.requestUpdate();
+        }}
+      >
+        <summary>
+          Review ${batch.targetCount ?? batch.targets.length} titles and plan records
+        </summary>
         <dl class="cleanup-plan-facts">
           <div>
             <dt>Created</dt>
@@ -181,7 +191,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
             </dd>
           </div>
         </dl>
-        ${batch.targets.map((target) => this.target(batch, target))}
+        ${this.expanded.has(batch.id) ? html`<cleanup-plan-targets .controller=${this.controller} .batch=${batch} .history=${this.history} .revision=${this.revision}></cleanup-plan-targets>` : nothing}
       </details>
     </article>`;
   }
@@ -242,10 +252,10 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           </p>`;
       case 'cancelled':
         return html`<strong
-            >${batch.targets.some((target) => target.actions.some((action) => action.attemptedAt)) ? 'Plan stopped. Some operations were already started.' : 'Plan cancelled before media operations started.'}</strong
+            >${(batch.hasAttemptedActions ?? batch.targets.some((target) => target.actions.some((action) => action.attemptedAt))) ? 'Plan stopped. Some operations were already started.' : 'Plan cancelled before media operations started.'}</strong
           >
           <p>
-            ${batch.targets.some((target) => target.status === 'uncertain') ? 'Some outcomes need verification. Review each file and monitoring result below.' : 'Any notices already sent cannot be recalled.'}
+            ${(batch.hasUncertainTargets ?? batch.targets.some((target) => target.status === 'uncertain')) ? 'Some outcomes need verification. Review each file and monitoring result below.' : 'Any notices already sent cannot be recalled.'}
           </p>
           <p>
             Cancelled
@@ -253,7 +263,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           </p>`;
       default:
         return html`<strong
-            >${batch.targets.some((target) => ['uncertain', 'failed'].includes(target.status)) ? 'Completed with outcomes to review.' : 'Cleanup run finished.'}</strong
+            >${(batch.hasUncertainTargets !== undefined ? batch.hasUncertainTargets || batch.hasFailedTargets : batch.targets.some((target) => ['uncertain', 'failed'].includes(target.status))) ? 'Completed with outcomes to review.' : 'Cleanup run finished.'}</strong
           >
           <p>
             Review each title’s file and monitoring outcomes. An uncertain operation requires
@@ -295,42 +305,6 @@ export class CleanupBatches extends ControllerView<CleanupController> {
         Review deletion
       </button>`;
     return nothing;
-  }
-
-  private target(batch: Batch, target: Target) {
-    return html`<section class="cleanup-target">
-      <div class="cleanup-review-item-heading">
-        <strong>${target.title}</strong
-        >${badge(batch.status === 'executing' && target.status === 'uncertain' ? 'in progress' : this.history && target.status === 'pending' ? 'not started' : target.status)}
-      </div>
-      <p>
-        ${target.result || (batch.status === 'cancelled' && target.status === 'pending' ? 'Not started; this plan is cancelled.' : target.reason)}
-      </p>
-      ${
-        (target.episodeLabels ?? []).length
-          ? html`<details>
-              <summary>Frozen episode membership (${target.episodeLabels!.length})</summary>
-              <ul>
-                ${target.episodeLabels!.map((label) => html`<li>${label}</li>`)}
-              </ul>
-            </details>`
-          : nothing
-      }
-      ${target.actions.map(
-        (action, index) =>
-          html`<div class="cleanup-action-result">
-            <div>
-              <strong
-                >${action.kind === 'unmonitor' ? 'Unmonitor' : 'Delete files'} ·
-                ${action.connectionName}</strong
-              >
-              ${badge(batch.status === 'executing' && action.status === 'uncertain' ? 'in progress' : this.history && action.status === 'pending' ? 'not started' : action.status)}
-              <p>${action.result || 'No operation was started.'}</p>
-            </div>
-            ${this.history && action.status === 'uncertain' ? html`<div class="cleanup-plan-actions"><button class="button small" @click=${() => this.controller.resolveAction(batch, target.itemKey, index, true)}>Verified applied</button><button class="button small" @click=${() => this.controller.resolveAction(batch, target.itemKey, index, false)}>Verified not applied</button></div>` : nothing}
-          </div>`,
-      )}
-    </section>`;
   }
 }
 customElements.define('cleanup-batches', CleanupBatches);

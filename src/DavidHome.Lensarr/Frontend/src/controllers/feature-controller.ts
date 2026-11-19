@@ -1,12 +1,15 @@
-import type { ReactiveController } from 'lit';
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import type { WorkspaceHost } from '../models/workspace-host';
 
 /** Keeps a feature's state across navigation and notifies the Lit host when it changes. */
-export abstract class FeatureController<TState extends object> implements ReactiveController {
+export abstract class FeatureController<
+  TState extends object,
+  THost extends ReactiveControllerHost = WorkspaceHost,
+> implements ReactiveController {
   readonly state: TState;
 
   constructor(
-    readonly workspace: WorkspaceHost,
+    readonly workspace: THost,
     initial: TState,
   ) {
     this.state = new Proxy(initial, {
