@@ -63,6 +63,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return PreviewSelectionsCoreAsync(batch.Policy, batch.Targets.Select(target => target.ItemKey).ToArray(), ct, batch);
     }
 
+    internal Task CommitNoticePreparationAsync(CleanupBatch draft, CleanupBatch prepared, CancellationToken ct) =>
+        ownership.CommitNoticePreparationAsync(draft, prepared, ct);
+
     private async Task<CleanupCandidate[]> PreviewSelectionsCoreAsync(CleanupPolicy policy, string[] keys, CancellationToken ct, CleanupBatch? currentPlan)
     {
         Validate(policy);

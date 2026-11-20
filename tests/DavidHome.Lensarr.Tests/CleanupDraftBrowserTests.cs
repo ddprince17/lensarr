@@ -22,6 +22,10 @@ public sealed class CleanupDraftBrowserTests
         await using var fixture = new PublicNoticeWebFixture();
         await fixture.StartAsync();
         await CleanupDraftFixture.SeedAsync(fixture.Data);
+        var settings = await fixture.Data.Store.ReadAsync<Models.AppSettings>("settings") ?? new();
+        settings.Smtp.Host = "smtp.invalid";
+        settings.RequireNotices = true;
+        await fixture.Data.Store.WriteAsync(settings);
         var stages = new ConcurrentBag<object>();
         using var listener = new ActivityListener
         {

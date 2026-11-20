@@ -123,6 +123,56 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
         return draft;
     }
 
+    /// <inheritdoc />
+    public async Task CommitNoticePreparationAsync(CleanupBatch draft, CleanupBatch prepared, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        using var wait = ReportingActivity.Source.StartActivity("cleanup.notices.writer-wait");
+        await using var transaction = connection.BeginTransaction();
+        wait?.Stop();
+        using var writer = ReportingActivity.Source.StartActivity("cleanup.notices.writer");
+        await using var prior = ReportingDb.Command(connection, transaction,
+            "SELECT json FROM documents WHERE type='CleanupBatch' AND id=$id AND NOT EXISTS " +
+            "(SELECT 1 FROM documents WHERE type='CleanupCancellation' AND id=$id AND json_extract(json,'$.revision')=$revision)",
+            ("$id", draft.Id), ("$revision", draft.Revision));
+        var before = await prior.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        if (draft.Status != BatchStatus.Draft || before != ModelJson.Change(draft).Json)
+        {
+            throw new ReportingException("The draft changed. Reopen the notice setup.", 409);
+        }
+        using var proof = ReportingActivity.Source.StartActivity("cleanup.notices.proof");
+        var current = await ReportingCleanupReview.ReadAsync(connection, transaction, draft,
+            (clock ?? TimeProvider.System).GetUtcNow(), ct).ConfigureAwait(false);
+        if (current.Length != draft.Targets.Count || current.Any(candidate => !candidate.Eligible) ||
+            (await CheckAsync(connection, transaction, current.Select(candidate => candidate.Metrics.Item).ToArray(), ct, draft).ConfigureAwait(false)).Length != 0)
+        {
+            throw new ReportingException("The draft changed or contains an ineligible title. Refresh candidates and create a new draft.", 409);
+        }
+        proof?.Stop();
+        var changes = new ReportingChanges();
+        var batchChange = ModelJson.Change(prepared);
+        changes.Add(batchChange, before);
+        await SqliteReportingStore.WriteDocumentAsync(connection, transaction, batchChange, ct).ConfigureAwait(false);
+        var actions = prepared.Status == BatchStatus.Waiting ? new[] { "batch.notices.prepared", "batch.wait.started" } : ["batch.notices.prepared"];
+        foreach (var action in actions)
+        {
+            var audit = ModelJson.Change(new AuditEntry
+            {
+                At = (clock ?? TimeProvider.System).GetUtcNow(),
+                Actor = prepared.NoticesStartedBy ?? throw new InvalidOperationException("Notice preparation requires an actor."),
+                Action = action,
+                Detail = draft.Id
+            });
+            changes.Add(audit, null);
+            await SqliteReportingStore.WriteDocumentAsync(connection, transaction, audit, ct, insertOnly: true).ConfigureAwait(false);
+        }
+        using var projection = ReportingActivity.Source.StartActivity("cleanup.notices.projection");
+        await new ReportingProjection(connection, transaction).ApplyAsync(changes, ct).ConfigureAwait(false);
+        projection?.Stop();
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+    }
+
     private static CleanupTarget Capture(CleanupCandidate candidate)
     {
         var scope = candidate.Metrics.Item;

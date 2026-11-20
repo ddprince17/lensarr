@@ -62,7 +62,17 @@ internal static class CleanupOwnershipSchema
         SELECT 1,1,'',high,high='' FROM (SELECT coalesce((
           SELECT id FROM documents WHERE type='CleanupBatch' ORDER BY id DESC LIMIT 1),'') high);
         """ + "CREATE TRIGGER IF NOT EXISTS cleanup_plan_insert AFTER INSERT ON documents WHEN NEW.type='CleanupBatch' BEGIN " + Refresh("NEW.id") + " END;" +
-        "CREATE TRIGGER IF NOT EXISTS cleanup_plan_update AFTER UPDATE ON documents WHEN NEW.type='CleanupBatch' AND NEW.json IS NOT OLD.json BEGIN " + Refresh("NEW.id") + " END;" + """
+        """
+        DROP TRIGGER IF EXISTS cleanup_plan_update;
+        CREATE TRIGGER cleanup_plan_update AFTER UPDATE ON documents WHEN NEW.type='CleanupBatch' AND NEW.json IS NOT OLD.json
+          AND NOT (json_extract(OLD.json,'$.status') IS 'draft'
+            AND coalesce(json_extract(NEW.json,'$.status'),'') IN ('notices','waiting')
+            AND json_extract(OLD.json,'$.revision') IS json_extract(NEW.json,'$.revision')
+            AND json_extract(OLD.json,'$.name') IS json_extract(NEW.json,'$.name')
+            AND json_extract(OLD.json,'$.cancellationRequestedAt') IS json_extract(NEW.json,'$.cancellationRequestedAt')
+            AND json_extract(OLD.json,'$.targets') IS json_extract(NEW.json,'$.targets'))
+        BEGIN
+        """ + " " + Refresh("NEW.id") + " END;" + """
         CREATE TRIGGER IF NOT EXISTS cleanup_plan_delete AFTER DELETE ON documents WHEN OLD.type='CleanupBatch'
         BEGIN DELETE FROM cleanup_plan_scopes WHERE batch=OLD.id; DELETE FROM cleanup_plan_resources WHERE batch=OLD.id; END;
         CREATE TRIGGER IF NOT EXISTS cleanup_plan_cancel_insert AFTER INSERT ON documents WHEN NEW.type='CleanupCancellation'

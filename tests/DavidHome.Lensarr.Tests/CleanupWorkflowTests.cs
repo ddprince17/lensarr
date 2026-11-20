@@ -45,6 +45,38 @@ public sealed class CleanupWorkflowTests
     }
 
     [TestMethod]
+    public async Task PreparationRejectsStaleRevisionAndRollsBackOnAuditFailure()
+    {
+        await using var fixture = new TestFixture();
+        var draft = await DraftAsync(fixture);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() =>
+            fixture.Workflow.StartNoticesAsync(draft.Id, "admin", default, expectedRevision: draft.Revision + 1));
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + fixture.DatabasePath);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER fail_preparation_audit BEFORE INSERT ON documents
+            WHEN NEW.type='AuditEntry' AND json_extract(NEW.json,'$.action')='batch.notices.prepared'
+            BEGIN SELECT RAISE(ABORT,'simulated audit failure'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+        await Assert.ThrowsExceptionAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+            fixture.Workflow.StartNoticesAsync(draft.Id, "admin", default, expectedRevision: draft.Revision));
+        var unchanged = await fixture.Cleanup.RequiredAsync(draft.Id, default);
+        Assert.AreEqual(BatchStatus.Draft, unchanged.Status);
+        Assert.IsNull(unchanged.NoticesStartedAt);
+        Assert.IsNull(unchanged.DeleteAfter);
+        command.CommandText = "DROP TRIGGER fail_preparation_audit";
+        await command.ExecuteNonQueryAsync();
+        await fixture.Workflow.StartNoticesAsync(draft.Id, "admin", default, expectedRevision: draft.Revision);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() =>
+            fixture.Workflow.StartNoticesAsync(draft.Id, "admin", default, expectedRevision: draft.Revision));
+        var audits = await fixture.Store.ReadAllAsync<AuditEntry>();
+        Assert.AreEqual(1, audits.Count(entry => entry.Action == "batch.notices.prepared" && entry.Detail == draft.Id));
+        Assert.AreEqual(0, fixture.Sender.Calls);
+    }
+
+    [TestMethod]
     public async Task NoticePreparationCannotAuthorizeDeletionAndDeadlineStartsAtCompletion()
     {
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);

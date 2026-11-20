@@ -106,7 +106,7 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     [HttpPost("batches/{id}/prepare-notices")]
     public async Task<IActionResult> PrepareNoticesAsync(string id, [FromBody] NoticePlanInput input, CancellationToken ct)
     {
-        return Ok(await workflow.StartNoticesAsync(id, Actor, ct, input.NoticeDays, input.ReadyEmail, input.RequireNotices, input.NotifyByEmail));
+        return Ok(await workflow.StartNoticesAsync(id, Actor, ct, input.NoticeDays, input.ReadyEmail, input.RequireNotices, input.NotifyByEmail, input.ExpectedRevision));
     }
 
     /// <summary>Confirms externally delivered notices and starts the captured waiting period.</summary>

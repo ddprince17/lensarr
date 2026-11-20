@@ -548,6 +548,7 @@ export class CleanupController extends FeatureController<CleanupState> {
 
   async startNotices() {
     await api(`/cleanup/batches/${this.state.actionBatch!.id}/prepare-notices`, 'POST', {
+      expectedRevision: this.state.actionBatch!.revision,
       noticeDays: this.state.noticeDays,
       requireNotices: this.state.summary?.requireNotices ?? true,
       readyEmail: this.state.notifyByEmail ? this.state.readyEmail : '',

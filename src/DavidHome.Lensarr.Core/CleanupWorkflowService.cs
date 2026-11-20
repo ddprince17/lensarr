@@ -10,13 +10,20 @@ public sealed class CleanupWorkflowService(IReportingStore store, CleanupService
 {
     /// <summary>Enters the notice stage without authorizing deletion or unmonitoring.</summary>
     public async Task<CleanupBatch> StartNoticesAsync(string id, string actor, CancellationToken ct,
-        int? noticeDays = null, string? readyEmail = null, bool? expectedRequireNotices = null, bool notifyByEmail = false)
+        int? noticeDays = null, string? readyEmail = null, bool? expectedRequireNotices = null, bool notifyByEmail = false, int? expectedRevision = null)
     {
-        using var lease = await gate.EnterAsync(ct).ConfigureAwait(false);
+        using var preparation = ReportingActivity.Source.StartActivity("cleanup.notices.prepare");
+        using var gateWait = ReportingActivity.Source.StartActivity("cleanup.notices.gate");
+        using var lease = await gate.EnterAccountChangeAsync(ct).ConfigureAwait(false);
+        gateWait?.Stop();
         var batch = await cleanup.RequiredAsync(id, ct).ConfigureAwait(false);
         if (batch.Status != BatchStatus.Draft)
         {
             throw new ReportingException("Prepare notices from a draft plan.", 409);
+        }
+        if (expectedRevision.HasValue && expectedRevision != batch.Revision)
+        {
+            throw new ReportingException("The draft revision changed. Reopen the notice setup.", 409);
         }
         var days = noticeDays ?? batch.NoticeDays;
         var email = notifyByEmail ? readyEmail?.Trim() ?? "" : "";
@@ -37,31 +44,30 @@ public sealed class CleanupWorkflowService(IReportingStore store, CleanupService
         {
             throw new ReportingException("Configure email in Settings before requesting a readiness email. The in-app ready queue is always available.");
         }
-        var preview = await cleanup.PreviewCurrentPlanAsync(batch, ct).ConfigureAwait(false);
-        if (batch.Targets.Any(target => !preview.Any(candidate => candidate.Eligible &&
-            candidate.Metrics.Item.Key == target.ItemKey && candidate.Metrics.Item.Fingerprint == target.Fingerprint)))
-        {
-            throw new ReportingException("The draft changed or contains an ineligible title. Refresh candidates and create a new draft.", 409);
-        }
         using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
         {
             await cleanup.ThrowIfCancelledAsync(batch, ct).ConfigureAwait(false);
-            batch.Status = BatchStatus.Notices;
+            var draft = batch;
+            batch = draft with { Status = BatchStatus.Notices };
             batch.NoticeDays = days;
             batch.ReadyEmail = email;
             batch.NotifyByEmail = notifyByEmail;
             batch.RequireNotices = settings.RequireNotices;
             batch.NoticesStartedAt = clock.GetUtcNow();
             batch.NoticesStartedBy = actor;
+            using var recipients = ReportingActivity.Source.StartActivity("cleanup.notices.recipients");
             batch.NoticeRecipientIds = [.. (await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false)).People.Values
                 .Where(person => !person.IsSystemIdentity && person.MergedIntoId is null && person.ReportEnabled && LibraryAccessRules.Available(person, clock.GetUtcNow())).Select(person => person.Id)];
-            await store.WriteAsync(batch, ct).ConfigureAwait(false);
+            recipients?.Stop();
+            if (!batch.RequireNotices)
+            {
+                await NoticeRecipientSafety.EnsureAsync(store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
+                batch.NoticesCompletedAt = clock.GetUtcNow();
+                batch.DeleteAfter = batch.NoticesCompletedAt.Value.AddDays(days);
+                batch.Status = BatchStatus.Waiting;
+            }
+            await cleanup.CommitNoticePreparationAsync(draft, batch, ct).ConfigureAwait(false);
         }
-        if (!batch.RequireNotices)
-        {
-            await CompleteNoticesUnlockedAsync(batch, actor, ct).ConfigureAwait(false);
-        }
-        await cleanup.AuditAsync(actor, "batch.notices.prepared", id, ct).ConfigureAwait(false);
         return batch;
     }
 
