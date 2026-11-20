@@ -153,7 +153,15 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
     {
         ValidateLease(job.Owner, now, leaseUntil);
         await using var connection = await OpenAsync(false, ct).ConfigureAwait(false);
-        await using var command = ReportingDb.Command(connection, null, """
+        await using var transaction = connection.BeginTransaction();
+        // Lock acquisition can wait: never renew against a timestamp captured before that wait.
+        var current = _clock.GetUtcNow();
+        now = current > now ? current : now;
+        if (leaseUntil <= now)
+        {
+            return false;
+        }
+        await using var command = ReportingDb.Command(connection, transaction, """
             UPDATE cleanup_review_jobs SET lease_until=$until WHERE batch=$batch AND revision=$revision AND generation=$generation
               AND status='running' AND owner=$owner AND lease_until>$now
               AND EXISTS(SELECT 1 FROM documents WHERE type='CleanupBatch' AND id=$batch
@@ -163,7 +171,10 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
               AND NOT EXISTS(SELECT 1 FROM documents WHERE type='CleanupCancellation' AND id=$batch AND json_extract(json,'$.revision')=$revision)
             """, ("$until", ReportingDb.Date(leaseUntil)), ("$batch", job.BatchId), ("$revision", job.Revision),
             ("$generation", job.Generation), ("$owner", job.Owner), ("$now", ReportingDb.Date(now)), ("$deadline", job.DeadlineStamp));
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        var renewed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+        return renewed;
     }
 
     /// <inheritdoc />
