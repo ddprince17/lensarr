@@ -13,6 +13,20 @@ public record CleanupPlanSummary : CleanupBatch
     public bool HasUncertainTargets { get; init; }
     /// <summary>Whether a frozen target failed.</summary>
     public bool HasFailedTargets { get; init; }
+    /// <summary>Number of titles with at least one confirmed file-deletion outcome.</summary>
+    public int DeletedTargetCount { get; init; }
+    /// <summary>Number of titles with at least one confirmed media or monitoring change.</summary>
+    public int ChangedTargetCount { get; init; }
+    /// <summary>Number of targets whose reviewed operations all completed.</summary>
+    public int CompletedTargetCount { get; init; }
+    /// <summary>Number of skipped frozen targets.</summary>
+    public int SkippedTargetCount { get; init; }
+    /// <summary>Number of failed frozen targets.</summary>
+    public int FailedTargetCount { get; init; }
+    /// <summary>Number of targets requiring independent outcome verification.</summary>
+    public int UncertainTargetCount { get; init; }
+    /// <summary>Number of provider-confirmed monitoring changes across all frozen records.</summary>
+    public int MonitoringSucceededCount { get; init; }
     /// <summary>Persisted record version binding expanded pages to their displayed header.</summary>
     public string RecordsVersion { get; init; } = "";
 }

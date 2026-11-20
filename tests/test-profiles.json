@@ -149,6 +149,9 @@
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.ChangedSelectionRejectsEveryTargetWithoutPartialDraft",
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndependentDraftWritersHaveOneWinnerAndAuditFailureRollsBack",
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndexedDraftDoesNotWaitForGlobalGateOrReadWholesaleHistory",
+    "DavidHome.Lensarr.Tests.CleanupExecutionOutcomeTests.MutationHttpFailureRetainsUncertaintyAndConfirmedMonitoringChange",
+    "DavidHome.Lensarr.Tests.CleanupExecutionOutcomeTests.PreflightHttp400RecordsActualProviderWithoutClaimingAnyMutation",
+    "DavidHome.Lensarr.Tests.CleanupExecutionOutcomeTests.SummaryReadsLegacySuccessPartialAndUnknownOutcomesWithoutRewritingRecords",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.AHealthyMediaServerCanQualifyWithoutTautulliOrConfirmedCoverage",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.AShortConfirmedWindowAddsAReviewNoteInsteadOfBlockingOlderRecordedActivity",
     "DavidHome.Lensarr.Tests.CleanupHistoryTests.HealthyTautulliHistoryStillSuppliesCoverageAndRecentPlayback",
@@ -821,6 +824,7 @@
   "browser": [
     "DavidHome.Lensarr.Tests.CleanupDraftBrowserTests.RepresentativeDraftClickReportsActualApiAndUsableRendering",
     "DavidHome.Lensarr.Tests.CleanupEligibilityBrowserTests.KnownIneligibleRowsAreHiddenOrDisabledBeforeSelection",
+    "DavidHome.Lensarr.Tests.CleanupExecutionOutcomeBrowserTests.HistoryShowsZeroPartialAndUncertainOutcomesOnDesktopAndMobile",
     "DavidHome.Lensarr.Tests.CleanupPlanOwnershipBrowserTests.OwnedCandidateShowsCurrentPlansAndCannotBeSelectedAcrossDesktopAndMobile",
     "DavidHome.Lensarr.Tests.CleanupPlanRecordBrowserTests.FrozenPlanRecordsSearchPageAndSwitchAcrossDesktopAndMobile",
     "DavidHome.Lensarr.Tests.CleanupReviewHttpTests.BackgroundReviewModalKeepsScopeVisibleAndUsesGenerationBoundPages",

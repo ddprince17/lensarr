@@ -1,3 +1,4 @@
+import { cleanupFailureDetail } from '../utils/cleanup-outcome';
 import './listing-search';
 import './listing-pagination';
 import { html, nothing, type PropertyValues } from 'lit';
@@ -69,6 +70,7 @@ export class CleanupPlanTargets extends ControllerView<CleanupController> {
       <p>
         ${target.result || (batch.status === 'cancelled' && target.status === 'pending' ? 'Not started; this plan is cancelled.' : target.reason)}
       </p>
+      ${cleanupFailureDetail(target) ? html`<p class="cleanup-guidance">${cleanupFailureDetail(target)}</p>` : nothing}
       ${
         (target.episodeLabels ?? []).length
           ? html`<details>

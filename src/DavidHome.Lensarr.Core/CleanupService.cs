@@ -346,7 +346,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                     }
                     target.Status = target.Actions.Any(action => action.Status == "uncertain") ? TargetStatus.Uncertain :
                         exception is ReportingException ? TargetStatus.Skipped : TargetStatus.Failed;
-                    target.Result = exception is ReportingException ? exception.Message :
+                    target.Result = target.ExecutionFailure is { } failure ? FailureResult(target, failure) : exception is ReportingException ? exception.Message :
                         "Execution stopped unexpectedly. Verify the recorded provider operations before planning this title again.";
                     await _store.WriteAsync(batch, CancellationToken.None).ConfigureAwait(false);
                     await AuditAsync(actor, "media." + target.Status.ToString().ToLowerInvariant(),
@@ -383,7 +383,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     {
         var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
         var title = CleanupScopes.Resolve(new CatalogSnapshot(snapshot.Connections, snapshot.Sources, snapshot.Titles, snapshot.Identities), target.ItemKey, batch.Policy.LibraryIds);
-        await RefreshDeletionEvidenceAsync(title, snapshot, ct).ConfigureAwait(false);
+        await RefreshDeletionEvidenceAsync(target, title, snapshot, ct).ConfigureAwait(false);
         if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
         {
             return;
@@ -405,7 +405,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("The configured deletion or monitoring operations changed after final review. Create a new reviewed plan.", 409);
         }
-        await VerifyInactiveAsync(title, snapshot, ct).ConfigureAwait(false);
+        await VerifyInactiveAsync(target, title, snapshot, ct).ConfigureAwait(false);
         await DeleteTitleAsync(batch, target, title, snapshot, actor, ct).ConfigureAwait(false);
     }
 
@@ -441,7 +441,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return actions;
     }
 
-    private async Task RefreshDeletionEvidenceAsync(CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
+    private async Task RefreshDeletionEvidenceAsync(CleanupTarget target, CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
     {
         if (_runtime.DemoMode)
         {
@@ -451,7 +451,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             var c = snapshot.Connections.First(x => x.Id == source.ConnectionId);
             var adapter = _sync.Adapter(c);
-            var verified = await ProviderOperations.ExecuteAsync(() => adapter.ReadForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
+            var verified = await ExecuteProviderAsync(target, c, "Inventory verification", () => adapter.ReadForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
             var originals = snapshot.Sources.ToDictionary(x => x.Id);
             foreach (var item in verified)
             {
@@ -464,12 +464,12 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                 (source.Kind == MediaKind.Movie ? x.Id == source.Id : x.SeriesExternalId == source.ExternalId) && !ids.Contains(x.Id));
             await _store.CommitAsync(verified.Select(ModelJson.Change)
                 .Concat(removed.Select(x => ModelJson.Change(x with { Available = false }))), ct).ConfigureAwait(false);
-            var usage = await ProviderOperations.ExecuteAsync(() => adapter.ReadUsageForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
+            var usage = await ExecuteProviderAsync(target, c, "Recent usage verification", () => adapter.ReadUsageForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
             await _store.CommitAsync(usage.Events.Select(ModelJson.Change).Concat(usage.Counters.Select(ModelJson.Change)), ct).ConfigureAwait(false);
         }
     }
 
-    private async Task VerifyInactiveAsync(CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
+    private async Task VerifyInactiveAsync(CleanupTarget target, CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
     {
         if (_runtime.DemoMode)
         {
@@ -478,13 +478,65 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         foreach (var c in snapshot.Connections.Where(x => title.Sources.Any(s => s.ConnectionId == x.Id)))
         {
             var adapter = _sync.Adapter(c);
-            var active = await ProviderOperations.ExecuteAsync(() => adapter.ActiveAsync(c, ct), ct).ConfigureAwait(false);
+            var active = await ExecuteProviderAsync(target, c, "Active playback verification", () => adapter.ActiveAsync(c, ct), ct).ConfigureAwait(false);
             var ids = title.Leaves.Concat(title.Sources).Concat(title.ParentSources).Where(x => x.ConnectionId == c.Id).Select(x => x.ExternalId).ToHashSet();
             if (active.Any(x => ids.Contains(x.ExternalItemId)))
             {
                 throw new ReportingException("An item in this title is currently playing.", 409);
             }
         }
+    }
+
+    private async Task<T> ExecuteProviderAsync<T>(CleanupTarget target, Connection connection, string phase, Func<Task<T>> operation, CancellationToken ct)
+    {
+        try
+        {
+            return await ProviderOperations.ExecuteAsync(operation, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (ProviderOperations.IsExpectedFailure(exception, ct))
+        {
+            int? status = null;
+            for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
+            {
+                if (cause is ProviderHttpException http)
+                {
+                    status = (int)http.ProviderStatusCode;
+                    break;
+                }
+                if (cause is HttpRequestException { StatusCode: { } code })
+                {
+                    status = (int)code;
+                    break;
+                }
+            }
+            target.ExecutionFailure = new()
+            {
+                Phase = phase,
+                Provider = connection.Kind,
+                ConnectionId = connection.Id,
+                ConnectionName = connection.Name,
+                HttpStatus = status
+            };
+            throw;
+        }
+    }
+
+    private Task ExecuteProviderAsync(CleanupTarget target, Connection connection, string phase, Func<Task> operation, CancellationToken ct) =>
+        ExecuteProviderAsync(target, connection, phase, async () =>
+        {
+            await operation().ConfigureAwait(false);
+            return true;
+        }, ct);
+
+    private static string FailureResult(CleanupTarget target, CleanupExecutionFailure failure)
+    {
+        var status = failure.HttpStatus is { } code ? $" (HTTP {code})" : "";
+        var next = target.Actions.Any(action => action.Status == "uncertain")
+            ? "The outcome is uncertain. Independently verify the recorded operations before creating another plan."
+            : target.Actions.Any(action => action.Status == "succeeded") || target.DeletedSourceItemIds.Length > 0
+                ? "Some provider changes were confirmed. Inspect individual outcomes before creating a fresh reviewed plan."
+                : "No media changes were confirmed. Check this connection's API compatibility, permissions and server logs before creating a fresh reviewed plan.";
+        return $"{failure.Phase} failed on {failure.Provider} ({failure.ConnectionName}){status}. {next}";
     }
 
     private async Task DeleteTitleAsync(CleanupBatch batch, CleanupTarget target, CatalogTitle title,
@@ -521,7 +573,7 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                         {
                             throw new ReportingException("This manager cannot apply exact episode monitoring.", 409);
                         }
-                        await ProviderOperations.ExecuteAsync(() => selective.UnmonitorEpisodesAsync(connection, parent, episodes, plan, ct), ct).ConfigureAwait(false);
+                        await ExecuteProviderAsync(target, connection, "Episode monitoring change", () => selective.UnmonitorEpisodesAsync(connection, parent, episodes, plan, ct), ct).ConfigureAwait(false);
                     }
                     else
                     {
@@ -529,12 +581,12 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
                         {
                             throw new ReportingException("A finite scope requires reviewed episode monitoring addresses.", 409);
                         }
-                        await ProviderOperations.ExecuteAsync(() => adapter.UnmonitorAsync(connection, source, ct), ct).ConfigureAwait(false);
+                        await ExecuteProviderAsync(target, connection, "Monitoring change", () => adapter.UnmonitorAsync(connection, source, ct), ct).ConfigureAwait(false);
                     }
                 }
                 else
                 {
-                    await ProviderOperations.ExecuteAsync(() => adapter.DeleteAsync(connection, source, ct), ct).ConfigureAwait(false);
+                    await ExecuteProviderAsync(target, connection, "File deletion", () => adapter.DeleteAsync(connection, source, ct), ct).ConfigureAwait(false);
                 }
             }
             action.Status = "succeeded";

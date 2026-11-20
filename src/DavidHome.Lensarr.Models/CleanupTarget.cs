@@ -37,6 +37,8 @@ public record CleanupTarget
     public TargetStatus Status { get; set; }
     /// <summary>The user-safe per-title deletion outcome or reason the title was skipped.</summary>
     public string? Result { get; set; }
+    /// <summary>Safe actual call context, absent when historical records did not capture it.</summary>
+    public CleanupExecutionFailure? ExecutionFailure { get; set; }
     /// <summary>The time the irreversible deletion attempt was persisted before the provider call.</summary>
     public DateTimeOffset? AttemptedAt { get; set; }
     /// <summary>Source owners that successfully accepted permanent media deletion.</summary>

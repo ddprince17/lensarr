@@ -11,6 +11,13 @@ export interface Batch {
   hasAttemptedActions?: boolean;
   hasUncertainTargets?: boolean;
   hasFailedTargets?: boolean;
+  deletedTargetCount?: number;
+  changedTargetCount?: number;
+  completedTargetCount?: number;
+  skippedTargetCount?: number;
+  failedTargetCount?: number;
+  uncertainTargetCount?: number;
+  monitoringSucceededCount?: number;
   recordsVersion?: string;
   status: string;
   createdAt: string;

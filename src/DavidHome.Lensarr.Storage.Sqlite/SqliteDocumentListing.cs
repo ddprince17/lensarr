@@ -63,6 +63,13 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
                   '$.hasAttemptedActions',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t,json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.attemptedAt') IS NOT NULL) THEN 'true' ELSE 'false' END),
                   '$.hasUncertainTargets',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain') THEN 'true' ELSE 'false' END),
                   '$.hasFailedTargets',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='failed') THEN 'true' ELSE 'false' END),
+                  '$.deletedTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='deleted' OR coalesce(json_array_length(t.value,'$.deletedSourceItemIds'),0)>0 OR EXISTS(SELECT 1 FROM json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.kind')='delete' AND json_extract(a.value,'$.status')='succeeded')),
+                  '$.changedTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='deleted' OR coalesce(json_array_length(t.value,'$.deletedSourceItemIds'),0)>0 OR EXISTS(SELECT 1 FROM json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.status')='succeeded')),
+                  '$.completedTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='deleted'),
+                  '$.skippedTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='skipped'),
+                  '$.failedTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='failed'),
+                  '$.uncertainTargetCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain' OR EXISTS(SELECT 1 FROM json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.status')='uncertain') OR (json_extract(t.value,'$.attemptedAt') IS NOT NULL AND coalesce(json_array_length(t.value,'$.actions'),0)=0 AND json_extract(t.value,'$.status')<>'deleted')),
+                  '$.monitoringSucceededCount',(SELECT count(*) FROM json_each(listed.json,'$.targets') t,json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.kind')='unmonitor' AND json_extract(a.value,'$.status')='succeeded'),
                   '$.recordsVersion',(SELECT updated_at FROM documents d WHERE d.type='CleanupBatch' AND d.id=listed.id))
                 """;
         }
