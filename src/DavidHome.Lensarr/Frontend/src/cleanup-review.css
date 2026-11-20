@@ -206,7 +206,7 @@
 }
 .cleanup-review-confirmation {
   display: grid;
-  grid-template-columns: minmax(180px, 0.9fr) minmax(0, 1.4fr);
+  grid-template-columns: minmax(180px, 1fr) max-content;
   align-items: end;
   gap: 12px;
   padding-top: 12px;
@@ -225,13 +225,29 @@
   width: 100%;
 }
 .cleanup-review-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: end;
   gap: 7px;
+}
+.cleanup-review-label {
+  display: inline-grid;
+  place-items: center;
+}
+.cleanup-review-label > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.cleanup-review-label-sizer {
+  visibility: hidden;
 }
 .cleanup-review-actions .button {
   min-height: 38px;
+}
+@media (max-width: 900px) {
+  .cleanup-review-confirmation {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @media (max-width: 640px) {
   .modal-cleanup-review {
@@ -262,10 +278,13 @@
     padding-top: 8px;
   }
   .cleanup-review-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     justify-content: stretch;
   }
+  .cleanup-review-actions .danger {
+    grid-column: 1 / -1;
+  }
   .cleanup-review-actions .button {
-    flex: 1 1 30%;
     justify-content: center;
     min-width: 0;
     padding-inline: 8px;
@@ -297,8 +316,5 @@
   .cleanup-review-pager {
     align-items: flex-start;
     flex-direction: column;
-  }
-  .cleanup-review-actions .button {
-    flex-basis: 100%;
   }
 }

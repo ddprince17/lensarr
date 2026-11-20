@@ -152,6 +152,127 @@ const path = require("node:path");
         exact: true,
       }),
     ).toBeEnabled();
+    const footerSamples = [];
+    const captureFooter = async (stateName, disabled) => {
+      for (const viewport of [
+        { width: 1440, height: 1000 },
+        { width: 390, height: 844 },
+        { width: 320, height: 720 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page.mouse.move(0, 0);
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+        const sample = await dialog.evaluate((element) => {
+          const buttons = [
+            ...element.querySelectorAll(".cleanup-review-actions button"),
+          ].map((button) => {
+            const box = button.getBoundingClientRect();
+            const style = getComputedStyle(button);
+            const label =
+              button.querySelector(
+                ".cleanup-review-label > span:not([aria-hidden])",
+              ) ?? button;
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const text = range.getBoundingClientRect();
+            return {
+              textFits:
+                text.left >= box.left - 0.5 && text.right <= box.right + 0.5,
+              x: box.x,
+              y: box.y,
+              width: box.width,
+              height: box.height,
+              disabled: button.disabled,
+              busy: button.getAttribute("aria-busy"),
+              style: [
+                style.fontSize,
+                style.fontWeight,
+                style.lineHeight,
+                style.padding,
+                style.borderWidth,
+                style.borderRadius,
+                style.display,
+                style.color,
+                style.backgroundColor,
+                style.borderColor,
+              ],
+            };
+          });
+          const badge = element
+            .querySelector(".cleanup-review-overview-heading > .tag")
+            .getBoundingClientRect();
+          return {
+            buttons,
+            badgeWidth: badge.width,
+            overflow:
+              element.scrollWidth > element.clientWidth ||
+              document.documentElement.scrollWidth > innerWidth,
+          };
+        });
+        expect(sample.buttons.map((button) => button.disabled)).toEqual(
+          disabled,
+        );
+        expect(sample.buttons[1].busy).toBe(String(disabled[1]));
+        expect(sample.overflow).toBe(false);
+        for (let index = 0; index < sample.buttons.length; index++) {
+          const button = sample.buttons[index];
+          expect(button.textFits).toBe(true);
+          expect(button.width).toBeGreaterThan(0);
+          expect(button.height).toBeGreaterThanOrEqual(38);
+          expect(button.x).toBeGreaterThanOrEqual(0);
+          expect(button.x + button.width).toBeLessThanOrEqual(viewport.width);
+          expect(button.y + button.height).toBeLessThanOrEqual(viewport.height);
+          for (const other of sample.buttons.slice(index + 1)) {
+            expect(
+              button.x + button.width <= other.x + 0.5 ||
+                other.x + other.width <= button.x + 0.5 ||
+                button.y + button.height <= other.y + 0.5 ||
+                other.y + other.height <= button.y + 0.5,
+            ).toBe(true);
+          }
+        }
+        const reference = footerSamples.find(
+          (item) => item.width === viewport.width,
+        );
+        let maxMovement = 0;
+        if (reference) {
+          for (let index = 0; index < sample.buttons.length; index++) {
+            const button = sample.buttons[index];
+            const before = reference.buttons[index];
+            maxMovement = Math.max(
+              maxMovement,
+              ...["x", "y", "width", "height"].map((key) =>
+                Math.abs(button[key] - before[key]),
+              ),
+            );
+            expect(button.style).toEqual(before.style);
+          }
+          maxMovement = Math.max(
+            maxMovement,
+            Math.abs(sample.badgeWidth - reference.badgeWidth),
+          );
+          expect(maxMovement).toBeLessThanOrEqual(0.5);
+        }
+        if (stateName.endsWith("-render")) {
+          await expect(
+            dialog.getByRole("button", { name: "Back to plan", exact: true }),
+          ).toBeFocused();
+        }
+        footerSamples.push({
+          state: stateName,
+          width: viewport.width,
+          ...sample,
+          maxMovement,
+        });
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    };
+    await captureFooter("current", [false, false, false]);
     const reviewRoute = "**/api/v1/cleanup/batches/ready/review";
     let failNextRefresh = true;
     let holdNextRefresh = true;
@@ -191,6 +312,7 @@ const path = require("node:path");
         exact: true,
       }),
     ).toBeDisabled();
+    await captureFooter("stale", [false, false, true]);
     const retry = dialog.locator(".cleanup-review-actions button").nth(1);
     await retry.click();
     await expect(retry).toBeDisabled();
@@ -198,6 +320,40 @@ const path = require("node:path");
       element.dispatchEvent(new MouseEvent("click", { bubbles: true })),
     );
     await expect.poll(() => releaseHeldRefresh !== undefined).toBe(true);
+    await captureFooter("held-refresh", [false, true, true]);
+    const heldStatus = await dialog
+      .locator("cleanup-execution-review")
+      .evaluate((element) => ({ ...element.controller.state.reviewStatus }));
+    await dialog
+      .getByRole("button", { name: "Back to plan", exact: true })
+      .focus();
+    // Render-only status/count probes reuse the held request; no worker or provider is invoked.
+    for (const status of ["queued", "running", "current"]) {
+      await dialog
+        .locator("cleanup-execution-review")
+        .evaluate((element, value) => {
+          element.controller.state.reviewLoading = false;
+          element.controller.state.reviewStatus = {
+            ...element.controller.state.reviewStatus,
+            status: value,
+            stale: false,
+            canConfirm: value === "current",
+            eligibleCount: value === "current" ? 441 : 0,
+            totalCount: 441,
+          };
+        }, status);
+      await captureFooter(status + "-render", [
+        false,
+        status !== "current",
+        true,
+      ]);
+    }
+    await dialog
+      .locator("cleanup-execution-review")
+      .evaluate((element, status) => {
+        element.controller.state.reviewStatus = status;
+        element.controller.state.reviewLoading = true;
+      }, heldStatus);
     releaseHeldRefresh();
     await expect(
       dialog.getByText("Stale review", { exact: true }),
@@ -298,6 +454,7 @@ const path = require("node:path");
     console.log(
       JSON.stringify({
         viewports: [1440, 390, 320],
+        footerSamples,
         rowsPerPage: 25,
         staleRowsRetained: 25,
         reviewRequests: reviewRequests.length,
