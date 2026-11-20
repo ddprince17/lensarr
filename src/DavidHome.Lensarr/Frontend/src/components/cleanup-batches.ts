@@ -6,6 +6,7 @@ import { ControllerView } from './controller-view';
 import type { CleanupController } from '../controllers/cleanup-controller';
 import type { Batch } from '../models/batch';
 import { listingEmpty } from '../templates/listing-empty';
+import { cleanupOutcome } from '../utils/cleanup-outcome';
 import { cleanupTime } from '../utils/cleanup-time';
 import { size, titleCase } from '../utils/formatting';
 
@@ -83,7 +84,9 @@ export class CleanupBatches extends ControllerView<CleanupController> {
         ? 'Stopping remaining work'
         : batch.status === 'ready'
           ? 'Ready for review'
-          : titleCase(batch.status);
+          : batch.status === 'completed'
+            ? cleanupOutcome(batch).label
+            : titleCase(batch.status);
     return html`<article class="card cleanup-plan" aria-labelledby=${`plan-${batch.id}`}>
       <div class="cleanup-plan-header">
         <div>
@@ -97,6 +100,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
         <span class="tag ${batch.status === 'ready' ? 'green' : 'amber'}">${label}</span>
       </div>
       ${!this.history ? this.stages(batch) : nothing}
+      ${this.history ? html`<p class="cleanup-plan-meta">${cleanupOutcome(batch).summary}</p>` : nothing}
       <div class="cleanup-plan-next">${this.guidance(batch)}</div>
       ${batch.workflowMessage && batch.status !== 'cancelled' ? html`<p class="cleanup-guidance">${batch.workflowMessage}</p>` : nothing}
       ${
@@ -262,11 +266,9 @@ export class CleanupBatches extends ControllerView<CleanupController> {
             ${cleanupTime(batch.cancellationRequestedAt)}${batch.cancelledBy ? ` by ${batch.cancelledBy}` : ''}.
           </p>`;
       default:
-        return html`<strong
-            >${(batch.hasUncertainTargets !== undefined ? batch.hasUncertainTargets || batch.hasFailedTargets : batch.targets.some((target) => ['uncertain', 'failed'].includes(target.status))) ? 'Completed with outcomes to review.' : 'Cleanup run finished.'}</strong
-          >
+        return html`<strong>${cleanupOutcome(batch).heading}</strong>
           <p>
-            Review each title’s file and monitoring outcomes. An uncertain operation requires
+            Review each title’s recorded file and monitoring outcomes. Unverified operations require
             independent verification before any new plan.
           </p>`;
     }

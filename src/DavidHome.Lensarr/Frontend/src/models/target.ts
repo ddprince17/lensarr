@@ -9,5 +9,14 @@ export interface Target {
   reason: string;
   status: string;
   result: string | null;
+  attemptedAt?: string | null;
+  deletedSourceItemIds?: string[];
+  executionFailure?: {
+    phase: string;
+    provider: string;
+    connectionId: string;
+    connectionName: string;
+    httpStatus: number | null;
+  } | null;
   actions: CleanupAction[];
 }
