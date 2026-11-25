@@ -338,12 +338,21 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
         var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Movie ? "movies" : "tvshows");
-        using var root = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path", ct).ConfigureAwait(false);
-        if (root.RootElement.GuidText("Id") != item.ExternalId || root.RootElement.Text("Type") != item.Kind.ToString())
+        // The single-item user-library endpoint requires a user identity even for an authenticated API key.
+        // Collection IDs retrieve exact metadata without inventing a user; membership is verified independently below.
+        using var response = await Http.GetAsync(c, "Items?ids=" + E(item.ExternalId) +
+            "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false&enableImages=false", ct).ConfigureAwait(false);
+        var rows = response.RootElement.Get("Items");
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1)
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
-        var items = new List<SourceItem> { ParseItem(c, library, root.RootElement) };
+        var root = rows[0];
+        if (root.GuidText("Id") != item.ExternalId || root.Text("Type") != item.Kind.ToString())
+        {
+            throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
+        }
+        var items = new List<SourceItem> { ParseItem(c, library, root) };
         if (item.Kind == MediaKind.Series)
         {
             await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, [MediaKind.Episode], ct).ConfigureAwait(false))
@@ -355,11 +364,11 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
                 items.Add(ParseItem(c, library, row));
             }
         }
-        await VerifyLibraryAsync(c, item, [.. items], ct).ConfigureAwait(false);
+        await VerifyLibraryAsync(c, item, [.. items], root, ct).ConfigureAwait(false);
         return [.. items];
     }
 
-    private async Task VerifyLibraryAsync(Connection connection, SourceItem captured, SourceItem[] inventory, CancellationToken ct)
+    private async Task VerifyLibraryAsync(Connection connection, SourceItem captured, SourceItem[] inventory, JsonElement metadata, CancellationToken ct)
     {
         var folders = await Http.GetAsync<JellyfinVirtualFolder?[]>(connection, "Library/VirtualFolders", ct).ConfigureAwait(false);
         var matches = folders.Where(folder => folder is not null &&
@@ -367,6 +376,24 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         if (matches.Length != 1 || connection.LibraryIds.Length > 0 && !connection.LibraryIds.Contains(captured.LibraryId))
         {
             throw new ReportingException("The exact Jellyfin library is missing, ambiguous or no longer allowed. Resync and review this plan.", 409);
+        }
+        // A positive search result is a subset of the same authoritative recursive library query.
+        // Never combine IDs with ParentId: Jellyfin can bypass folder expansion for ID queries.
+        // A missing/renamed/unsearchable movie falls back to the complete query below, never to stale IDs.
+        var name = metadata.Text("Name");
+        if (captured.Kind == MediaKind.Movie && inventory.Length == 1 && !string.IsNullOrWhiteSpace(name))
+        {
+            await foreach (var row in _items.ReadAsync(connection, captured.LibraryId, null, [MediaKind.Movie], ct, searchTerm: name).ConfigureAwait(false))
+            {
+                if (row.GuidText("Id") == captured.ExternalId)
+                {
+                    if (row.Text("Type") != "Movie")
+                    {
+                        throw new ReportingException("Fresh Jellyfin library membership returned a changed item type. Resync and review the original item.", 409);
+                    }
+                    return;
+                }
+            }
         }
         foreach (var group in inventory.GroupBy(source => source.Kind))
         {
