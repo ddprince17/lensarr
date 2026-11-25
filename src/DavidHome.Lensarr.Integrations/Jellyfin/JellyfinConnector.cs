@@ -338,12 +338,21 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
         var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Movie ? "movies" : "tvshows");
-        using var root = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path", ct).ConfigureAwait(false);
-        if (root.RootElement.GuidText("Id") != item.ExternalId || root.RootElement.Text("Type") != item.Kind.ToString())
+        // The single-item user-library endpoint requires a user identity even for an authenticated API key.
+        // Collection IDs retrieve exact metadata without inventing a user; membership is verified independently below.
+        using var response = await Http.GetAsync(c, "Items?ids=" + E(item.ExternalId) +
+            "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false&enableImages=false", ct).ConfigureAwait(false);
+        var rows = response.RootElement.Get("Items");
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1)
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
-        var items = new List<SourceItem> { ParseItem(c, library, root.RootElement) };
+        var root = rows[0];
+        if (root.GuidText("Id") != item.ExternalId || root.Text("Type") != item.Kind.ToString())
+        {
+            throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
+        }
+        var items = new List<SourceItem> { ParseItem(c, library, root) };
         if (item.Kind == MediaKind.Series)
         {
             await foreach (var row in _items.ReadAsync(c, item.ExternalId, null, [MediaKind.Episode], ct).ConfigureAwait(false))

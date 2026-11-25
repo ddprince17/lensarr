@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using DavidHome.Lensarr.Integrations;
 using DavidHome.Lensarr.Integrations.Jellyfin;
 using DavidHome.Lensarr.Models;
@@ -107,6 +108,14 @@ internal sealed class JellyfinImportFixture : IDisposable
                 };
                 break;
             case "Items":
+                if (query.TryGetValue("ids", out var exactIds))
+                {
+                    var requested = exactIds.ToString().Split(',').ToHashSet(StringComparer.Ordinal);
+                    var exact = Enumerable.Range(0, Movies + Series + Episodes).Select(index => Item(index, ""))
+                        .Where(item => requested.Contains(JsonSerializer.SerializeToElement(item).GetProperty("Id").GetString()!)).ToArray();
+                    body = new { Items = exact, TotalRecordCount = exact.Length };
+                    break;
+                }
                 var userId = query.GetValueOrDefault("userId").ToString();
                 var parent = query["parentId"].ToString();
                 var include = query["includeItemTypes"].ToString().Split(',');
