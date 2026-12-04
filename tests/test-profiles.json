@@ -146,6 +146,8 @@
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.ActiveRootProtectionAlsoHidesUnnumberedChildrenWithoutChangingTheirPolicyState",
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.KnownProtectionsAndKeepsAreFilteredBeforePagingAndCountsWhileReasonsRemainVisible",
     "DavidHome.Lensarr.Tests.CleanupDiscoveryEligibilityTests.ScopedProtectionDoesNotDisableSiblingsAndRefreshesWhenRuleOrCatalogChanges",
+    "DavidHome.Lensarr.Tests.CleanupDraftContentionTests.CanonicalImportWriterReturnsRetryableDraftFailureWithoutClaimsOrAuditAndExplicitRetryRevalidates",
+    "DavidHome.Lensarr.Tests.CleanupDraftContentionTests.TwoTitleDraftHttpReportsColdAndRepeatCommitAndFollowUpSeparately",
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.ChangedSelectionRejectsEveryTargetWithoutPartialDraft",
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndependentDraftWritersHaveOneWinnerAndAuditFailureRollsBack",
     "DavidHome.Lensarr.Tests.CleanupDraftCreationTests.IndexedDraftDoesNotWaitForGlobalGateOrReadWholesaleHistory",

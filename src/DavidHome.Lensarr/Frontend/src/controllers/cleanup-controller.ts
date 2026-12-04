@@ -752,13 +752,26 @@ export class CleanupController extends FeatureController<CleanupState> {
         this.state.ownershipConflicts = error.cleanupPlans;
         this.workspace.requestUpdate();
       }
+      if (!(error instanceof ApiRequestError) || (error.status >= 500 && error.status !== 503))
+        throw new Error(
+          'Draft creation could not be confirmed. Check active plans before trying again. Your selection is preserved.',
+          { cause: error },
+        );
       throw error;
     }
     this.state.ownershipConflicts = [];
     this.batchListing.reset();
-    await this.refreshBatches();
     this.state.tab = 'batches';
     this.clearSelection();
+    try {
+      await this.refreshBatches();
+      if (this.batchListing.state.error) throw new Error(this.batchListing.state.error);
+    } catch (error) {
+      throw new Error(
+        'Draft was created, but the plan list could not be refreshed. Reload active plans. Do not create the draft again.',
+        { cause: error },
+      );
+    }
   }
 
   async refreshOwnershipCandidates(): Promise<void> {

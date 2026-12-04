@@ -88,7 +88,7 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
         }
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         using var writerWait = ReportingActivity.Source.StartActivity("cleanup.draft.writer-wait");
-        await using var transaction = connection.BeginTransaction();
+        await using var transaction = BeginDraftTransaction(connection);
         writerWait?.Dispose();
         using var writer = ReportingActivity.Source.StartActivity("cleanup.draft.writer");
         using var proof = ReportingActivity.Source.StartActivity("cleanup.draft.proof");
@@ -380,6 +380,20 @@ public sealed class SqliteCleanupPlanOwnership(string path, TimeProvider? clock 
             item = reference.Item,
             key = reference.Key
         }))));
+
+    private static SqliteTransaction BeginDraftTransaction(SqliteConnection connection)
+    {
+        try
+        {
+            return connection.BeginTransaction();
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
+        {
+            // Acquisition failed before proof reads or writes. Do not classify later failures as safe to retry.
+            throw new ReportingException("Library data is being saved. No draft was created. Your selection is preserved; try Create draft again after sync finishes.",
+                503, exception);
+        }
+    }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
     {

@@ -87,7 +87,8 @@ function setup(context, count = 72) {
   let records = Array.from({ length: count }, (_, i) => candidate(i, i % 3 !== 0)),
     submitted,
     certify,
-    createConflict;
+    createConflict,
+    createStatus = 409;
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = new URL(url, 'http://local.test');
     calls.push(request);
@@ -120,7 +121,7 @@ function setup(context, count = 72) {
       });
     if (options.method === 'POST' && request.pathname.endsWith('/cleanup/batches')) {
       submitted = JSON.parse(options.body);
-      if (createConflict) return Response.json(createConflict, { status: 409 });
+      if (createConflict) return Response.json(createConflict, { status: createStatus });
       return Response.json({ id: 'reviewed-batch' });
     }
     if (!request.pathname.endsWith('/tv/discover/preview')) return Response.json(page([]));
@@ -153,8 +154,9 @@ function setup(context, count = 72) {
     setRecords(value) {
       records = value;
     },
-    setCreateConflict(value) {
+    setCreateConflict(value, status = 409) {
       createConflict = value;
+      createStatus = status;
     },
     submitted: () => submitted,
   };
@@ -567,4 +569,43 @@ test('whole-series proof freezes membership and counts, including after off-page
   assert.equal(review.tvSelected('series~tv~1:99', 'series'), false);
   assert.equal(review.tvSelected(episodes[0], 'series'), true);
   assert.equal(calls.length, 0);
+});
+
+test('busy draft preserves exact selection and makes no automatic retry or follow-up request', async (context) => {
+  const { review, calls, setCreateConflict } = setup(context);
+  review.state.selected = new Set(['title-1', 'title-2']);
+  setCreateConflict(
+    { error: 'Library data is being saved. No draft was created. Try again after sync finishes.' },
+    503,
+  );
+  await assert.rejects(review.createDraft(), /No draft was created/);
+  assert.deepEqual([...review.state.selected], ['title-1', 'title-2']);
+  assert.equal(calls.length, 1);
+});
+
+test('confirmed draft clears selection before a failed follow-up and reports the successful mutation', async (context) => {
+  const { review, calls } = setup(context);
+  review.state.selected = new Set(['title-1', 'title-2']);
+  context.mock.method(review, 'loadSummary', async () => {
+    throw new Error('reload failed');
+  });
+  await assert.rejects(review.createDraft(), /Draft was created.*Do not create/i);
+  assert.equal(review.state.selected.size, 0);
+  assert.equal(review.state.tab, 'batches');
+  assert.equal(
+    calls.filter((url) => url.pathname.endsWith('/cleanup/batches') && !url.search).length,
+    1,
+  );
+});
+
+test('unconfirmed server failure never promises rollback or automatically resubmits', async (context) => {
+  const { review, calls, setCreateConflict } = setup(context);
+  review.state.selected = new Set(['title-1', 'title-2']);
+  setCreateConflict(
+    { error: 'The operation failed. Check configuration and connection health.' },
+    500,
+  );
+  await assert.rejects(review.createDraft(), /could not be confirmed.*Check active plans/i);
+  assert.equal(review.state.selected.size, 2);
+  assert.equal(calls.length, 1);
 });
