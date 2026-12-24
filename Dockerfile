@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS frontend
 WORKDIR /build/Frontend
 COPY src/DavidHome.Lensarr/Frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
