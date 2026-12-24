@@ -16,7 +16,7 @@ COPY --from=frontend /build/wwwroot/dist/ ./src/DavidHome.Lensarr/wwwroot/dist/
 RUN dotnet restore src/DavidHome.Lensarr/DavidHome.Lensarr.csproj --locked-mode
 RUN dotnet publish src/DavidHome.Lensarr/DavidHome.Lensarr.csproj --no-restore -c Release -o /publish -p:UseAppHost=false -p:Version="$VERSION" -p:SourceRevisionId="$REVISION"
 
-FROM --platform=linux/amd64 mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM --platform=linux/amd64 mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 COPY --from=build /publish/ ./
 USER root
