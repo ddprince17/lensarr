@@ -6,7 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY src/DavidHome.Lensarr/Frontend/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG VERSION=0.0.0-local
 ARG REVISION=local
 WORKDIR /build
