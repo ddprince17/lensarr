@@ -39,7 +39,7 @@
     "html-webpack-plugin": "^5.6.8",
     "mini-css-extract-plugin": "^2.10.0",
     "minify-literals": "2.2.0",
-    "minimizer-webpack-plugin": "^5.14.0",
+    "minimizer-webpack-plugin": "^5.16.2",
     "postcss": "^8.5.6",
     "postcss-loader": "^8.1.1",
     "prettier": "3.9.0",
