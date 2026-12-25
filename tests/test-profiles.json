@@ -258,6 +258,7 @@
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.PreparationRejectsStaleRevisionAndRollsBackOnAuditFailure",
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.QueueFullRestoresReadyButConsumesTheOldFinalReview",
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.QueuedExecutionLosesAuthorizationOnRestartAndRequiresAnotherReview",
+    "DavidHome.Lensarr.Tests.CleanupWorkflowTests.QueuedOperationsStillBackOffWhenLifecycleProcessingFails",
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.ReadinessEmailIsAcceptedByLocalSmtpAndKeepsOneDeterministicOutboxRecord",
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.ReplacedServerCannotReceiveADeleteEvenAfterConfirmation",
     "DavidHome.Lensarr.Tests.CleanupWorkflowTests.ReviewAndExecutionOnlyReadSelectedFamiliesAndLeaveImportCheckpointsAlone",

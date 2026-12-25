@@ -12,7 +12,9 @@ namespace DavidHome.Lensarr.Operations;
 /// <param name="logger">Structured, credential-safe operation logging.</param>
 /// <param name="diagnostics">Removes saved credentials before logging background failures.</param>
 /// <param name="startup">Closes every operation until preparation and ordered recovery finish.</param>
-public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger, IExceptionDiagnostics diagnostics, StartupState startup)
+/// <param name="clock">Schedules background work and the fallback check when the queue is idle.</param>
+public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFactory scopes, ILogger<BackgroundOperations> logger,
+    IExceptionDiagnostics diagnostics, StartupState startup, TimeProvider clock)
     : BackgroundService
 {
     private readonly IExceptionDiagnostics _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
@@ -67,9 +69,9 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
             _logger.LogDebug(await _diagnostics.SanitizeAsync(exception, stoppingToken), "Background operations stopped while waiting for application preparation.");
             return;
         }
-        var nextSync = DateTimeOffset.UtcNow;
-        var nextSample = DateTimeOffset.UtcNow;
-        var nextPrune = DateTimeOffset.UtcNow.AddHours(1);
+        var nextSync = clock.GetUtcNow();
+        var nextSample = nextSync;
+        var nextPrune = nextSync.AddHours(1);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -77,26 +79,32 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
                 Running = true;
                 await using var scope = _scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<CleanupLifecycleService>().ProcessAsync(stoppingToken);
-                if (DateTimeOffset.UtcNow >= nextPrune)
+                if (clock.GetUtcNow() >= nextPrune)
                 {
                     await scope.ServiceProvider.GetRequiredService<SyncHistoryService>().PruneAsync(stoppingToken);
-                    nextPrune = DateTimeOffset.UtcNow.AddHours(1);
+                    nextPrune = clock.GetUtcNow().AddHours(1);
                 }
                 if (queue.Reader.TryRead(out var operation))
                 {
+                    // Drain a backlog only when the worker could actually claim work. If the
+                    // lifecycle pass fails first, retain the normal delay before retrying.
+                    if (queue.Reader.TryPeek(out _))
+                    {
+                        wakeup.Notify();
+                    }
                     await operation(scope.ServiceProvider, stoppingToken);
                     LastError = null;
                 }
-                if (DateTimeOffset.UtcNow >= nextSync)
+                if (clock.GetUtcNow() >= nextSync)
                 {
                     await scope.ServiceProvider.GetRequiredService<SyncService>().RefreshAsync(stoppingToken);
                     var settings = await _store.ReadAsync<AppSettings>("settings", stoppingToken) ?? new();
-                    nextSync = DateTimeOffset.UtcNow.AddMinutes(settings.SyncMinutes);
+                    nextSync = clock.GetUtcNow().AddMinutes(settings.SyncMinutes);
                 }
-                if (DateTimeOffset.UtcNow >= nextSample)
+                if (clock.GetUtcNow() >= nextSample)
                 {
                     await scope.ServiceProvider.GetRequiredService<SyncService>().SampleAsync(stoppingToken);
-                    nextSample = DateTimeOffset.UtcNow.AddSeconds(30);
+                    nextSample = clock.GetUtcNow().AddSeconds(30);
                 }
             }
             catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
@@ -116,10 +124,7 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
             }
             try
             {
-                if (!queue.Reader.TryPeek(out _))
-                {
-                    await wakeup.WaitAsync(TimeProvider.System, stoppingToken);
-                }
+                await wakeup.WaitAsync(clock, stoppingToken);
             }
             catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
             {

@@ -510,7 +510,8 @@ public sealed class CleanupWorkflowTests
         using var services = new ServiceCollection().BuildServiceProvider();
         var startup = new StartupState(TimeProvider.System);
         startup.Finish("ready");
-        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(), NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics, startup);
+        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics, startup, fixture.Clock);
         for (var index = 0; index < 8; index++)
         {
             operations.Enqueue((_, _) => Task.CompletedTask);
@@ -746,5 +747,46 @@ public sealed class CleanupWorkflowTests
         StringAssert.Contains(target.Result, resume ? "unfinished playback" : "inactivity window");
         Assert.AreEqual(0, fixture.Plex.Deletes);
         Assert.AreEqual(resume ? 0 : 1, (await fixture.Store.ReadAllAsync<UsageCounter>()).Length);
+    }
+
+    [TestMethod]
+    public async Task QueuedOperationsStillBackOffWhenLifecycleProcessingFails()
+    {
+        var clock = new DispatchTestClock(DateTimeOffset.UtcNow);
+        await using var fixture = new TestFixture(clock);
+        var attempts = 0;
+        var calls = 0;
+        using var services = new ServiceCollection().AddScoped<CleanupLifecycleService>(_ =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new ReportingException("Simulated lifecycle failure.");
+        }).BuildServiceProvider();
+        var startup = new StartupState(clock);
+        startup.Finish("ready");
+        var logger = new RecordingLogger<BackgroundOperations>();
+        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(),
+            logger, fixture.Diagnostics, startup, clock);
+        operations.Enqueue((_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.CompletedTask;
+        });
+        await operations.StartAsync(default);
+        try
+        {
+            var delay = TimeSpan.FromSeconds(2);
+            var retry = await clock.ScheduledAsync(delay);
+            var before = Volatile.Read(ref attempts);
+            Assert.IsTrue(before is 1 or 2, "The initial pass and a pending signal are the only immediate attempts.");
+            clock.Fire(retry);
+            await clock.ScheduledAsync(delay);
+            Assert.AreEqual(before + 1, Volatile.Read(ref attempts));
+            Assert.AreEqual(0, Volatile.Read(ref calls));
+            Assert.IsNotNull(logger.Exceptions.First());
+        }
+        finally
+        {
+            await operations.StopAsync(default);
+        }
     }
 }

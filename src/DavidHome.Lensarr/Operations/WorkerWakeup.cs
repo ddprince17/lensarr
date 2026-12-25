@@ -11,10 +11,14 @@ internal sealed class WorkerWakeup
 
     internal async Task WaitAsync(TimeProvider clock, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var current = Volatile.Read(ref pending);
-        using var timer = clock.CreateTimer(static state => ((TaskCompletionSource)state!).TrySetResult(),
-            current, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
-        await current.Task.WaitAsync(ct).ConfigureAwait(false);
+        if (!current.Task.IsCompleted)
+        {
+            using var timer = clock.CreateTimer(static state => ((TaskCompletionSource)state!).TrySetResult(),
+                current, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
+            await current.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
         Interlocked.Exchange(ref pending, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 }
