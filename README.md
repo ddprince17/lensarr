@@ -20,13 +20,13 @@ A self-hosted C# application for understanding and cleaning Plex and Jellyfin li
 
 ## Run in Docker
 
-Requires Docker Engine on an AMD64 host. After the first successful GitHub Actions publication, run the published image directly. Replace `your-owner` with the lowercase GitHub owner; use `:beta` instead of `:latest` for beta releases.
+Requires Docker Engine on an AMD64 host. Build locally with Compose until the first successful GitHub Actions publication. After publication, use the image below for a stable release or change the tag to `:beta` for a beta release.
 
 ```bash
 docker run \
   -p 8080:8080 \
   -v lensarr-data:/data \
-  ghcr.io/your-owner/lensarr:latest
+  ghcr.io/ddprince17/lensarr:latest
 ```
 
 The container runs in the foreground. Open `http://localhost:8080` and choose your administrator username and password. You are signed in automatically after creating the account. Complete this first-run setup before sharing access with other users. If you change the published port, use that port in the URL.
@@ -189,9 +189,11 @@ The editor displays the full expression and offers **Preview matching titles** b
 
 ## Cleanup workflow
 
+To test real deletion with generated media, run `node tests/browser/cleanup-providers.cjs` from this checkout. The [end-to-end guide and readiness assessment](docs/cleanup-readiness.md) lists prerequisites, measured Plex and Jellyfin requests, and the checks to make before enabling deletion on your own server.
+
 Deletion is disabled for new connections. After validating imports, link connections sharing media files or configure advanced path mappings, and enable deletion on the source media server. **Plex alone or Jellyfin alone is sufficient; Tautulli is optional.** Cleanup uses imported last-played dates and recorded activity. The optional **Confirmed reliable history since** date documents coverage; leave it blank when unknown. Unconfirmed or shorter coverage adds a review note and does not exclude a title. Imported history cannot prove that an item has never been played outside the retained records.
 
-When Tautulli is configured, its imported playback history still contributes to activity and prevents recent titles from qualifying. A failed or stale optional Tautulli connection adds a review note while available imported history remains usable. Actual source media-server failures, missing initial imports and stale media-server syncs remain specific blocking reasons. Cleanup refreshes inventory and usage again before deletion.
+When Tautulli is configured, its imported playback history still contributes to activity and prevents recent titles from qualifying. A failed or stale optional Tautulli connection adds a review note while available imported history remains usable. Missing, failed or stale media-server imports still block deletion for affected titles. Keep regular syncs enabled. Reviewing and executing a plan do not run full library imports.
 
 Under **Settings → Reporting & email**, enter a **Test recipient email** and select **Send test email** to check the current SMTP fields without saving them. A blank password reuses the saved password. Success means the SMTP server accepted the message; check the recipient's inbox to confirm delivery. SMTP tests are disabled in demo mode.
 
@@ -222,7 +224,7 @@ Excluded recipients are not SMTP-accepted. Required completion rules remain in f
 
 Expiry records **Ready for review** and places the plan in the persistent in-app ready queue, including after a restart. It never starts deletion. **Email when this plan is ready for review** optionally uses your configured SMTP with an explicit readiness recipient; administrators’ email addresses are never assumed. A failed readiness email does not hide or block the ready queue. An uncertain send requires verification and an explicit retry.
 
-Choose **Review deletion** when ready. The app refreshes evidence and shows every title’s current eligibility and exact configured file-deletion and Sonarr/Radarr unmonitoring operations. The final review is valid for 15 minutes and is consumed once by a separate **DELETE MEDIA** confirmation. A changed inventory, provider destination or operation requires another review; execution still rechecks each title’s safeguards. Queued execution is abandoned on restart and needs fresh confirmation.
+Choose **Review deletion** when ready. Lensarr checks the selected titles against the local catalog, verifies the affected servers and shows exact file deletion and Sonarr/Radarr unmonitoring operations. Wait for **Current** and review every page. Typing **DELETE MEDIA** authorizes all eligible titles in the plan, including those on other pages. The review expires after 15 minutes and can be used once. A changed inventory, destination or operation requires another review. Queued execution is abandoned on restart and needs fresh confirmation.
 
 **Cancel plan** is available throughout every pre-execution stage. Cancellation is durably accepted independently of long imports or provider calls and prevents further notice, readiness-email and media-operation claims. During execution, **Stop remaining work** stops subsequent operations; an already claimed operation may finish. It cannot recall sent notices, restore files, or undo monitoring changes. History retains the administrator/time and each individual file and monitoring outcome.
 
@@ -242,7 +244,9 @@ Use the single Search field for titles and child paths: `rick and morty season 2
 
 Results use the shared 12, 24, 48 or 96 page sizes. A page checkbox explicitly checks and selects whole titles or exact episodes on that page; mixed search ancestry is context, not a bulk selection. The selection column stays left of disclosure controls at every depth. Selections persist across pages and searches; **Review selection** includes hidden targets, and **Clear selection** removes them all.
 
-Before each deletion the app refreshes inventory, recent usage and active sessions, then checks age, media-server health, rules, pending keep requests, and the captured file fingerprint. It submits identical shared file sets to a single owner. Partial overlaps, conflicting sizes, unverified paths, and files referenced by other titles are excluded. New episodes or replacement files require a new review. Source APIs remove their files permanently; there is no application recycle bin. Source changes can still race a network operation because these APIs do not expose a cross-platform transaction.
+Before deleting a title, Lensarr checks its inventory, recent usage and active playback on the affected servers. TV checks can include every episode of the selected series. Lensarr rechecks age, source health, protections, pending keep requests and the reviewed file fingerprint. It submits identical shared file sets to one owner. Partial overlaps, conflicting sizes, unverified paths and files referenced by other titles are excluded. New episodes or replacement files require another review.
+
+The provider removes the files. A successful request records provider acceptance. Verify the actual files for your first test and whenever a result is uncertain. There is no Lensarr recycle bin. A source change can still race a network operation.
 
 Interrupted or ambiguous deletions are marked **Uncertain** and prevent another plan for that title. Verify the exact files or monitoring state in the provider, then use **Verified applied** or **Verified not applied** for each uncertain operation in History. Verification records an outcome and never retries it. Retained files require a new reviewed plan for any retry. SMTP sends also avoid automatic retries after an uncertain outcome; use external notices and manual confirmation after checking delivery.
 
@@ -337,6 +341,6 @@ Automatic notice-library access uses current verified Plex/Jellyfin account perm
 
 Final cleanup reviews are prepared by a durable background worker. Existing waiting and ready plans receive one bounded, resumable indexed scheduling pass; later lifecycle changes schedule work transactionally. Pre-deadline snapshots are provisional and cannot authorize execution. Opening a review or selecting **Refresh checks** requests background preparation; status and generation-bound item, operation, file and episode pages do not wait for provider imports. Concurrent refresh requests share the in-flight generation. Previous rows may remain visible during refresh or failure, but only a current, unexpired successful generation can be confirmed.
 
-Current preparation retains the normal all-enabled-provider refresh and its global import/execution serialization, releasing the account gate during external reads. Provider latency therefore still affects background completion. Canonical safety changes conservatively invalidate reviews, including unrelated changes; they do not automatically start repeated provider refreshes. Confirmation consumes only immutable manifest metadata in a short transaction. Background execution loads the captured operations and retains the existing fresh provider and per-target destructive checks. Neither preparation nor polling executes deletion or extends the captured waiting deadline.
+Preparation reads indexed evidence for the selected scopes and probes each affected media server once. The operation queue can still wait behind an import already in progress. Changes to catalog or safety data can invalidate a review. Confirmation consumes the reviewed manifest in a short transaction. The worker then checks each title directly with the providers before submitting the approved actions. Neither preparation nor polling executes deletion or extends the waiting deadline.
 
 Opening final cleanup review reuses its stored job and snapshot, including stale or expired display evidence. Explicit **Refresh checks** requests a new generation only when no preparation is queued or running; repeated requests and closing the modal do not cancel or restart durable work. Stale evidence never enables confirmation.

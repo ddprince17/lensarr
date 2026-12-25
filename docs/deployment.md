@@ -62,12 +62,12 @@ Use environment deployment branch rules to allow main/hotfix branches in product
 
 ## Checks and local verification
 
-CI runs frontend compilation, a dependency audit, C# file organization, formatting, release builds, API/browser tests, and real GitVersion fixture tests. The fixture tests create disposable repositories to exercise initial versions, betas, stable/hotfix increments, merges, retries and conflicting published tags. No tags are written to your real repository by these tests.
+The default GitHub Actions job builds and audits the frontend, checks file organization and formatting, publishes the .NET host locally, verifies test discovery, runs the unit profile and validates the Compose files. Integration, browser, performance and tooling profiles are available through manual workflow dispatch. The tooling fixtures use disposable repositories to test GitVersion without modifying the project's tags.
 
 ```bash
 dotnet tool restore
-python3 scripts/test-versioning.py
-dotnet test DavidHome.Lensarr.sln --settings tests/ci.runsettings
+python3 scripts/test-profile.py tooling
+python3 scripts/test-profile.py unit
 ```
 
-Container publication and deployment have not run in this development workspace. They require a GitHub repository, the configured runner and Docker access; see [validation results](validation.md).
+Image publication requires an eligible push or workflow dispatch. Pull requests run checks without publishing or deploying an image. For the isolated Plex and Jellyfin trial, see the [cleanup readiness guide](cleanup-readiness.md).
