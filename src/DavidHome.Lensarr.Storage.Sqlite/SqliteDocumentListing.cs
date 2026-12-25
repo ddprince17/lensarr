@@ -59,6 +59,9 @@ public sealed class SqliteDocumentListing(string path) : IDocumentListing
             json = """
                 json_set(json_remove(json,'$.targets'),'$.targets',json('[]'),
                   '$.targetCount',json_array_length(json,'$.targets'),
+                  '$.singleTargetTitle',CASE WHEN json_array_length(json,'$.targets')=1 THEN json_extract(json,'$.targets[0].title') END,
+                  '$.singleTargetIssue',CASE WHEN json_array_length(json,'$.targets')=1 AND json_extract(json,'$.status')='completed'
+                    AND json_extract(json,'$.targets[0].status') IN ('skipped','failed','uncertain') THEN json_extract(json,'$.targets[0].result') END,
                   '$.totalEstimatedBytes',coalesce((SELECT sum(json_extract(t.value,'$.estimatedBytes')) FROM json_each(listed.json,'$.targets') t),0),
                   '$.hasAttemptedActions',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t,json_each(t.value,'$.actions') a WHERE json_extract(a.value,'$.attemptedAt') IS NOT NULL) THEN 'true' ELSE 'false' END),
                   '$.hasUncertainTargets',json(CASE WHEN EXISTS(SELECT 1 FROM json_each(listed.json,'$.targets') t WHERE json_extract(t.value,'$.status')='uncertain') THEN 'true' ELSE 'false' END),

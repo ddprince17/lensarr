@@ -12,6 +12,7 @@ import { api } from '../services/api-client';
 export class CleanupReviewFlow {
   private request?: AbortController;
   private pollTimer?: number;
+  private pollDelay = 250;
   private sequence = 0;
 
   constructor(
@@ -44,6 +45,7 @@ export class CleanupReviewFlow {
       return;
     }
     const sequence = ++this.sequence;
+    this.pollDelay = 250;
     this.request?.abort();
     const request = (this.request = new AbortController());
     if (this.pollTimer !== undefined) window.clearTimeout(this.pollTimer);
@@ -88,14 +90,17 @@ export class CleanupReviewFlow {
   private scheduleStatus(sequence: number): void {
     if (this.workspace.modal !== 'cleanupReview' || sequence !== this.sequence) return;
     const status = this.state.reviewStatus;
-    if (
-      !status ||
-      status.status === 'current' ||
-      status.status === 'failed' ||
-      status.status === 'cancelled'
-    )
+    if (!status || ['stale', 'failed', 'cancelled'].includes(status.status)) return;
+    if (status.status === 'current') {
+      const remaining = status.expiresAt ? Date.parse(status.expiresAt) - Date.now() : 0;
+      if (remaining > 0 && status.canConfirm)
+        this.pollTimer = window.setTimeout(() => void this.pollStatus(sequence), remaining + 100);
       return;
-    this.pollTimer = window.setTimeout(() => void this.pollStatus(sequence), 2000);
+    }
+    // Show fast checks promptly, then return to the normal cadence for slow servers.
+    const delay = ['queued', 'running'].includes(status.status) ? this.pollDelay : 2000;
+    this.pollTimer = window.setTimeout(() => void this.pollStatus(sequence), delay);
+    this.pollDelay = Math.min(delay * 2, 2000);
   }
 
   private async pollStatus(sequence: number): Promise<void> {
@@ -116,6 +121,9 @@ export class CleanupReviewFlow {
 
   private async applyStatus(status: CleanupReviewStatus, sequence: number): Promise<void> {
     const previous = this.state.reviewStatus;
+    if (previous?.reviewId !== status.reviewId || !status.canConfirm || status.stale) {
+      this.state.executionConfirmation = '';
+    }
     this.state.reviewStatus = status;
     if (status.completedGeneration === null) {
       this.state.reviewItems = null;
@@ -352,8 +360,12 @@ export class CleanupReviewFlow {
 
   toggleFiles(itemPosition: number, actionPosition: number): void {
     const key = `${itemPosition}:${actionPosition}`;
-    if (!this.state.reviewFiles[key]?.page)
-      void this.loadFiles(itemPosition, actionPosition, null, 0);
+    if (this.state.reviewFiles[key]?.loading) return;
+    if (this.state.reviewFiles[key]?.page) {
+      const files = { ...this.state.reviewFiles };
+      delete files[key];
+      this.state.reviewFiles = files;
+    } else void this.loadFiles(itemPosition, actionPosition, null, 0);
   }
 
   nextFiles(itemPosition: number, actionPosition: number): void {

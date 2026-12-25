@@ -115,12 +115,12 @@ public sealed class SqliteNoticeDeliveryQueries(string path) : INoticeDeliveryQu
             var deadline = reader.IsDBNull(deadlineOrdinal) ? (DateTimeOffset?)null : DateTimeOffset.Parse(reader.GetString(deadlineOrdinal), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             if (grant is null || grant.RecipientAcknowledgementId != delivery.RecipientAcknowledgementId ||
                 grant.RecipientAcknowledgementScope != delivery.RecipientAcknowledgementScope ||
-                grant.CurrentNoticeScopeCapture != delivery.CurrentNoticeScopeCapture ||
+                !CurrentNoticeScopeCaptureBinding.Same(grant.CurrentNoticeScopeCapture, delivery.CurrentNoticeScopeCapture) ||
                 !NoticeLinkLifetime.Active(new(grant, person!, batch!.Status, batch.Revision, batch.NoticesStartedAt,
                     batch.NoticesCompletedAt, batch.DeleteAfter, batch.NoticeDays, batch.NoticeRecipientIds.Contains(delivery.PersonId),
                     batch.CancellationRequestedAt is not null, reader.GetBoolean(reader.GetOrdinal("grant_revoked")), deadline,
                     acknowledgement, acknowledgementRevoked)
-                { AcknowledgedPlan = acknowledgementPlan }, now))
+                { AcknowledgedPlan = acknowledgementPlan ?? batch }, now))
             {
                 blocker = "capabilityUnavailable";
             }

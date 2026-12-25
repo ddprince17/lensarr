@@ -39,6 +39,35 @@ public sealed class SyncService(IReportingStore store, CatalogService catalog, O
     public IPlatformConnector Adapter(Connection c) => adapters.GetValueOrDefault(c.Kind) ??
         throw new ReportingException("Unsupported platform.");
 
+    // A probe must never advance the full-import checkpoint or clear an existing sync failure.
+    internal async Task VerifyCleanupServerAsync(Connection connection, CancellationToken ct)
+    {
+        if (_runtime.DemoMode)
+        {
+            return;
+        }
+        var probe = await ProviderOperations.ExecuteAsync(() => Adapter(connection).ProbeAsync(connection, ct), ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(connection.ServerIdentity) || connection.ServerIdentity != probe.ServerIdentity)
+        {
+            throw new ReportingException("The connected server identity could not be verified. Check the original server and sync before cleanup.", 409);
+        }
+    }
+
+    internal async Task<string?> CleanupReviewIssueAsync(Connection connection, string batchId, CancellationToken ct)
+    {
+        try
+        {
+            await VerifyCleanupServerAsync(connection, ct).ConfigureAwait(false);
+            return null;
+        }
+        catch (ReportingException exception)
+        {
+            _logger.LogWarning(_diagnostics.Sanitize(exception, connection),
+                "Could not verify media server {ConnectionId} for cleanup review {BatchId}.", connection.Id, batchId);
+            return $"Could not verify {connection.Kind} server {connection.Name}. Check its identity and credentials, then refresh the review.";
+        }
+    }
+
     /// <summary>Serializes complete imports and persists source health without replacing failed snapshots.</summary>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <param name="actor">The authenticated administrator or scheduler requesting the import.</param>

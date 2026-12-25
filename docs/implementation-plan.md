@@ -129,6 +129,6 @@ Each phase contributes to the complete requested application; phases do not repl
 
 ## Implementation outcome
 
-The solution, provider adapters, analytics, reviewed cleanup, exceptions, notifications, local authorization, Lit/Tailwind interface, isolated demo, Docker/Compose files, CI and documentation are implemented. Unit, API and browser checks cover source overlap, shared files, deletion safeguards and report access. Production provider calls and an actual Docker build are separate environment validations; no production credentials or media files were used. The initial release is 0.1.0.
+The solution, provider adapters, analytics, reviewed cleanup, exceptions, notifications, local authorization, Lit/Tailwind interface, isolated demo, Docker/Compose files, CI and documentation are implemented. Local validation includes an AMD64 Docker build and real Plex and Jellyfin deletion using generated media. The [readiness assessment](cleanup-readiness.md) lists outstanding installation checks and the procedure for a controlled trial. The initial release seed is 0.1.0.
 
 Plex cloud identifiers from Seerr are not silently equated to PMS account IDs. See [provider capabilities](provider-capabilities.md) and [architecture](architecture.md) for the final evidence and matching rules.

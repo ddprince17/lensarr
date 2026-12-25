@@ -3118,6 +3118,16 @@ sync-activity {
   font-size: 15px;
   overflow-wrap: anywhere;
 }
+.cleanup-plan-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.cleanup-plan-issue {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 .cleanup-plan-meta {
   color: var(--muted);
   font-size: 12px;

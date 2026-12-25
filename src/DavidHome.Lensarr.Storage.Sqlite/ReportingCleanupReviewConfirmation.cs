@@ -93,7 +93,7 @@ internal static class ReportingCleanupReviewConfirmation
         await ReportingDb.ExecuteAsync(connection, transaction, """
             UPDATE documents SET json=json_set(json,'$.status','ready','$.executionReviewId',NULL,
               '$.executionConfirmedAt',NULL,'$.executionConfirmedBy',NULL,
-              '$.workflowMessage','The operation queue was full. Review and confirm again when it is available.'),updated_at=$at
+              '$.workflowMessage','Execution could not start. Check the latest error, then refresh the review and confirm again. No provider changes were attempted.'),updated_at=$at
             WHERE type='CleanupBatch' AND id=$batch AND json_extract(json,'$.status')='queued'
               AND json_extract(json,'$.executionReviewId')=$id
               AND EXISTS(SELECT 1 FROM cleanup_review_results r WHERE r.id=$id AND r.batch=$batch AND r.consumed_at IS NOT NULL)

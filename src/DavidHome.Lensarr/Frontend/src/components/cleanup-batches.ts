@@ -79,6 +79,8 @@ export class CleanupBatches extends ControllerView<CleanupController> {
   }
 
   private plan(batch: Batch) {
+    const count = batch.targetCount ?? batch.targets.length;
+    const titles = count === 1 ? '1 title' : `${count} titles`;
     const label =
       batch.cancellationRequestedAt && batch.status === 'executing'
         ? 'Stopping remaining work'
@@ -91,10 +93,12 @@ export class CleanupBatches extends ControllerView<CleanupController> {
       <div class="cleanup-plan-header">
         <div>
           <h2 id=${`plan-${batch.id}`}>${batch.name}</h2>
+          ${batch.singleTargetTitle ? html`<p class="cleanup-plan-title">${batch.singleTargetTitle}</p>` : nothing}
           <p class="cleanup-plan-meta">
-            ${batch.targetCount ?? batch.targets.length} titles ·
+            ${titles} ·
             ${size(batch.totalEstimatedBytes ?? batch.targets.reduce((sum, target) => sum + (target.estimatedBytes ?? 0), 0))}
-            ${!this.history ? ` · Created ${cleanupTime(batch.createdAt)}` : ''}
+            ·
+            ${this.history && batch.finishedAt ? `Finished ${cleanupTime(batch.finishedAt)}` : `Created ${cleanupTime(batch.createdAt)}`}
           </p>
         </div>
         <span class="tag ${batch.status === 'ready' ? 'green' : 'amber'}">${label}</span>
@@ -134,9 +138,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           this.requestUpdate();
         }}
       >
-        <summary>
-          Review ${batch.targetCount ?? batch.targets.length} titles and plan records
-        </summary>
+        <summary>Review ${titles} and plan records</summary>
         <dl class="cleanup-plan-facts">
           <div>
             <dt>Created</dt>
@@ -144,7 +146,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           </div>
           <div>
             <dt>Wait after notices</dt>
-            <dd>${batch.noticeDays} days</dd>
+            <dd>${batch.noticeDays === 1 ? '1 day' : `${batch.noticeDays} days`}</dd>
           </div>
           <div>
             <dt>Notice stage started</dt>
@@ -267,6 +269,7 @@ export class CleanupBatches extends ControllerView<CleanupController> {
           </p>`;
       default:
         return html`<strong>${cleanupOutcome(batch).heading}</strong>
+          ${batch.singleTargetIssue ? html`<p class="cleanup-plan-issue">${batch.singleTargetIssue}</p>` : nothing}
           <p>
             Review each title’s recorded file and monitoring outcomes. Unverified operations require
             independent verification before any new plan.

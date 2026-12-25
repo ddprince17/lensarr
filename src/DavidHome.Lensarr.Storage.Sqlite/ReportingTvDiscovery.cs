@@ -70,7 +70,7 @@ internal static class ReportingTvDiscovery
         var eligibility = policy is null
             ? page.Items.ToDictionary(row => row.Key, _ => new CleanupEligibility())
             : await MeasureAsync("eligibility", () => ReportingTvPolicy.ReadPreparedAsync(connection, transaction, page.Items, contexts, ct)).ConfigureAwait(false);
-        var artwork = await MeasureAsync("artwork", () => ReportingTvArtwork.ReadAsync(connection, transaction, page.Items, ct)).ConfigureAwait(false);
+        var artwork = await MeasureAsync("artwork", () => ReportingTvArtwork.ReadAsync(connection, transaction, contexts, ct)).ConfigureAwait(false);
         var counts = await MeasureAsync("counts", () => ReportingTvScopeMetadata.CountsAsync(connection, transaction, page.Items, request, policy, ct)).ConfigureAwait(false);
         var prepared = policy is null ? [] : await MeasureAsync("proof", () => PreparedCleanupPage.ReadAsync(connection, transaction, page.Items,
             metrics, rootMetrics, eligibility, policy, ct)).ConfigureAwait(false);

@@ -227,7 +227,7 @@ export class TvBrowseList extends LightDomElement {
                 aria-describedby=${`${descriptionId}${inheritedReason ? ` scope-${ancestor.scopeKey}` : ''}${ownership ? ` scope-ownership-${row.key}` : ''}`}
                 .checked=${live(selected)}
                 .indeterminate=${live(parent && !selected && count > 0)}
-                ?disabled=${this.workspace.busy || state.loading || (!selected && (policyBlocked || !!ownership || !this.cleanup.preparedSelection(row, this.controller.state.revision)))}
+                ?disabled=${this.workspace.busy || state.loading || (!this.cleanup.state.selected.has(row.key) && (policyBlocked || !!ownership || !this.cleanup.preparedSelection(row, this.controller.state.revision)))}
                 aria-disabled=${checking}
                 @click=${(event: Event) => {
                   if (checking) event.preventDefault();

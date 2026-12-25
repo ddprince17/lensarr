@@ -3,7 +3,10 @@ using DavidHome.Lensarr.Models;
 namespace DavidHome.Lensarr.Core;
 
 /// <summary>Separates required media-server health from optional playback history and coverage information.</summary>
-internal sealed class CleanupHistoryEvaluator(Connection[] connections, AppSettings settings, DateTimeOffset now)
+/// <param name="connections">Media servers and optional playback sources from the same snapshot.</param>
+/// <param name="settings">Current synchronization cadence.</param>
+/// <param name="now">The policy evaluation time.</param>
+public sealed class CleanupHistoryEvaluator(Connection[] connections, AppSettings settings, DateTimeOffset now)
 {
     private readonly Dictionary<string, Connection> _connections = connections.ToDictionary(connection => connection.Id);
     private readonly Dictionary<string, Connection[]> _optionalHistory = connections
@@ -12,7 +15,11 @@ internal sealed class CleanupHistoryEvaluator(Connection[] connections, AppSetti
         .ToDictionary(group => group.Key, group => group.ToArray());
     private readonly DateTimeOffset _freshAfter = now.AddMinutes(-Math.Max(settings.SyncMinutes * 2, 120));
 
-    internal (string[] Reasons, string[] Warnings) Evaluate(CatalogTitle item, DateTimeOffset needed)
+    /// <summary>Evaluates source freshness and retained history coverage for a selection.</summary>
+    /// <param name="item">The selected title or finite TV scope.</param>
+    /// <param name="needed">The earliest required observation date.</param>
+    /// <returns>Mandatory server checks and informational coverage warnings.</returns>
+    public (string[] Reasons, string[] Warnings) Evaluate(CatalogTitle item, DateTimeOffset needed)
     {
         var reasons = new List<string>();
         var warnings = new List<string>();

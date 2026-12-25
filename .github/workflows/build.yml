@@ -134,7 +134,8 @@ jobs:
           DOTNET_ROLL_FORWARD: Major
         run: |
           if [[ "$LENSARR_TEST_PROFILE" == "browser" || "$LENSARR_TEST_PROFILE" == "performance" ]]; then
-            export LENSARR_CHROME_PATH="$(cd src/DavidHome.Lensarr/Frontend && node -p "require('@playwright/test').chromium.executablePath()")"
+            LENSARR_CHROME_PATH="$(cd src/DavidHome.Lensarr/Frontend && node -p "require('@playwright/test').chromium.executablePath()")"
+            export LENSARR_CHROME_PATH
           fi
           lensarr_selection=()
           if [[ -n "$LENSARR_TEST_METHOD" ]]; then
@@ -228,14 +229,16 @@ jobs:
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - name: Record the published version in Git
         env:
+          IMAGE: ${{ steps.image.outputs.image }}
           VERSION: ${{ steps.image.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           tag="v$VERSION"
           if ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
             git tag "$tag" "$GITHUB_SHA"
             git push origin "refs/tags/$tag"
           fi
-          printf 'Published `%s:%s` at `%s`.\n' '${{ steps.image.outputs.image }}' "$VERSION" '${{ steps.push.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published **%s:%s** at **%s**.\n' "$IMAGE" "$VERSION" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy to Docker host

@@ -18,10 +18,9 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
     /// <param name="kinds">Item kinds derived from the library collection type or the exact deletion subtree.</param>
     /// <param name="ct">Cancellation requested by the caller or a failed parallel import operation.</param>
     /// <param name="pageProcessed">Optional notification after a complete page has been processed.</param>
-    /// <param name="searchTerm">Optional provider name filter within the same parent scope.</param>
     /// <returns>Page-owned rows that callers must consume before advancing the iterator.</returns>
     internal async IAsyncEnumerable<JsonElement> ReadAsync(Connection connection, string parentId, string? userId, MediaKind[] kinds,
-        [EnumeratorCancellation] CancellationToken ct, Action<int>? pageProcessed = null, string? searchTerm = null)
+        [EnumeratorCancellation] CancellationToken ct, Action<int>? pageProcessed = null)
     {
         var itemTypes = JellyfinMediaTypes.Filter(kinds);
         if (userId is null && kinds.Contains(MediaKind.Series))
@@ -42,10 +41,6 @@ internal sealed class JellyfinItemReader(PlatformHttp http)
                 (userId is null
                     ? "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false"
                     : "&enableImages=false&enableUserData=true&userId=" + Uri.EscapeDataString(userId));
-            if (!string.IsNullOrEmpty(searchTerm))
-            {
-                path += "&searchTerm=" + Uri.EscapeDataString(searchTerm);
-            }
             using var page = await _http.GetAsync(connection, path, ct).ConfigureAwait(false);
             var rows = page.RootElement.Get("Items");
             if (rows.ValueKind != JsonValueKind.Array)

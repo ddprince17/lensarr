@@ -7,6 +7,8 @@ export interface Batch {
   policy: Policy;
   targets: Target[];
   targetCount?: number;
+  singleTargetTitle?: string | null;
+  singleTargetIssue?: string | null;
   totalEstimatedBytes?: number;
   hasAttemptedActions?: boolean;
   hasUncertainTargets?: boolean;

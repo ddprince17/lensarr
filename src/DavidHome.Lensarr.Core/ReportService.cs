@@ -503,7 +503,9 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
 
     private static bool CanAutomaticallyNotNotify(NoticeRecipientStatus disposition, ReportDelivery[] previous)
     {
-        if (disposition.HasDeliveryHistory || previous.Length > 1)
+        // A system marker without corroborating account evidence could still represent
+        // a human recipient. Keep that obligation open for review.
+        if (disposition.Reason == "identityUnverified" || disposition.HasDeliveryHistory || previous.Length > 1)
         {
             return false;
         }
@@ -845,9 +847,14 @@ public sealed class ReportService(IReportingStore store, CatalogService catalog,
         var acknowledged = delivery.RecipientAcknowledgementId is not null && people.People.TryGetValue(delivery.PersonId, out var approvedPerson) &&
             NoticeRecipientSafety.AcknowledgedDelivery(batch, approvedPerson, delivery,
                 await NoticeRecipientSafety.AcknowledgementsAsync(_store, batch, ct).ConfigureAwait(false), now);
+        var currentScope = delivery.CurrentNoticeScopeCapture is { } capture &&
+            people.People.TryGetValue(delivery.PersonId, out var capturedPerson) &&
+            CurrentNoticeScopeCaptureBinding.Valid(capture, batch, capturedPerson, now) &&
+            await _store.ReadAsync<CurrentNoticeScopeCaptureRevocation>(CurrentNoticeScopeCaptureBinding.RevocationId(capture), ct).ConfigureAwait(false) is null;
         if (!people.People.TryGetValue(delivery.PersonId, out var recipient) || recipient.MergedIntoId is not null ||
             delivery.RecipientAcknowledgementId is not null && !acknowledged ||
-            !acknowledged && NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, people) ||
+            delivery.CurrentNoticeScopeCapture is not null && !currentScope ||
+            !acknowledged && !currentScope && NoticeRecipientSafety.RequiresReview(batch, delivery.PersonId, people) ||
             !NoticeTokens.Equal(delivery.NoticePreferenceFingerprint, NoticeTokens.Preferences(recipient)) ||
             !LibraryAccessRules.RequirementsAvailable(recipient, delivery.LibraryAccessRequirements, now) ||
             !reports.TryGetValue(delivery.PersonId, out var report) || report.Email != delivery.Recipient || report.IdentityVerificationFailed)

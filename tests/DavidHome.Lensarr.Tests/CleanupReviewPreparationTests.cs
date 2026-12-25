@@ -12,7 +12,7 @@ public sealed class CleanupReviewPreparationTests
     {
         await using var fixture = new TestFixture();
         var (store, job, _, _) = await CleanupReviewResultsTests.PrepareAsync(fixture, ready: false);
-        fixture.Plex.Read = _ => throw new InvalidOperationException("Provisional preparation must not read providers.");
+        fixture.Plex.Probe = (_, _) => throw new InvalidOperationException("Provisional preparation must not read providers.");
         var preparation = new CleanupReviewPreparationService(store, fixture.Sync, fixture.Cleanup, fixture.Clock);
         Assert.IsTrue(await preparation.ProcessAsync(job, default));
         var status = await store.StatusAsync(job.BatchId, fixture.Clock.GetUtcNow(), default);
@@ -28,16 +28,15 @@ public sealed class CleanupReviewPreparationTests
     {
         await using var fixture = new TestFixture();
         var (store, job, _, _) = await CleanupReviewResultsTests.PrepareAsync(fixture);
-        var sources = await fixture.Store.ReadAllAsync<SourceItem>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
-        fixture.Plex.Read = async ct =>
+        fixture.Plex.Probe = async (connection, ct) =>
         {
             Interlocked.Increment(ref reads);
             entered.TrySetResult();
             await release.Task.WaitAsync(ct);
-            return new ConnectorSnapshot { CatalogComplete = true, Items = [.. sources] };
+            return new ProbeResult(connection.ServerIdentity!, "1", [], []);
         };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var preparation = new CleanupReviewPreparationService(store, fixture.Sync, fixture.Cleanup, fixture.Clock);

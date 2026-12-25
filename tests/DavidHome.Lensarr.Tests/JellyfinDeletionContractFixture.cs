@@ -24,7 +24,7 @@ internal sealed class JellyfinDeletionContractFixture : IDisposable
     internal string Membership { get; set; } = "present";
     internal string CurrentPath { get; set; } = "/fixture/movie.mkv";
     internal int UnrelatedItems { get; set; }
-    internal bool SearchFindsItem { get; set; }
+    internal bool SearchFindsItem { get; set; } = true;
     internal string CurrentName { get; set; } = "Fixture movie";
     internal bool SearchReturnsOtherItem { get; set; }
     internal bool IgnoreSearch { get; set; }

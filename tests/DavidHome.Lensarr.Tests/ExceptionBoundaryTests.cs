@@ -152,7 +152,7 @@ public sealed class ExceptionBoundaryTests
         var batch = await ApproveTwoMoviesAsync(fixture);
         await fixture.PrepareExecutionAsync(batch.Id);
         var failure = new IOException("Evidence storage failed");
-        var store = new FaultingReportingStore(fixture.Store) { CommitFailure = failure, FailureOnCommit = 3 };
+        var store = new FaultingReportingStore(fixture.Store) { CommitFailure = failure, FailureOnCommit = 1 };
         var catalog = new CatalogService(store);
         var runtime = new ReportingRuntime(false);
         var sync = new SyncService(store, catalog, fixture.Gate, [fixture.Plex], runtime, new(), fixture.History, NullLogger<SyncService>.Instance, FakeExceptionDiagnostics.Instance);

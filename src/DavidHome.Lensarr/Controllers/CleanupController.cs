@@ -106,7 +106,9 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     [HttpPost("batches/{id}/prepare-notices")]
     public async Task<IActionResult> PrepareNoticesAsync(string id, [FromBody] NoticePlanInput input, CancellationToken ct)
     {
-        return Ok(await workflow.StartNoticesAsync(id, Actor, ct, input.NoticeDays, input.ReadyEmail, input.RequireNotices, input.NotifyByEmail, input.ExpectedRevision));
+        var batch = await workflow.StartNoticesAsync(id, Actor, ct, input.NoticeDays, input.ReadyEmail, input.RequireNotices, input.NotifyByEmail, input.ExpectedRevision);
+        operations.CheckDeadline(batch);
+        return Ok(batch);
     }
 
     /// <summary>Confirms externally delivered notices and starts the captured waiting period.</summary>
@@ -114,7 +116,9 @@ public sealed class CleanupController(IReportingStore store, BackgroundOperation
     public async Task<IActionResult> ConfirmNoticesAsync(string id, [FromBody] ConfirmationInput input, CancellationToken ct)
     {
         ApiValidation.Confirm(input, "NOTICES SENT");
-        return Ok(await workflow.ConfirmNoticesAsync(id, Actor, ct));
+        var batch = await workflow.ConfirmNoticesAsync(id, Actor, ct);
+        operations.CheckDeadline(batch);
+        return Ok(batch);
     }
 
     /// <summary>Consumes one fresh final review and queues its explicitly confirmed operations.</summary>
