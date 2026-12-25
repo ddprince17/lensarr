@@ -157,6 +157,8 @@ Plex runs include `historyScope` (`all-retained` or `incremental`) and an option
 | POST `/cleanup/batches/{id}/targets/{key}/resolve` | `{confirmation:"VERIFIED OUTCOME",filesDeleted:true/false}`; independent verification of a file outcome |
 | POST `/cleanup/batches/{id}/targets/{key}/actions/{index}/resolve` | Same body; record whether one uncertain monitoring/deletion operation was applied, without replay |
 
+With `summaries=true`, `targets` stays empty. Single-title headers include `singleTargetTitle`. Completed single-title plans expose `singleTargetIssue` for a skipped, failed or uncertain result. The fields are null for multi-title plans. Load `/targets` for full records, provider actions and verification details.
+
 Use `revision=batchRevision` and `generation=completedGeneration` from status for **every** review page. Provide optional `cursor` and `pageSize` (default 25). Only confirm when `canConfirm` is true and after reviewing the full scope. A previous generation may remain readable during refresh. Stale, provisional, expired and consumed reviews cannot authorize deletion. Reviews expire after at most 15 minutes. When a new review is required, discard old cursors and confirmation text.
 
 Preparation reads local evidence for the selected titles and checks the affected servers. Execution verifies each target against the provider before submitting its operations. Neither step starts a full sync. Keep ordinary media imports current.
