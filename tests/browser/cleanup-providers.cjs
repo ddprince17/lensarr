@@ -26,8 +26,10 @@ function publish(directory) {
 }
 
 async function withApp(app, data, run) {
+  // Do not inherit deployment overrides for the listener, storage, proxies or credentials.
   const env = {
-    ...process.env, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production',
+    PATH: process.env.PATH, HOME: data, DOTNET_ROOT: process.env.DOTNET_ROOT,
+    ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production',
     ASPNETCORE_URLS: 'http://127.0.0.1:0', Reporting__DataPath: data, Reporting__DemoMode: 'false',
     'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
     // Keep optional Plex account enrichment offline.
@@ -84,6 +86,7 @@ async function setup(page, base, lab, expect) {
     if (server.error) throw new Error('Synthetic import failed. Check the provider relay.');
     if (!status.syncRunning && !status.syncQueued && server.lastSuccessfulSync) return server;
   }, 'first import');
+  lab.relay.imported();
   lab.relay.verify();
   await page.getByRole('link', { name: /Library cleanup/ }).click();
   await page.getByRole('checkbox', { name: 'Include never-played titles' }).check();
@@ -91,12 +94,15 @@ async function setup(page, base, lab, expect) {
   return { api, imported: connection.lastSuccessfulSync };
 }
 
-async function review(page, movie, lab, expect) {
+async function review(page, item, lab, expect) {
   const btn = (parent, name) => parent.getByRole('button', { name, exact: true });
   const dialog = page.getByRole('dialog');
-  const row = page.locator('cleanup-candidates .tv-browser-row').filter({ hasText: movie.title });
+  lab.relay.select(item.id, item.parentId);
+  if (item.parentId) await page.getByRole('combobox', { name: 'Cleanup view' }).selectOption('episodes');
+  const row = item.parentId
+    ? page.locator('cleanup-candidates [data-scope$="~tv~1:2"]')
+    : page.locator('cleanup-candidates .tv-browser-row').filter({ hasText: item.title });
   await row.getByRole('checkbox').check();
-  lab.relay.select(movie.id);
   const draft = page.waitForResponse(response =>
     response.request().method() === 'POST' && response.url().endsWith('/cleanup/batches') && response.ok());
   await btn(page, 'Create draft').click();
@@ -117,7 +123,7 @@ async function review(page, movie, lab, expect) {
   await expect(confirm).toBeDisabled();
   await dialog.getByRole('button', { name: /^Review details for / }).click();
   await dialog.getByRole('button', { name: /^Review 1 file path/ }).click();
-  await expect(dialog.locator('.tv-file-address').first()).toContainText(movie.path);
+  await expect(dialog.locator('.tv-file-address').first()).toContainText(item.path);
   await expect(dialog.locator('.cleanup-review-row-meta')).toContainText(/1 unique file · .+ (KB|MB)/);
   const input = dialog.getByLabel('Type DELETE MEDIA to confirm', { exact: true });
   await input.fill('DELETE');
@@ -134,15 +140,19 @@ async function exercise(browser, base, lab, expect) {
   page.on('pageerror', error => errors.push(error.message));
   try {
     const { api, imported } = await setup(page, base, lab, expect);
-    const [watched, selected, witness] = lab.movies;
-    for (const movie of [watched, selected]) {
-      const { id, plan, confirm, reviewMs } = await review(page, movie, lab, expect);
-      const retain = movie === watched;
+    const [watched, selected] = lab.movies;
+    const cases = [watched, selected];
+    if (lab.provider.episode) cases.push(lab.provider.episode);
+    let remaining = lab.files();
+    for (const item of cases) {
+      const screenshot = lab.kind + (item.parentId ? '-episode' : '');
+      const { id, plan, confirm, reviewMs } = await review(page, item, lab, expect);
+      const retain = item === watched;
       if (retain) {
         // The review is already open. Only a live preflight can catch this new activity.
-        await lab.provider.watched(movie.id);
+        await lab.provider.watched(item.id);
       } else {
-        await page.screenshot({ path: path.join(output, lab.kind + '-review.png'), fullPage: true });
+        await page.screenshot({ path: path.join(output, screenshot + '-review.png'), fullPage: true });
         lab.relay.allowDelete();
       }
       const submitted = page.waitForResponse(response => response.url().endsWith('/' + id + '/execute'));
@@ -156,20 +166,22 @@ async function exercise(browser, base, lab, expect) {
       const target = result.targets[0];
       assert.equal(target.status, retain ? 'skipped' : 'deleted', target.result);
       if (retain) assert.match(target.result, /inactivity window/i);
-      assert.deepEqual(lab.relay.log.filter(entry => entry.startsWith('DELETE ')), retain ? [] : ['DELETE ' + lab.provider.deletion(movie.id)]);
-      const remaining = lab.movies.filter(item => retain || item !== selected).map(item => item.path).sort();
+      assert.deepEqual(lab.relay.log.filter(entry => entry.startsWith('DELETE ')), retain ? [] : ['DELETE ' + lab.provider.deletion(item.id)]);
+      if (!retain) remaining = remaining.filter(file => file !== item.path);
       await until(() => lab.files().length === remaining.length, 'provider file removal', 15);
       assert.deepEqual(lab.files(), remaining);
-      assert.ok(remaining.includes(witness.path));
       assert.equal((await api('GET', 'connections'))[0].lastSuccessfulSync, imported);
       await page.getByRole('button', { name: /^History/ }).first().click();
       await expect(plan).toBeVisible();
-      console.log(lab.kind, movie.title, target.status, lab.relay.log.length, 'provider requests after import. No library scan.',
+      await expect(plan.locator('.cleanup-plan-title')).toHaveText(target.title);
+      await expect(plan.locator('.cleanup-plan-meta').first()).toContainText('1 title ·');
+      if (retain) await expect(plan.locator('.cleanup-plan-issue')).toHaveText(target.result);
+      else await expect(plan.locator('.cleanup-plan-issue')).toHaveCount(0);
+      console.log(lab.kind, item.title, target.status, lab.relay.log.length, 'provider requests after import. No library scan.',
         reviewMs, 'ms from notices confirmation to current review,', executionMs, 'ms from confirmation to history.');
-      if (retain) {
+      if (!retain) await page.screenshot({ path: path.join(output, screenshot + '-history.png'), fullPage: true });
+      if (item !== cases.at(-1)) {
         await page.getByRole('button', { name: 'Cleanup candidates', exact: true }).click();
-      } else {
-        await page.screenshot({ path: path.join(output, lab.kind + '-history.png'), fullPage: true });
       }
     }
     assert.deepEqual(errors, []);

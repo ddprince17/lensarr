@@ -13,7 +13,9 @@ const images = {
   plex: 'plexinc/pms-docker@sha256:78be67b5a53da4ca21c9c78614486b9e54a39715f2c4eb558b451c7ff49e02ff',
 };
 const titles = ['Lake Test (2000)', 'Hill Test (2001)', 'Cloud Test (2002)'];
-const file = name => '/media/lab/movies/' + name + '/' + name + '.mkv';
+const root = '/media/lab/';
+const file = name => root + 'movies/' + name + '/' + name + '.mkv';
+const episodes = [1, 2, 3].map(n => root + 'tv/Echo Trail (1999)/Season 01/Echo Trail (1999) - S01E0' + n + '.mkv');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 
 async function until(check, description, seconds = 90) {
@@ -29,24 +31,56 @@ async function until(check, description, seconds = 90) {
 function makeMedia(directory) {
   const sample = path.join(directory, 'silent.mkv');
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=2', '-t', '61', '-c:v', 'mpeg4', '-an', sample]);
-  const movies = path.join(directory, 'movies');
-  for (const title of titles) {
-    const folder = path.join(movies, title);
-    const movie = path.join(folder, title + '.mkv');
+  for (const location of [...titles.map(file), ...episodes]) {
+    const media = path.join(directory, path.relative(root, location));
+    const folder = path.dirname(media);
     fs.mkdirSync(folder, { recursive: true });
-    fs.copyFileSync(sample, movie);
+    fs.copyFileSync(sample, media);
     // Only the in-container archive is writable by the provider's unprivileged process.
-    for (const item of [movie, folder]) fs.utimesSync(item, 978307200, 978307200);
+    for (const item of [media, folder]) fs.utimesSync(item, 978307200, 978307200);
   }
-  return execFileSync('tar', ['--mode=a+rwX', '-C', directory, '-cf', '-', 'movies']);
+  return execFileSync('tar', ['--mode=a+rwX', '-C', directory, '-cf', '-', 'movies', 'tv']);
+}
+
+async function jellyfinEpisode(api, userId) {
+  const series = await until(async () => {
+    const { Items } = await api('GET', '/Items?recursive=true&includeItemTypes=Series');
+    if (Items.length === 1) return Items[0];
+  }, 'Jellyfin series indexing');
+  const rows = await until(async () => {
+    const { Items } = await api('GET', '/Items?recursive=true&includeItemTypes=Episode&fields=Path&parentId=' + series.Id);
+    if (Items.length === episodes.length) return Items;
+  }, 'Jellyfin episode indexing');
+  assert.deepEqual(rows.map(row => row.Path).sort(), episodes);
+  // Jellyfin gives a newly indexed series today's date. Set the fixture's original
+  // import date through its admin API to exercise the normal minimum-age policy.
+  const route = '/Items/' + series.Id;
+  const details = route + '?userId=' + userId;
+  const original = await api('GET', details);
+  assert.equal(original.Id, series.Id);
+  await api('POST', route, { ...original, DateCreated: '2001-01-01T00:00:00.0000000Z' });
+  assert.ok((await api('GET', details)).DateCreated.startsWith('2001-01-01'));
+  const episode = rows.find(row => row.Path === episodes[1]);
+  return {
+    id: episode.Id, parentId: series.Id, path: episode.Path, title: 'Echo Trail S01E02',
+    artwork: rows.map(row => '/Items/' + row.Id + '/Images/Primary'),
+  };
 }
 
 async function jellyfin(api, headers) {
   const password = randomUUID();
   headers.Authorization = 'MediaBrowser Client="Lensarr fixture", Device="Lab", DeviceId="temporary", Version="1"';
   const info = await until(async () => {
-    const response = await api('GET', '/System/Info/Public');
-    if (response?.Version && typeof response.StartupWizardCompleted === 'boolean') return response;
+    try {
+      const response = await api('GET', '/System/Info/Public');
+      if (response?.Version && typeof response.StartupWizardCompleted === 'boolean') return response;
+    } catch (error) {
+      // Docker can report healthy while Jellyfin swaps the temporary startup
+      // listener. Retry only this read, never setup writes or media mutations.
+      const code = error.cause?.code;
+      if (!['ECONNREFUSED', 'ECONNRESET', 'UND_ERR_SOCKET'].includes(code)) throw error;
+      console.warn('Jellyfin startup probe interrupted, retrying', code);
+    }
   }, 'Jellyfin setup wizard');
   assert.equal(info.StartupWizardCompleted, false);
   await api('POST', '/Startup/Configuration', { ServerName: 'Lensarr fixture', UICulture: 'en-US', MetadataCountryCode: 'US', PreferredMetadataLanguage: 'en' });
@@ -62,12 +96,15 @@ async function jellyfin(api, headers) {
   await api('POST', '/Users/' + limited.Id + '/Policy', {
     ...limited.Policy, EnableAllFolders: false, EnabledFolders: [], EnableContentDeletion: false,
   });
-  await api('POST', '/Library/VirtualFolders?name=Movies&collectionType=movies&paths=/media/lab/movies&refreshLibrary=false', {
+  const options = {
     LibraryOptions: { EnableRealtimeMonitor: false, EnableInternetProviders: false, EnableChapterImageExtraction: false, EnableTrickplayImageExtraction: false },
-  });
+  };
+  await api('POST', '/Library/VirtualFolders?name=Movies&collectionType=movies&paths=/media/lab/movies&refreshLibrary=false', options);
+  await api('POST', '/Library/VirtualFolders?name=Television&collectionType=tvshows&paths=/media/lab/tv&refreshLibrary=false', options);
   await api('POST', '/Library/Refresh');
   return {
     key, version: info.Version,
+    episode: await jellyfinEpisode(api, auth.User.Id),
     movies: async () => (await api('GET', '/Items?recursive=true&includeItemTypes=Movie&fields=Path')).Items.map(row => ({ id: row.Id, path: row.Path })),
     watched: id => api('POST', '/UserPlayedItems/' + id + '?userId=' + auth.User.Id),
     deletion: id => '/Items/' + id,
@@ -99,6 +136,8 @@ async function plex(api, headers) {
 async function proxy(upstream, kind, provider) {
   const log = [];
   let target;
+  let series;
+  let imported = false;
   let allowedDelete;
   const faults = [];
   const server = http.createServer(async (req, res) => {
@@ -112,7 +151,7 @@ async function proxy(upstream, kind, provider) {
         allowedDelete = undefined;
       } else {
         assert.equal(req.method, 'GET');
-        if (target) {
+        if (imported) {
           if (kind === 'plex') {
             assert.ok(['/identity', '/library/sections', '/library/metadata/' + target,
               '/status/sessions', '/status/sessions/history/all'].includes(pathname), 'Unexpected Plex read ' + pathname);
@@ -122,10 +161,14 @@ async function proxy(upstream, kind, provider) {
               assert.equal(searchParams.get('checkFileAvailability'), '1');
             }
           } else {
-            assert.ok(['/System/Info', '/Library/VirtualFolders', '/Users', '/Items', '/Sessions'].includes(pathname), 'Unexpected Jellyfin read ' + pathname);
+            assert.ok(['/System/Info', '/Library/VirtualFolders', '/Users', '/Items', '/Sessions', ...provider.episode.artwork].includes(pathname),
+              'Unexpected Jellyfin read ' + pathname);
             if (pathname === '/Items') {
-              assert.ok(searchParams.get('ids') === target || (searchParams.get('parentId') && searchParams.get('searchTerm') &&
-                searchParams.get('startIndex') === '0' && searchParams.get('limit') === '250'), 'Unscoped Jellyfin catalogue request');
+              const children = series && searchParams.get('parentId') === series &&
+                searchParams.get('includeItemTypes')?.split(',').includes('Episode');
+              const matches = searchParams.get('parentId') && searchParams.get('searchTerm') &&
+                searchParams.get('startIndex') === '0' && searchParams.get('limit') === '250';
+              assert.ok(target && ([target, series].includes(searchParams.get('ids')) || children || matches), 'Unscoped Jellyfin catalogue request');
             }
           }
         }
@@ -144,7 +187,8 @@ async function proxy(upstream, kind, provider) {
   return {
     baseUrl: 'http://127.0.0.1:' + server.address().port,
     log,
-    select(id) { target = id; log.length = 0; },
+    imported() { imported = true; },
+    select(id, parentId) { target = id; series = parentId; log.length = 0; },
     allowDelete() { allowedDelete = provider.deletion(target); },
     verify() { assert.deepEqual(faults, []); },
     close() { server.close(); server.closeAllConnections(); },
@@ -162,7 +206,8 @@ async function withLab(kind, media, run) {
     container = docker('run', '-d', '--rm', '--label', 'lensarr.fixture=' + name, '--network', network,
       '--tmpfs', '/media/lab:rw,size=64m', '--tmpfs', '/config:rw,exec,size=4g',
       '--tmpfs', jelly ? '/cache:rw,exec,size=4g' : '/transcode:rw,size=256m', images[kind]);
-    execFileSync('docker', ['exec', '-i', container, 'tar', '-C', '/media/lab', '-xf', '-'], { input: media });
+    const folders = jelly ? ['movies', 'tv'] : ['movies'];
+    execFileSync('docker', ['exec', '-i', container, 'tar', '-C', '/media/lab', '-xf', '-', ...folders], { input: media });
     const ip = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container);
     assert.equal(require('node:net').isIPv4(ip), true);
     const origin = 'http://' + ip + (jelly ? ':8096' : ':32400');
@@ -190,10 +235,10 @@ async function withLab(kind, media, run) {
     // untouched witness so the real minimum-age check remains in force.
     movies.sort((left, right) => (left.added ?? 0) - (right.added ?? 0));
     assert.equal(new Set(movies.map(row => row.id)).size, movies.length);
-    const files = () => docker('exec', container, 'find', '/media/lab/movies', '-type', 'f', '-name', '*.mkv').split('\n').sort();
-    assert.deepEqual(files(), titles.map(file).sort());
+    const files = () => docker('exec', container, 'find', root, '-type', 'f', '-name', '*.mkv').split('\n').sort();
+    assert.deepEqual(files(), titles.map(file).concat(jelly ? episodes : []).sort());
     relay = await proxy(origin, kind, provider);
-    console.log(kind + ' ' + provider.version + ' indexed ' + movies.length + ' synthetic movies');
+    console.log(kind, provider.version, 'indexed', files().length, 'synthetic files');
     await run({ kind, provider, relay, movies, files });
     relay.verify();
   } finally {
