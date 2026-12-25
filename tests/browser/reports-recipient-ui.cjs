@@ -229,9 +229,9 @@ module.exports = async function verifyReportsRecipientUi(page) {
     await page.getByRole('button', { name: 'Send notices', exact: true }).click();
     const reviewDialog = page.getByRole('dialog', { name: 'Review captured recipients', exact: true });
     await expect(reviewDialog).toContainText('13 captured');
-    await expect(reviewDialog.getByRole('button', { name: 'Send to 13 eligible', exact: true })).toBeVisible();
-    await reviewDialog.getByRole('button', { name: 'Review changes', exact: true }).click();
-    await expect(search).toBeFocused();
+    await expect(reviewDialog.getByRole('button', { name: 'Send 13 notices', exact: true })).toBeVisible();
+    await reviewDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Send notices', exact: true })).toBeFocused();
     await expect(page.getByRole('button', { name: 'Review recipients', exact: true })).toHaveCount(0);
 
     await search.evaluate(element => { element.dataset.persist = 'reports-search'; });

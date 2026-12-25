@@ -22,7 +22,7 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
     previous: () => void,
     next: () => void,
   ) {
-    if (!child?.page) return nothing;
+    if (!child?.page || (!child.page.hasMore && child.index === 0)) return nothing;
     return html`<div class="cleanup-review-child-pager" aria-label="${label} pages">
       <span>${label} page ${child.index + 1}${child.page.hasMore ? ' · more available' : ''}</span>
       <div>
@@ -103,10 +103,11 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
         action.fileCount
           ? html`<button
                 class="button small"
-                ?disabled=${!!files?.page}
+                ?disabled=${!!files?.loading}
+                aria-expanded=${!!files?.page}
                 @click=${() => this.controller.toggleReviewFiles(itemPosition, action.position)}
               >
-                ${files?.page ? 'File paths shown' : `Review ${action.fileCount} file path${action.fileCount === 1 ? '' : 's'}`}
+                ${files?.page ? 'Hide file paths' : `Review ${action.fileCount} file path${action.fileCount === 1 ? '' : 's'}`}
               </button>
               ${files?.loading && !files.page ? html`<p role="status">Loading file paths…</p>` : nothing}
               ${
@@ -197,20 +198,26 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
     if (status.status === 'cancelled')
       return 'Review preparation was cancelled. Any previous rows remain visible as stale, but cannot be confirmed.';
     if (status.status === 'provisional')
-      return 'An early check is ready for preview. It is provisional; a fresh final check will run when the waiting period ends.';
-    if (status.stale)
-      return 'A newer check is pending. The previous review stays visible as stale and cannot be confirmed.';
+      return 'An early check is ready for preview. Final checks will run when the waiting period ends.';
     if (
       status.status === 'scheduled' ||
       status.status === 'queued' ||
       status.status === 'running'
     ) {
+      if (status.phase === 'refreshingSources') return 'Checking the selected media servers…';
+      if (status.phase === 'checkingScope')
+        return 'Checking the selected titles and any protections…';
+      if (status.phase === 'checkingOperations') return 'Verifying the planned provider actions…';
       return status.phase
-        ? `${titleCase(status.phase)}. The review runs in the background; this dialog can stay open while it finishes.`
-        : 'The review runs in the background; this dialog can stay open while it finishes.';
+        ? `${titleCase(status.phase)}. You can close this dialog while the checks run.`
+        : 'You can close this dialog while the checks run.';
     }
+    if (status.stale)
+      return 'This review is out of date. Refresh checks to review the latest selection before confirming.';
     if (status.canConfirm)
-      return 'These checks are current. Review the complete plan scope before confirming.';
+      return this.workspace.session?.demo
+        ? 'Demo mode simulates cleanup. No media server will be contacted.'
+        : 'Lensarr will check each selected title’s files and playback on the server before deleting it.';
     return 'The review is not ready to confirm yet. Deletion stays disabled until current checks finish.';
   }
 
@@ -219,18 +226,23 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
     const status = state.reviewStatus;
     const page = state.reviewItems;
     const eligible = status?.eligibleCount ?? 0;
-    const canExecute = !!status?.canConfirm && !!status.reviewId && eligible > 0;
-    const statusLabel = status
-      ? status.stale
-        ? 'Stale review'
-        : titleCase(status.status)
-      : 'Preparing review';
-    const refreshLabel =
-      state.reviewLoading || status?.status === 'queued' || status?.status === 'running'
-        ? 'Checks running…'
-        : status?.status === 'failed'
-          ? 'Retry checks'
-          : 'Refresh checks';
+    const demo = !!this.workspace.session?.demo;
+    const actionLabel = demo ? 'Simulate reviewed cleanup' : 'Delete all eligible titles';
+    const canExecute = this.controller.canConfirmReview;
+    const pending =
+      state.reviewLoading || status?.status === 'queued' || status?.status === 'running';
+    const statusLabel = pending
+      ? 'Checking…'
+      : status
+        ? status.stale
+          ? 'Stale review'
+          : titleCase(status.status)
+        : 'Preparing review';
+    const refreshLabel = pending
+      ? 'Checks running…'
+      : status?.status === 'failed'
+        ? 'Retry checks'
+        : 'Refresh checks';
     return html`<div
       class="cleanup-review-dialog"
       aria-busy=${state.reviewLoading || state.reviewItemsLoading}
@@ -241,7 +253,7 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
             <p class="cleanup-review-count">
               <strong
                 >${status ? `${eligible} of ${status.totalCount}` : 'Loading plan scope'}</strong
-              ><span>titles currently eligible</span>
+              ><span>${status?.stale ? 'eligible at last check' : 'currently eligible'}</span>
             </p>
             ${this.controller.state.actionBatch ? html`<p class="cleanup-review-plan-name">${this.controller.state.actionBatch.name}</p>` : nothing}
           </div>
@@ -271,11 +283,13 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
                 : nothing
           }
           ${status && status.waitRemainingSeconds > 0 ? html`<span>${Math.ceil(status.waitRemainingSeconds / 60)} minutes remain in the waiting period</span>` : nothing}
-          ${status && status.totalCount > 0 ? html`<span>All ${status.totalCount} frozen titles are included; this page is only part of the plan.</span>` : nothing}
         </div>
         <p class="cleanup-review-consequence">
-          Confirming applies to every eligible title in this plan, not only the page shown. Files
-          cannot be restored by cancelling the plan.
+          ${
+            demo
+              ? 'Confirmation simulates every eligible title across all pages of this plan. Your files stay in place.'
+              : 'Confirmation applies to every eligible title across all pages of this plan. Cancelling cannot restore deleted files.'
+          }
         </p>
       </section>
 
@@ -287,7 +301,7 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
           ${status && eligible === 0 && status.totalCount > 0 ? html`<p class="cleanup-review-empty">No titles currently qualify for deletion. The retained reasons are shown with each title.</p>` : nothing}
         </div>
         ${
-          page
+          page && (page.hasMore || state.reviewItemPageIndex > 0)
             ? html`<nav class="cleanup-review-pager" aria-label="Review title pages">
                 <span
                   >Page ${state.reviewItemPageIndex + 1}${page.hasMore ? ' · more titles' : ''} ·
@@ -316,11 +330,14 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
 
       <section class="cleanup-review-confirmation" aria-label="Confirm cleanup">
         <div class="cleanup-review-confirm-copy">
-          <h3>Confirm all ${eligible} eligible title${eligible === 1 ? '' : 's'}</h3>
+          <h3>
+            ${pending ? 'Checking eligibility…' : canExecute ? (eligible === 1 ? 'Confirm 1 eligible title' : `Confirm all ${eligible} eligible titles`) : 'Confirmation unavailable'}
+          </h3>
           <label for="cleanup-delete-confirmation">Type DELETE MEDIA to confirm</label>
           <input
             id="cleanup-delete-confirmation"
             autocomplete="off"
+            ?disabled=${!canExecute || this.workspace.busy}
             .value=${state.executionConfirmation}
             @input=${(event: Event) => {
               state.executionConfirmation = (event.target as HTMLInputElement).value;
@@ -337,13 +354,8 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
           </button>
           <button
             class="button"
-            ?disabled=${
-              state.reviewLoading ||
-              status?.status === 'queued' ||
-              status?.status === 'running' ||
-              this.workspace.busy
-            }
-            aria-busy=${state.reviewLoading || status?.status === 'queued' || status?.status === 'running'}
+            ?disabled=${pending || this.workspace.busy}
+            aria-busy=${pending}
             @click=${() => this.controller.refreshExecutionReview()}
           >
             <span class="cleanup-review-label">
@@ -352,15 +364,13 @@ export class CleanupExecutionReview extends ControllerView<CleanupController> {
             </span>
           </button>
           <button
-            class="button danger"
+            class=${demo ? 'button primary' : 'button danger'}
             ?disabled=${this.workspace.busy || !canExecute || state.executionConfirmation !== 'DELETE MEDIA'}
             @click=${() => this.workspace.run(() => this.controller.executeBatch())}
           >
             <span class="cleanup-review-label">
-              <span class="cleanup-review-label-sizer" aria-hidden="true"
-                >Delete all eligible titles</span
-              >
-              <span>${this.workspace.busy ? 'Queuing…' : 'Delete all eligible titles'}</span>
+              <span class="cleanup-review-label-sizer" aria-hidden="true">${actionLabel}</span>
+              <span>${this.workspace.busy ? 'Queuing…' : actionLabel}</span>
             </span>
           </button>
         </div>

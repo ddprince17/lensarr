@@ -139,7 +139,11 @@ export class CleanupController extends FeatureController<CleanupState> {
     this.keepListing.cancel();
   }
   async load() {
-    await Promise.all([this.loadCandidates(), this.refreshBatches(), this.loadKeepRequests()]);
+    await Promise.all([
+      this.state.tab === 'candidates' ? this.loadCandidates() : undefined,
+      this.refreshBatches(),
+      this.loadKeepRequests(),
+    ]);
   }
   async loadCandidates() {
     const browse = await this.ensureTvBrowse();
@@ -664,17 +668,44 @@ export class CleanupController extends FeatureController<CleanupState> {
     void this.loadReviewFlow().then((flow) => flow.nextFiles(itemPosition, actionPosition));
   }
 
+  get canConfirmReview(): boolean {
+    const { actionBatch, reviewStatus: status, reviewItems: page } = this.state;
+    return !!(
+      actionBatch &&
+      status?.canConfirm &&
+      status.reviewId &&
+      status.status === 'current' &&
+      status.batchId === actionBatch.id &&
+      status.batchRevision === actionBatch.revision &&
+      status.completedGeneration === status.requestedGeneration &&
+      status.eligibleCount > 0 &&
+      !this.state.reviewLoading &&
+      !this.state.reviewItemsLoading &&
+      !status.stale &&
+      page &&
+      !page.stale &&
+      page.batchRevision === status.batchRevision &&
+      page.generation === status.completedGeneration
+    );
+  }
+
   async executeBatch(): Promise<void> {
     const status = this.state.reviewStatus;
-    if (!status?.canConfirm || !status.reviewId) {
-      throw new Error(
-        'The current review is not ready to confirm. Refresh checks and wait for the current review to finish.',
-      );
+    if (!status || !this.canConfirmReview || this.state.executionConfirmation !== 'DELETE MEDIA') {
+      throw new Error('Wait for current checks to finish and type DELETE MEDIA to confirm.');
     }
-    await api(`/cleanup/batches/${this.state.actionBatch!.id}/execute`, 'POST', {
-      confirmation: this.state.executionConfirmation,
-      reviewId: status.reviewId,
-    });
+    try {
+      await api(`/cleanup/batches/${status.batchId}/execute`, 'POST', {
+        confirmation: this.state.executionConfirmation,
+        reviewId: status.reviewId,
+      });
+    } catch (error) {
+      if (this.state.reviewStatus?.reviewId === status.reviewId) {
+        this.state.executionConfirmation = '';
+        this.state.reviewStatus = { ...status, canConfirm: false, stale: true };
+      }
+      throw error;
+    }
     this.workspace.modal = null;
     this.workspace.notify(
       'Cleanup queued. You can stop remaining work; an operation already started may finish.',
