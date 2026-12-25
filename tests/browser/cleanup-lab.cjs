@@ -12,7 +12,7 @@ const images = {
   jellyfin: 'jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771',
   plex: 'plexinc/pms-docker@sha256:78be67b5a53da4ca21c9c78614486b9e54a39715f2c4eb558b451c7ff49e02ff',
 };
-const titles = ['Lake Test (2000)', 'Hill Test (2001)', 'Cloud Test (2002)'];
+const titles = ['Lake Test (2000)', 'Hill Test (2001)', 'Cloud Test (2002)', 'River Test (2003)'];
 const root = '/media/lab/';
 const file = name => root + 'movies/' + name + '/' + name + '.mkv';
 const episodes = [1, 2, 3].map(n => root + 'tv/Echo Trail (1999)/Season 01/Echo Trail (1999) - S01E0' + n + '.mkv');
@@ -203,9 +203,13 @@ async function withLab(kind, media, run) {
   const network = docker('network', 'create', '--internal', '--label', 'lensarr.fixture=' + name, name);
   let container, relay;
   try {
+    // Run both media services without root's ability to bypass write permissions.
+    // The Plex image drops privileges itself after its initialization scripts.
+    const owner = jelly ? ',uid=1654,gid=1654,mode=0700' : '';
     container = docker('run', '-d', '--rm', '--label', 'lensarr.fixture=' + name, '--network', network,
-      '--tmpfs', '/media/lab:rw,size=64m', '--tmpfs', '/config:rw,exec,size=4g',
-      '--tmpfs', jelly ? '/cache:rw,exec,size=4g' : '/transcode:rw,size=256m', images[kind]);
+      ...(jelly ? ['--user', '1654:1654', '--env', 'HOME=/config'] : []),
+      '--tmpfs', '/media/lab:rw,size=64m' + owner, '--tmpfs', '/config:rw,exec,size=4g' + owner,
+      '--tmpfs', jelly ? '/cache:rw,exec,size=4g' + owner : '/transcode:rw,size=256m', images[kind]);
     const folders = jelly ? ['movies', 'tv'] : ['movies'];
     execFileSync('docker', ['exec', '-i', container, 'tar', '-C', '/media/lab', '-xf', '-', ...folders], { input: media });
     const ip = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container);
@@ -228,7 +232,7 @@ async function withLab(kind, media, run) {
     const inventory = await until(async () => {
       const rows = await provider.movies();
       if (rows.length === titles.length) return rows;
-    }, kind + ' media indexing');
+    }, kind + ' media indexing', 180);
     assert.deepEqual(inventory.map(movie => movie.path).sort(), titles.map(file).sort());
     const movies = titles.map(title => ({ ...inventory.find(row => row.path === file(title)), title: title.split(' (')[0] }));
     // Plex can give the last file in a new library today's date. Keep it as the
@@ -237,9 +241,13 @@ async function withLab(kind, media, run) {
     assert.equal(new Set(movies.map(row => row.id)).size, movies.length);
     const files = () => docker('exec', container, 'find', root, '-type', 'f', '-name', '*.mkv').split('\n').sort();
     assert.deepEqual(files(), titles.map(file).concat(jelly ? episodes : []).sort());
+    const denyWrite = movie => {
+      assert.ok(titles.map(file).includes(movie.path));
+      docker('exec', container, 'chmod', 'a-w', path.dirname(movie.path), movie.path);
+    };
     relay = await proxy(origin, kind, provider);
     console.log(kind, provider.version, 'indexed', files().length, 'synthetic files');
-    await run({ kind, provider, relay, movies, files });
+    await run({ kind, provider, relay, movies, files, denyWrite });
     relay.verify();
   } finally {
     relay?.close();

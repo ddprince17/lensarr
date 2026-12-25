@@ -98,7 +98,9 @@ async function review(page, item, lab, expect) {
   const btn = (parent, name) => parent.getByRole('button', { name, exact: true });
   const dialog = page.getByRole('dialog');
   lab.relay.select(item.id, item.parentId);
-  if (item.parentId) await page.getByRole('combobox', { name: 'Cleanup view' }).selectOption('episodes');
+  const view = page.getByRole('combobox', { name: 'Cleanup view' });
+  const mode = item.parentId ? 'episodes' : 'grouped';
+  if (await view.inputValue() !== mode) await view.selectOption(mode);
   const row = item.parentId
     ? page.locator('cleanup-candidates [data-scope$="~tv~1:2"]')
     : page.locator('cleanup-candidates .tv-browser-row').filter({ hasText: item.title });
@@ -140,12 +142,13 @@ async function exercise(browser, base, lab, expect) {
   page.on('pageerror', error => errors.push(error.message));
   try {
     const { api, imported } = await setup(page, base, lab, expect);
-    const [watched, selected] = lab.movies;
+    const [watched, selected, denied] = lab.movies;
     const cases = [watched, selected];
     if (lab.provider.episode) cases.push(lab.provider.episode);
+    cases.push(denied);
     let remaining = lab.files();
     for (const item of cases) {
-      const screenshot = lab.kind + (item.parentId ? '-episode' : '');
+      const screenshot = lab.kind + (item.parentId ? '-episode' : item === denied ? '-denied' : '');
       const { id, plan, confirm, reviewMs } = await review(page, item, lab, expect);
       const retain = item === watched;
       if (retain) {
@@ -153,6 +156,7 @@ async function exercise(browser, base, lab, expect) {
         await lab.provider.watched(item.id);
       } else {
         await page.screenshot({ path: path.join(output, screenshot + '-review.png'), fullPage: true });
+        if (item === denied) lab.denyWrite(item);
         lab.relay.allowDelete();
       }
       const submitted = page.waitForResponse(response => response.url().endsWith('/' + id + '/execute'));
@@ -164,10 +168,16 @@ async function exercise(browser, base, lab, expect) {
       lab.relay.verify();
       assert.equal(result.targets.length, 1);
       const target = result.targets[0];
-      assert.equal(target.status, retain ? 'skipped' : 'deleted', target.result);
+      const expected = retain ? 'skipped' : item === denied ? 'uncertain' : 'deleted';
+      assert.equal(target.status, expected, target.result);
       if (retain) assert.match(target.result, /inactivity window/i);
+      if (item === denied) {
+        assert.equal(target.executionFailure.phase, 'File deletion');
+        assert.ok(target.executionFailure.httpStatus >= 400);
+        console.log(lab.kind, 'refused deletion in a read-only folder. HTTP', target.executionFailure.httpStatus);
+      }
       assert.deepEqual(lab.relay.log.filter(entry => entry.startsWith('DELETE ')), retain ? [] : ['DELETE ' + lab.provider.deletion(item.id)]);
-      if (!retain) remaining = remaining.filter(file => file !== item.path);
+      if (expected === 'deleted') remaining = remaining.filter(file => file !== item.path);
       await until(() => lab.files().length === remaining.length, 'provider file removal', 15);
       assert.deepEqual(lab.files(), remaining);
       assert.equal((await api('GET', 'connections'))[0].lastSuccessfulSync, imported);
@@ -175,7 +185,8 @@ async function exercise(browser, base, lab, expect) {
       await expect(plan).toBeVisible();
       await expect(plan.locator('.cleanup-plan-title')).toHaveText(target.title);
       await expect(plan.locator('.cleanup-plan-meta').first()).toContainText('1 title ·');
-      if (retain) await expect(plan.locator('.cleanup-plan-issue')).toHaveText(target.result);
+      if (item === denied) await expect(plan).toContainText('Verification required');
+      if (expected !== 'deleted') await expect(plan.locator('.cleanup-plan-issue')).toHaveText(target.result);
       else await expect(plan.locator('.cleanup-plan-issue')).toHaveCount(0);
       console.log(lab.kind, item.title, target.status, lab.relay.log.length, 'provider requests after import. No library scan.',
         reviewMs, 'ms from notices confirmation to current review,', executionMs, 'ms from confirmation to history.');

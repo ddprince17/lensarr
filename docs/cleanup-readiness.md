@@ -27,9 +27,11 @@ node tests/browser/cleanup-providers.cjs
 
 The [browser test](../tests/browser/cleanup-providers.cjs) builds a Release publish, launches Lensarr with an empty temporary data directory and creates an administrator in Chrome. It configures the test connection and initial import through Lensarr's authenticated HTTP API. [The fixture](../tests/browser/cleanup-lab.cjs) creates separate, offline Docker networks, generates silent videos and puts them into temporary filesystems inside newly created servers. It accepts no live media URL, library mount or provider token. It never uses your existing Lensarr database.
 
-For each provider the test selects a movie in the browser, creates a draft, prepares a zero-day plan with no recipients, confirms the external notice step, opens the review, checks the path and tests the typed confirmation. It marks the first movie watched **after review** and verifies the file survives. It then approves another movie, verifies exactly one DELETE, checks the History result and compares the remaining physical files with the expected list. The third movie must stay untouched.
+For each provider the test selects a movie in the browser, creates a draft, prepares a zero-day plan with no recipients, confirms the external notice step, opens the review, checks the path and tests the typed confirmation. It marks the first movie watched **after review** and verifies the file survives. It then approves another movie, verifies exactly one DELETE, checks the History result and compares the remaining physical files with the expected list.
 
-On Jellyfin the test also selects S01E02 in the Episodes view. It verifies the reviewed path and the single episode DELETE, then checks that S01E01, S01E03 and both remaining movies still exist. Jellyfin assigns the series a new import date, so the fixture sets the series date to 2001 through Jellyfin’s admin API before Lensarr imports it. The normal minimum-age policy applies. An unexpected inventory request or changed sync timestamp fails the run. Review and History screenshots are saved in `artifacts/cleanup-smoke/`.
+On Jellyfin the test also selects S01E02 in the Episodes view. It verifies the reviewed path and the single episode DELETE, then checks that S01E01, S01E03 and the three remaining movies still exist. Jellyfin assigns the series a new import date, so the fixture sets the series date to 2001 through Jellyfin’s admin API before Lensarr imports it. The normal minimum-age policy applies.
+
+Finally the test withdraws write permission on a third generated movie and its folder **inside each temporary container**, after the review is open. It requires one rejected DELETE, an unchanged file list and a **Verification required** warning in History. A fourth movie remains untouched throughout. An unexpected inventory request, a second DELETE or a changed sync timestamp fails the run. Review and History screenshots are saved in `artifacts/cleanup-smoke/`.
 
 The ordinary unit and browser suites do not run this opt-in destructive fixture. If using a previously built publish, set `LENSARR_WEB_TEST_PUBLISH_PATH` to that directory. Leave it unset to test your checkout.
 
@@ -45,9 +47,11 @@ The starting revision was `a357a6d`. Both servers could already delete a simple 
 
 These counts describe the fixtures. Periodic playback sampling and artwork displayed in the browser can add separate requests. Actual work grows with selected titles, affected servers, episode counts and Jellyfin users. The TV inventory check can read all episodes **in a selected series**, including siblings needed to verify a shared file or parent rule. A separate disposable Plex API test deleted only S01E02 while retaining S01E01 and S01E03. That test supplied a synthetic older parent date. The automated Plex browser check covers movies.
 
+In the read-only fixture, Plex returned HTTP 400 and Jellyfin returned HTTP 500 at the **File deletion** step. The files stayed on disk. Those status codes have multiple causes. If you see one, first distinguish a failure during **Inventory verification** from a failed delete. For the latter, check the media server's deletion setting, operating-system service account, writable mount and parent directory permissions. Giving Lensarr direct write access to your media does not correct a provider permission problem.
+
 ### Review time
 
-A local browser run with generated media and zero waiting days reached a current review in 515–1,053 ms from notice confirmation. The history API showed each outcome within 578 ms of execution confirmation, including the episode case. The test checks that API every 400 ms. These timings illustrate one run on this host.
+A seven-case local browser run with generated media and zero waiting days reached a current review in 460–1,023 ms from notice confirmation. The history API showed each outcome within 584 ms of execution confirmation, including the episode and read-only cases. The test checks that API every 400 ms. These timings illustrate one run on this host.
 
 A separate Release-mode comparison used the same synthetic catalog for both versions. It contained 400 candidate movies, 41 series, 898 episodes and an unrelated movie with 2,000 history events. The simulated provider had no network delay. Timing covers review preparation through loading the manifest, excluding draft creation, notice delivery, display and execution.
 
@@ -76,11 +80,11 @@ python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.Cle
 
 | Area | What works in the checkout | Limit of the evidence |
 | --- | --- | --- |
-| Installation and access | The AMD64 container starts as a non-root user. Health, readiness, first administrator setup, login and desktop and mobile navigation passed. The test suite checks viewer restrictions and startup recovery. | Linux and a local Docker Engine were used. Back up and restore the data directory, including its keys, on the intended host before relying on it. |
+| Installation and access | The AMD64 container starts as a non-root user. Health, readiness, first administrator setup, login and desktop and mobile navigation passed. Replacing a non-demo container with another using the same volume retained the administrator and active session. | Linux and a local Docker Engine were used. Back up and restore the data directory, including its keys, on the intended host before relying on it. |
 | Reporting | The demo and test suites exercise synchronization, the overview, media, playback history, people, duplicate matching, preservation rules and exports. The disposable servers also exercise real imports and post-review playback. | Compare counts, history coverage, mapped accounts and shared paths with your actual servers. A missing playback source can affect which titles qualify. |
 | Notices and keep decisions | Browser tests exercise recipient access, links, requests, administrator decisions and cancelled plans. Delivery tests cover acceptance, retry and uncertain outcomes. | The destructive trial uses external confirmation with no recipients. It does not prove real email delivery or that your public links are reachable. |
 | Optional services | Automated fixtures cover provider responses, manager operations and AI rule selection. [Provider capabilities](provider-capabilities.md) describes the evidence and permissions for each integration. | No live Tautulli, Seerr, Radarr, Sonarr, mail or AI credentials were used. Enable only the integrations needed for your installation. |
-| Delivery | The source and history are on GitHub. The initial push failed workflow lint. This branch fixes that failure, builds from a clean checkout and produces a runnable local container. | Publishing a release image and validating deployment require an approved merge and successful release workflow. |
+| Delivery | The initial push to GitHub failed workflow lint. This branch fixes that failure, builds from a clean checkout and produces a runnable local container. | Publishing a release image and validating deployment require an approved merge and successful release workflow. |
 
 ## Diagnosing a blocked plan
 
