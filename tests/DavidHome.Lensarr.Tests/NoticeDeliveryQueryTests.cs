@@ -11,7 +11,7 @@ public sealed class NoticeDeliveryQueryTests
     [TestMethod]
     public async Task NamesAndMissingEmailAreSearchableBeforePagingAndProgressReadsNeverSubmitOrExposeProtectedMail()
     {
-        await using var fixture = new TestFixture();
+        await using var fixture = new TestFixture(new ManualTimeProvider(DateTimeOffset.UtcNow));
         await fixture.InitializeAsync();
         var batch = await PublicNoticeTestPlan.CreateAsync(fixture, items: 1, recipientCount: 13);
         var noEmail = (await fixture.Store.ReadAsync<Person>("recipient-12"))!;
@@ -38,7 +38,7 @@ public sealed class NoticeDeliveryQueryTests
         Assert.AreEqual(11, noEmailPage.Summary.Queued);
         var byName = await query.ReadAsync(batch.Id, new() { Search = "current readable", PageSize = 1 }, 5, fixture.Now, default);
         Assert.AreEqual(failed.Id, byName.Items.Single().Id);
-        Assert.IsTrue(byName.Items[0].CanRetry);
+        Assert.IsTrue(byName.Items[0].CanRetry, byName.Items[0].RetryBlocker);
         var byUnicode = await query.ReadAsync(batch.Id, new() { Search = "élodie", PageSize = 1 }, 5, fixture.Now, default);
         Assert.AreEqual(failed.Id, byUnicode.Items.Single().Id);
         var byEmail = await query.ReadAsync(batch.Id, new() { Search = failed.Recipient, PageSize = 1 }, 5, fixture.Now, default);

@@ -32,14 +32,15 @@ public interface IPlatformConnector
     /// <param name="connection">The configured source connection with its upstream identity and credentials.</param>
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>
     /// <param name="cancellationToken">Cancellation requested by the caller or host shutdown.</param>
-    /// <returns>Current root and leaf items whose fingerprint must match the approved inventory.</returns>
-    Task<SourceItem[]> ReadForDeletionAsync(Connection connection, SourceItem item, CancellationToken cancellationToken);
+    /// <returns>Current root and leaf items and any playback evidence returned with their metadata.</returns>
+    Task<ConnectorSnapshot> ReadForDeletionAsync(Connection connection, SourceItem item, CancellationToken cancellationToken);
     /// <summary>Refreshes recent history or targeted user counters immediately before deletion.</summary>
     /// <param name="connection">The configured source connection with its upstream identity and credentials.</param>
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>
+    /// <param name="inventory">Freshly verified items in this title, including any episode leaves.</param>
     /// <param name="cancellationToken">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>Current usage evidence; unavailable or ambiguous evidence must fail the operation.</returns>
-    Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection connection, SourceItem item, CancellationToken cancellationToken);
+    Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection connection, SourceItem item, IReadOnlyList<SourceItem> inventory, CancellationToken cancellationToken);
     /// <summary>Permanently removes the verified source item and its files through the provider API.</summary>
     /// <param name="connection">The configured source connection with its upstream identity and credentials.</param>
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>

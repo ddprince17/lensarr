@@ -43,29 +43,15 @@ public sealed class SqliteReadinessOutbox(string path) : IReadinessOutbox
         }
         if (plan.NoticeRecipientIds.Length > 0)
         {
-            // Traverse only captured identities and their canonical aliases. UNION terminates malformed cycles.
-            var people = await ReportingDb.ReadAsync<Person>(connection, transaction, """
-                WITH RECURSIVE ids(id) AS (
-                    SELECT value FROM json_each($ids)
-                    UNION SELECT json_extract(p.json,'$.mergedIntoId') FROM documents p JOIN ids ON p.id=ids.id
-                        WHERE p.type='Person' AND json_extract(p.json,'$.mergedIntoId') IS NOT NULL
-                    UNION SELECT p.id FROM documents p JOIN ids ON json_extract(p.json,'$.mergedIntoId')=ids.id WHERE p.type='Person')
-                SELECT json FROM documents WHERE type='Person' AND id IN (SELECT id FROM ids)
-                """, ct, ("$ids", JsonSerializer.Serialize(plan.NoticeRecipientIds))).ConfigureAwait(false);
-            var ids = JsonSerializer.Serialize(people.Select(person => person.Id));
-            var accounts = await ReportingDb.ReadAsync<ExternalUser>(connection, transaction, """
-                SELECT json FROM documents WHERE type='ExternalUser' AND (
-                    json_extract(json,'$.personId') IN (SELECT value FROM json_each($ids)) OR
-                    json_extract(json,'$.systemProfileId') IN (SELECT value FROM json_each($ids)) OR
-                    json_extract(json,'$.externalId')='0')
-                """, ct, ("$ids", ids)).ConfigureAwait(false);
+            var facts = await ReportingNoticeRecipients.ReadAsync(connection, transaction, plan.NoticeRecipientIds, ct).ConfigureAwait(false);
             var connections = await ReportingDb.ReadAsync<Connection>(connection, transaction,
                 "SELECT json FROM documents WHERE type='Connection'", ct).ConfigureAwait(false);
             var deliveries = await ReportingDb.ReadAsync<ReportDelivery>(connection, transaction,
                 "SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision", ct,
                 ("$batch", plan.Id), ("$revision", plan.Revision)).ConfigureAwait(false);
             var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, plan, ct).ConfigureAwait(false);
-            if (!NoticeRecipientSafety.ReadinessWithBindings(plan, connections, accounts, people, deliveries, approvals, now))
+            var revoked = await ReportingNoticeAcknowledgements.ReadScopeRevocationsAsync(connection, transaction, deliveries, ct).ConfigureAwait(false);
+            if (!NoticeRecipientSafety.ReadinessWithBindings(plan, connections, facts.Accounts, facts.People, deliveries, approvals, now, revoked))
             {
                 return null;
             }

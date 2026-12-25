@@ -109,9 +109,14 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 noSendEntry.ReasonCode == status.Reason &&
                 NoticeRecipientNoSendProof.ValidLedger(preparedBatch, noSendEntry, NoticeRecipientAcknowledgementBinding.Scope(batch, [])) &&
                 NoticeRecipientNoSendProof.MatchesDelivery(preparedBatch, noSendEntry, update);
-            var validOrdinaryExclusion = update.Status == DeliveryStatus.Excluded && status.Disposition == "excludable" &&
-                (update.ExclusionReason == NoticeExclusionReason.MissingEmail && status.Reason == "missingEmail" ||
-                    update.ExclusionReason == NoticeExclusionReason.SystemIdentity && status.SystemIdentity);
+            // An untouched queued envelope is classified as existing. Validate the proposed
+            // exclusion against current facts independently of that presentation status.
+            var exclusionFacts = update.Status == DeliveryStatus.Excluded && expected.ContainsKey(update.Id)
+                ? NoticeRecipientDisposition.Classify(batch, update.PersonId, person, status.SystemIdentity, false, null, requirements, now)
+                : status;
+            var validOrdinaryExclusion = update.Status == DeliveryStatus.Excluded && exclusionFacts.Disposition == "excludable" &&
+                (update.ExclusionReason == NoticeExclusionReason.MissingEmail && exclusionFacts.Reason == "missingEmail" ||
+                    update.ExclusionReason == NoticeExclusionReason.SystemIdentity && exclusionFacts.SystemIdentity);
             var invalid = update.Status == DeliveryStatus.Queued && (status.Disposition != "eligible" || person is null ||
                 !PersonEmail.SameMailbox(person.Email, update.Recipient) ||
                 !NoticeTokens.Equal(update.NoticePreferenceFingerprint, NoticeTokens.Preferences(person)) ||
@@ -120,6 +125,10 @@ internal sealed class SqliteNoticeQueueWriter(string path, TimeProvider clock, N
                 update.Status == DeliveryStatus.Excluded && !validOrdinaryExclusion && !validAutomaticNoSend;
             if (invalid)
             {
+                if (expected.TryGetValue(update.Id, out var original) && original.Status != DeliveryStatus.ReviewRequired)
+                {
+                    throw Conflict("Recipient details changed during preparation. The original envelope and its history were retained.");
+                }
                 if (status.Reason == "eligible")
                 {
                     status = status with

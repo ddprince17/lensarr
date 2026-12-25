@@ -21,6 +21,16 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
     private readonly ILogger<BackgroundOperations> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly Channel<Func<IServiceProvider, CancellationToken, Task>> queue =
         Channel.CreateBounded<Func<IServiceProvider, CancellationToken, Task>>(8);
+    private readonly WorkerWakeup wakeup = new();
+
+    internal void CheckDeadline(CleanupBatch batch)
+    {
+        if (batch.Status == BatchStatus.Waiting && batch.NoticeDays == 0)
+        {
+            wakeup.Notify();
+        }
+    }
+
     /// <summary>A user-safe description of the most recent queued operation failure.</summary>
     public string? LastError { get; private set; }
     /// <summary>Whether a synchronization or background worker operation is currently running.</summary>
@@ -39,6 +49,7 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
         {
             throw new ReportingException("The operation queue is full. Wait for current operations to finish.", 429);
         }
+        wakeup.Notify();
     }
 
     /// <inheritdoc />
@@ -105,7 +116,10 @@ public sealed class BackgroundOperations(IReportingStore store, IServiceScopeFac
             }
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                if (!queue.Reader.TryPeek(out _))
+                {
+                    await wakeup.WaitAsync(TimeProvider.System, stoppingToken);
+                }
             }
             catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
             {

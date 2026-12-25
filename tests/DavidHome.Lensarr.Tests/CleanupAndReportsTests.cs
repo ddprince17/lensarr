@@ -139,6 +139,7 @@ public sealed class CleanupAndReportsTests
         await f.Workflow.ConfirmNoticesAsync(batch.Id, "admin", default);
         await f.PrepareExecutionAsync(batch.Id);
         f.Plex.ReadFailure = new IOException("failure halfway through paging");
+        await f.Sync.RefreshConnectionAsync("plex", "admin", default);
         await f.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         Assert.AreEqual(0, f.Plex.Deletes);
         Assert.AreEqual(1, (await f.Catalog.ReadAsync()).Titles.Length);

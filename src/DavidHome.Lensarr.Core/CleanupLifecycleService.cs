@@ -42,11 +42,18 @@ public sealed class CleanupLifecycleService(IReportingStore store, OperationGate
                 if (batch.NoticeRecipientIds.Length > 0)
                 {
                     recipientPeople ??= await NoticeRecipientSafety.PeopleAsync(store, ct).ConfigureAwait(false);
-                    if ((NoticeRecipientSafety.RequiresReview(batch, recipientPeople) || batch.NoticeRecipientIds.Any(id => NoticeRecipientSafety.TemporarilyUnavailable(id, recipientPeople, clock.GetUtcNow(), batch))))
+                    if (!await NoticeRecipientSafety.CurrentReadinessAsync(store, batch, recipientPeople, clock.GetUtcNow(), ct).ConfigureAwait(false))
                     {
+                        const string message = "The wait has ended. Sync the media server and verify recipient permissions in People. If the original recipients or their access changed, cancel this plan and prepare new notices.";
+                        if (batch.WorkflowMessage != message)
+                        {
+                            batch.WorkflowMessage = message;
+                            await store.WriteAsync(batch, ct).ConfigureAwait(false);
+                        }
                         continue;
                     }
                 }
+                batch.WorkflowMessage = null;
                 batch.Status = BatchStatus.Ready;
                 batch.ReadyAt = clock.GetUtcNow();
                 var changes = new List<StoredChange> { ModelJson.Change(batch) };

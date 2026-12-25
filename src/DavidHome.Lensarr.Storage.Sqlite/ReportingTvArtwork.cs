@@ -8,9 +8,8 @@ namespace DavidHome.Lensarr.Storage.Sqlite;
 internal static class ReportingTvArtwork
 {
     internal static async Task<Dictionary<string, TvArtwork>> ReadAsync(SqliteConnection connection, SqliteTransaction transaction,
-        TvScopeRow[] rows, CancellationToken ct)
+        IReadOnlyDictionary<string, TvScopeRow> contexts, CancellationToken ct)
     {
-        var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, rows, ct).ConfigureAwait(false);
         await using var command = ReportingDb.Command(connection, transaction,
             "SELECT * FROM reporting_tv_artwork WHERE scope IN (SELECT value FROM json_each($keys)) ORDER BY scope,key",
             ("$keys", JsonSerializer.Serialize(contexts.Keys)));

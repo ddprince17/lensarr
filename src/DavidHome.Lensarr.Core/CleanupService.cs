@@ -69,10 +69,14 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
     private async Task<CleanupCandidate[]> PreviewSelectionsCoreAsync(CleanupPolicy policy, string[] keys, CancellationToken ct, CleanupBatch? currentPlan)
     {
         Validate(policy);
-        var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        return await OwnershipAsync(EvaluateSelections(snapshot, settings, policy, keys, await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false),
-            clock.GetUtcNow(), await UncertainKeysAsync(ct).ConfigureAwait(false)), ct, currentPlan).ConfigureAwait(false);
+        var selection = currentPlan ?? new CleanupBatch
+        {
+            Policy = policy,
+            Targets = keys.Distinct(StringComparer.Ordinal).Select(key => new CleanupTarget { ItemKey = key }).ToList()
+        };
+        var candidates = await reviews.PreviewAsync(selection, clock.GetUtcNow(), ct).ConfigureAwait(false);
+        var byKey = candidates.ToDictionary(candidate => candidate.Metrics.Item.Key, StringComparer.Ordinal);
+        return await OwnershipAsync([.. keys.Where(byKey.ContainsKey).Select(key => byKey[key])], ct, currentPlan).ConfigureAwait(false);
     }
 
     private async Task<CleanupCandidate[]> OwnershipAsync(CleanupCandidate[] candidates, CancellationToken ct, CleanupBatch? currentPlan = null, CatalogSnapshot? catalog = null, string[]? libraryIds = null)
@@ -270,55 +274,35 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         {
             throw new ReportingException("A fresh final review and explicit deletion confirmation are required.", 409);
         }
-        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
-        var confirmedReview = await reviews.ManifestAsync(batch.Id, batch.ExecutionReviewId, batch.Revision, true, ct).ConfigureAwait(false);
-        if (confirmedReview.Items.Length != batch.Targets.Count ||
-            batch.Targets.Any(target => !confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey &&
-                (!item.Eligible || item.Fingerprint == target.Fingerprint))))
+        var prepared = false;
+        try
         {
-            throw new ReportingException("The recorded final authorization does not match this plan. A fresh review is required.", 409);
-        }
-        var included = batch.Targets.Where(target => target.Status == TargetStatus.Pending &&
-            confirmedReview.Items.Any(item => item.ItemKey == target.ItemKey && item.Eligible)).Select(target => new CatalogTitle
+            await PrepareExecutionAsync(batch, batch.ExecutionReviewId, ct).ConfigureAwait(false);
+            using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
             {
-                Key = target.ItemKey,
-                ScopeKind = target.ScopeKind,
-                SeasonNumber = target.SeasonNumber,
-                EpisodeNumber = target.EpisodeNumber,
-                LibraryIds = target.LibraryIds,
-                AssetKeys = target.AssetKeys,
-                Sources = target.SourceItemIds.Concat(target.EpisodeSourceItemIds).Distinct().Select(source => new SourceItem { Id = source }).ToArray()
-            }).ToArray();
-        if (included.Length > 0)
-        {
-            var conflicts = await ownership.CheckAsync(included, ct, batch).ConfigureAwait(false);
-            if (conflicts.Length > 0)
-            {
-                throw new ReportingException("Existing plan ownership changed. Review the owning plans before executing this selection.", 409)
-                { CleanupPlans = conflicts };
-            }
-        }
-        foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
-        {
-            var item = confirmedReview.Items.Single(item => item.ItemKey == target.ItemKey);
-            target.ExecutionIncluded = item.Eligible;
-            target.Actions = [.. item.Actions.Select(action => action with { })];
-        }
-        using (await coordinator.EnterAsync(id, ct).ConfigureAwait(false))
-        {
-            if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
-            {
-                batch.Status = BatchStatus.Cancelled;
-                batch.FinishedAt = clock.GetUtcNow();
+                if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
+                {
+                    batch.Status = BatchStatus.Cancelled;
+                    batch.FinishedAt = clock.GetUtcNow();
+                    await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+                    return;
+                }
+                batch.Status = BatchStatus.Executing;
                 await _store.WriteAsync(batch, ct).ConfigureAwait(false);
-                return;
             }
-            batch.Status = BatchStatus.Executing;
-            await _store.WriteAsync(batch, ct).ConfigureAwait(false);
+            prepared = true;
+        }
+        finally
+        {
+            if (!prepared)
+            {
+                // No side effects have been claimed. Release only this queued attempt and
+                // leave its authorization consumed so recovery always requires a new review.
+                await reviews.ReleaseAsync(id, batch.ExecutionReviewId, clock.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+            }
         }
         try
         {
-            await _sync.RefreshUnlockedAsync(ct, actor, "cleanup").ConfigureAwait(false);
             await AuditAsync(actor, "batch.execution.started", id, ct).ConfigureAwait(false);
             foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
             {
@@ -379,26 +363,64 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         }
     }
 
+    private async Task PrepareExecutionAsync(CleanupBatch batch, string reviewId, CancellationToken ct)
+    {
+        await NoticeRecipientSafety.EnsureAsync(_store, batch, ct, clock.GetUtcNow()).ConfigureAwait(false);
+        var confirmedReview = await reviews.ManifestAsync(batch.Id, reviewId, batch.Revision, true, ct).ConfigureAwait(false);
+        var reviewed = confirmedReview.Items.ToDictionary(item => item.ItemKey, StringComparer.Ordinal);
+        if (reviewed.Count != batch.Targets.Count ||
+            batch.Targets.Any(target => !reviewed.TryGetValue(target.ItemKey, out var item) ||
+                item.Eligible && item.Fingerprint != target.Fingerprint))
+        {
+            throw new ReportingException("The recorded final authorization does not match this plan. A fresh review is required.", 409);
+        }
+        var included = batch.Targets.Where(target => target.Status == TargetStatus.Pending && reviewed[target.ItemKey].Eligible)
+            .Select(target => new CatalogTitle
+            {
+                Key = target.ItemKey,
+                ScopeKind = target.ScopeKind,
+                SeasonNumber = target.SeasonNumber,
+                EpisodeNumber = target.EpisodeNumber,
+                LibraryIds = target.LibraryIds,
+                AssetKeys = target.AssetKeys,
+                Sources = target.SourceItemIds.Concat(target.EpisodeSourceItemIds).Distinct().Select(source => new SourceItem { Id = source }).ToArray()
+            }).ToArray();
+        if (included.Length > 0)
+        {
+            var conflicts = await ownership.CheckAsync(included, ct, batch).ConfigureAwait(false);
+            if (conflicts.Length > 0)
+            {
+                throw new ReportingException("Existing plan ownership changed. Review the owning plans before executing this selection.", 409)
+                { CleanupPlans = conflicts };
+            }
+        }
+        foreach (var target in batch.Targets.Where(target => target.Status == TargetStatus.Pending))
+        {
+            var item = reviewed[target.ItemKey];
+            target.ExecutionIncluded = item.Eligible;
+            target.Actions = [.. item.Actions.Select(action => action with { })];
+        }
+    }
+
     private async Task ExecuteTargetAsync(CleanupBatch batch, CleanupTarget target, string actor, CancellationToken ct)
     {
-        var snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        var title = CleanupScopes.Resolve(new CatalogSnapshot(snapshot.Connections, snapshot.Sources, snapshot.Titles, snapshot.Identities), target.ItemKey, batch.Policy.LibraryIds);
-        await RefreshDeletionEvidenceAsync(target, title, snapshot, ct).ConfigureAwait(false);
+        var before = await RequireEligibleTargetAsync(batch, target, ct).ConfigureAwait(false);
+        var selected = before.Candidate.Metrics.Item;
+        var destinations = new List<string>();
+        var planned = CleanupActions.Build(selected, Snapshot(before), destinations);
+        if (destinations.Count != 0 || !planned.Select(action => action.ConfigurationStamp)
+            .SequenceEqual(target.Actions.Select(action => action.ConfigurationStamp)))
+        {
+            throw new ReportingException("The configured destination changed after final review. Create a new reviewed plan.", 409);
+        }
+        await RefreshDeletionEvidenceAsync(target, selected, before, ct).ConfigureAwait(false);
         if (await IsCancellationRequestedAsync(batch, ct).ConfigureAwait(false))
         {
             return;
         }
-        snapshot = await _catalog.ReadAsync(ct).ConfigureAwait(false);
-        var settings = await _store.ReadAsync<AppSettings>("settings", ct).ConfigureAwait(false) ?? new();
-        var candidate = EvaluateSelections(snapshot, settings, batch.Policy, [target.ItemKey],
-            await _store.ReadAllAsync<KeepRequest>(ct).ConfigureAwait(false), clock.GetUtcNow(),
-            await UncertainKeysAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.Metrics.Item.Key == target.ItemKey);
-        if (candidate is null || !candidate.Eligible || candidate.Metrics.Item.Fingerprint != target.Fingerprint)
-        {
-            throw new ReportingException("Item changed or no longer qualifies: " +
-                string.Join("; ", candidate?.Reasons ?? ["missing item"]), 409);
-        }
-        title = candidate.Metrics.Item;
+        var current = await RequireEligibleTargetAsync(batch, target, ct).ConfigureAwait(false);
+        var snapshot = Snapshot(current);
+        var title = current.Candidate.Metrics.Item;
         var actionReasons = new List<string>();
         var currentActions = await ActionsAsync(title, snapshot, actionReasons, ct).ConfigureAwait(false);
         if (actionReasons.Count > 0 || CleanupActions.Stamp(currentActions) != CleanupActions.Stamp(target.Actions))
@@ -407,6 +429,20 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         }
         await VerifyInactiveAsync(target, title, snapshot, ct).ConfigureAwait(false);
         await DeleteTitleAsync(batch, target, title, snapshot, actor, ct).ConfigureAwait(false);
+    }
+
+    private static LibrarySnapshot Snapshot(CleanupTargetEvidence evidence) =>
+        new(evidence.Connections, evidence.Sources, [evidence.Candidate.Metrics.Item], [], [], [], [], [], [], []);
+
+    private async Task<CleanupTargetEvidence> RequireEligibleTargetAsync(CleanupBatch batch, CleanupTarget target, CancellationToken ct)
+    {
+        var evidence = await reviews.ReadTargetAsync(batch, target, clock.GetUtcNow(), ct).ConfigureAwait(false);
+        if (evidence is null || !evidence.Candidate.Eligible || evidence.Candidate.Metrics.Item.Fingerprint != target.Fingerprint)
+        {
+            throw new ReportingException("Item changed or no longer qualifies: " +
+                string.Join("; ", evidence?.Candidate.Reasons ?? ["missing item"]), 409);
+        }
+        return evidence;
     }
 
     /// <summary>Resolves exact finite manager addresses during review and rechecks them before execution.</summary>
@@ -441,32 +477,56 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
         return actions;
     }
 
-    private async Task RefreshDeletionEvidenceAsync(CleanupTarget target, CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
+    private async Task RefreshDeletionEvidenceAsync(CleanupTarget target, CatalogTitle title, CleanupTargetEvidence evidence, CancellationToken ct)
     {
         if (_runtime.DemoMode)
         {
             return;
         }
+        var originals = evidence.Sources.ToDictionary(x => x.Id);
+        var changes = new List<StoredChange>();
+        var checkedServers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in title.ScopeKind == CleanupScopeKind.WholeTitle ? title.Sources : title.ParentSources)
         {
-            var c = snapshot.Connections.First(x => x.Id == source.ConnectionId);
+            var c = evidence.Connections.Single(x => x.Id == source.ConnectionId);
+            if (checkedServers.Add(c.Id))
+            {
+                await ExecuteProviderAsync(target, c, "Server identity verification", () => _sync.VerifyCleanupServerAsync(c, ct), ct).ConfigureAwait(false);
+            }
             var adapter = _sync.Adapter(c);
-            var verified = await ExecuteProviderAsync(target, c, "Inventory verification", () => adapter.ReadForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
-            var originals = snapshot.Sources.ToDictionary(x => x.Id);
+            var inventory = await ExecuteProviderAsync(target, c, "Inventory verification", () => adapter.ReadForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
+            var verified = inventory.Items;
+            var ids = verified.Select(x => x.Id).ToHashSet();
+            if (ids.Count != verified.Count || !ids.Contains(source.Id) || verified.Any(item =>
+                item.ConnectionId != c.Id || item.LibraryId != source.LibraryId ||
+                (item.Id == source.Id ? item.Kind != source.Kind || item.ExternalId != source.ExternalId :
+                    source.Kind != MediaKind.Series || item.Kind != MediaKind.Episode || item.SeriesExternalId != source.ExternalId)))
+            {
+                throw new ReportingException("The provider did not verify the exact original library membership. Sync and review again.", 409);
+            }
+            // A live resume marker can disappear without a replacement counter. Veto this
+            // attempt without storing the transient marker as permanent playback history.
+            if (inventory.Counters.Any(counter => counter.HasResumePosition))
+            {
+                throw new ReportingException("The provider reports an unfinished playback position. Finish or clear it before reviewing this title again.", 409);
+            }
             foreach (var item in verified)
             {
                 item.FirstObservedAt = originals.GetValueOrDefault(item.Id)?.FirstObservedAt ?? clock.GetUtcNow();
                 item.PosterImage ??= originals.GetValueOrDefault(item.Id)?.PosterImage;
+                item.SeasonPoster ??= originals.GetValueOrDefault(item.Id)?.SeasonPoster;
                 item.LastObservedAt = clock.GetUtcNow();
+                changes.Add(ModelJson.Change(item));
             }
-            var ids = verified.Select(x => x.Id).ToHashSet();
-            var removed = snapshot.Sources.Where(x => x.ConnectionId == c.Id &&
-                (source.Kind == MediaKind.Movie ? x.Id == source.Id : x.SeriesExternalId == source.ExternalId) && !ids.Contains(x.Id));
-            await _store.CommitAsync(verified.Select(ModelJson.Change)
-                .Concat(removed.Select(x => ModelJson.Change(x with { Available = false }))), ct).ConfigureAwait(false);
-            var usage = await ExecuteProviderAsync(target, c, "Recent usage verification", () => adapter.ReadUsageForDeletionAsync(c, source, ct), ct).ConfigureAwait(false);
-            await _store.CommitAsync(usage.Events.Select(ModelJson.Change).Concat(usage.Counters.Select(ModelJson.Change)), ct).ConfigureAwait(false);
+            var removed = evidence.Sources.Where(x => source.Kind == MediaKind.Series && x.ConnectionId == c.Id &&
+                x.SeriesExternalId == source.ExternalId && !ids.Contains(x.Id));
+            changes.AddRange(removed.Select(x => ModelJson.Change(x with { Available = false })));
+            var usage = await ExecuteProviderAsync(target, c, "Recent usage verification", () => adapter.ReadUsageForDeletionAsync(c, source, verified, ct), ct).ConfigureAwait(false);
+            var externalIds = verified.Select(item => item.ExternalId).ToHashSet();
+            changes.AddRange(usage.Events.Where(play => externalIds.Contains(play.ExternalItemId)).Select(ModelJson.Change));
+            changes.AddRange(inventory.Counters.Concat(usage.Counters).Where(counter => externalIds.Contains(counter.ExternalItemId)).Select(ModelJson.Change));
         }
+        await _store.CommitAsync(changes, ct).ConfigureAwait(false);
     }
 
     private async Task VerifyInactiveAsync(CleanupTarget target, CatalogTitle title, LibrarySnapshot snapshot, CancellationToken ct)
@@ -536,7 +596,9 @@ public sealed class CleanupService(IReportingStore store, CatalogService catalog
             : target.Actions.Any(action => action.Status == "succeeded") || target.DeletedSourceItemIds.Length > 0
                 ? "Some provider changes were confirmed. Inspect individual outcomes before creating a fresh reviewed plan."
                 : "No media changes were confirmed. Check this connection's API compatibility, permissions and server logs before creating a fresh reviewed plan.";
-        return $"{failure.Phase} failed on {failure.Provider} ({failure.ConnectionName}){status}. {next}";
+        var guidance = failure.Phase == "Inventory verification" && failure.HttpStatus is null
+            ? " Check the item's library membership and file inventory, then sync this server." : "";
+        return $"{failure.Phase} failed on {failure.Provider} ({failure.ConnectionName}){status}.{guidance} {next}";
     }
 
     private async Task DeleteTitleAsync(CleanupBatch batch, CleanupTarget target, CatalogTitle title,

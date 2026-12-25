@@ -11,6 +11,7 @@ internal sealed class FakeConnector(ProviderKind kind) : IPlatformConnector, IEp
     public ProviderKind Kind => kind;
     public ConnectorSnapshot Snapshot { get; set; } = new();
     public SourceItem[] Verified { get; set; } = [];
+    public List<UsageCounter> MetadataCounters { get; set; } = [];
     public ConnectorSnapshot Usage { get; set; } = new();
     public ActivePlayback[] Active { get; set; } = [];
     public Exception? ReadFailure { get; set; }
@@ -28,15 +29,21 @@ internal sealed class FakeConnector(ProviderKind kind) : IPlatformConnector, IEp
     public Func<CancellationToken, Task>? Unmonitor { get; set; }
     public Exception? UnmonitorFailure { get; set; }
     public Func<Connection, CancellationToken, Task<ProbeResult>>? Probe { get; set; }
-    public Task<ProbeResult> ProbeAsync(Connection c, CancellationToken ct) => Probe is not null ? Probe(c, ct) : Task.FromResult(new ProbeResult("test-server", "1", [], []));
+    public Task<ProbeResult> ProbeAsync(Connection c, CancellationToken ct) => Probe is not null ? Probe(c, ct) : Task.FromResult(new ProbeResult(c.ServerIdentity ?? "test-server", "1", [], []));
     public Task<ConnectorSnapshot> ReadAsync(Connection c, DateTimeOffset? since, CancellationToken ct) =>
         Read is not null ? Read(ct) : ReadFailure is null ? Task.FromResult(Snapshot) : Task.FromException<ConnectorSnapshot>(ReadFailure);
     public Task<ActivePlayback[]> ActiveAsync(Connection c, CancellationToken ct) => Task.FromResult(Active);
     public Task<PlaybackObservation[]> ObserveAsync(Connection c, CancellationToken ct) => ObservationFailure is null ?
         Task.FromResult(Observations) : Task.FromException<PlaybackObservation[]>(ObservationFailure);
-    public Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => VerificationFailure is null ?
-        Task.FromResult(Verified) : Task.FromException<SourceItem[]>(VerificationFailure);
-    public Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => Task.FromResult(Usage);
+    public Task<ConnectorSnapshot> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => VerificationFailure is null ?
+        Task.FromResult(new ConnectorSnapshot
+        {
+            Items = Verified.Where(source => source.ConnectionId == c.Id && (source.Id == item.Id ||
+                item.Kind == MediaKind.Series && source.SeriesExternalId == item.ExternalId)).ToList(),
+            Counters = MetadataCounters
+        }) :
+        Task.FromException<ConnectorSnapshot>(VerificationFailure);
+    public Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, IReadOnlyList<SourceItem> inventory, CancellationToken ct) => Task.FromResult(Usage);
     public Task DeleteAsync(Connection c, SourceItem item, CancellationToken ct)
     {
         Deletes++;

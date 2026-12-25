@@ -20,4 +20,15 @@ internal static class ReportingNoticeAcknowledgements
             ("$ids", ids)).ConfigureAwait(false);
         return new(approvals, revoked.Select(row => row.Id).ToArray());
     }
+
+    internal static async Task<IReadOnlySet<string>> ReadScopeRevocationsAsync(SqliteConnection connection, SqliteTransaction transaction,
+        ReportDelivery[] deliveries, CancellationToken ct)
+    {
+        var captures = deliveries.Select(delivery => delivery.CurrentNoticeScopeCapture).OfType<CurrentNoticeScopeCapture>()
+            .Select(CurrentNoticeScopeCaptureBinding.RevocationId).ToArray();
+        var revoked = await ReportingDb.ReadAsync<CurrentNoticeScopeCaptureRevocation>(connection, transaction,
+            "SELECT json FROM documents WHERE type='CurrentNoticeScopeCaptureRevocation' AND id IN (SELECT value FROM json_each($ids))",
+            ct, ("$ids", JsonSerializer.Serialize(captures))).ConfigureAwait(false);
+        return revoked.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+    }
 }

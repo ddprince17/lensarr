@@ -80,16 +80,15 @@ public sealed class CleanupReviewHeartbeatTests
         var proxy = (ReviewRenewalProxy)reviews;
         proxy.Inner = store;
         proxy.BusyRenewals = 1;
-        var sources = await fixture.Store.ReadAllAsync<SourceItem>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
-        fixture.Plex.Read = async ct =>
+        fixture.Plex.Probe = async (connection, ct) =>
         {
             Interlocked.Increment(ref reads);
             entered.TrySetResult();
             await release.Task.WaitAsync(ct);
-            return new ConnectorSnapshot { CatalogComplete = true, Items = [.. sources] };
+            return new ProbeResult(connection.ServerIdentity!, "1", [], []);
         };
         using var services = new ServiceCollection().AddSingleton(new CleanupReviewPreparationService(store, fixture.Sync, fixture.Cleanup, clock)).BuildServiceProvider();
         using var worker = new CleanupReviewWorker(reviews, services.GetRequiredService<IServiceScopeFactory>(), new StartupState(clock),
@@ -145,7 +144,7 @@ public sealed class CleanupReviewHeartbeatTests
         }
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.Plex.Read = async ct =>
+        fixture.Plex.Probe = async (connection, ct) =>
         {
             entered.TrySetResult();
             try
@@ -156,7 +155,7 @@ public sealed class CleanupReviewHeartbeatTests
             {
                 cancelled.TrySetResult();
             }
-            return new ConnectorSnapshot();
+            return new ProbeResult(connection.ServerIdentity!, "1", [], []);
         };
         using var services = new ServiceCollection().AddSingleton(new CleanupReviewPreparationService(store, fixture.Sync, fixture.Cleanup, clock)).BuildServiceProvider();
         using var worker = new CleanupReviewWorker(reviews, services.GetRequiredService<IServiceScopeFactory>(), new StartupState(clock),
@@ -184,8 +183,7 @@ public sealed class CleanupReviewHeartbeatTests
             Assert.IsFalse((await store.StatusAsync(job.BatchId, clock.GetUtcNow(), default)).CanConfirm);
             Assert.AreEqual(0, fixture.Plex.Deletes);
             var runs = await fixture.HistoryStore.ReadPageAsync(null, null, 1, 10, fixture.Now.AddDays(-1), default);
-            Assert.AreEqual(6, runs.Items.Length);
-            Assert.IsTrue(runs.Items.All(run => run.Status == SyncRunStatus.Cancelled && run.Trigger == "cleanup-review" && run.RequestedBy == "system"));
+            Assert.AreEqual(0, runs.Items.Length, "A cancelled review must not create import runs.");
         }
         finally
         {
@@ -331,4 +329,29 @@ public sealed class CleanupReviewHeartbeatTests
 
     private static Task Renew(CleanupReviewWorker worker, CleanupReviewJob job, CancellationTokenSource lease) =>
         (Task)typeof(CleanupReviewWorker).GetMethod("RenewAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(worker, [job, lease])!;
+
+    [TestMethod]
+    public async Task WorkerNotificationsCoalesceAndPreserveScheduledRecovery()
+    {
+        var clock = new DispatchTestClock(DateTimeOffset.UtcNow);
+        var wakeup = new WorkerWakeup();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var idle = wakeup.WaitAsync(clock, timeout.Token);
+        Assert.IsFalse(idle.IsCompleted);
+        wakeup.Notify();
+        await idle;
+
+        wakeup.Notify();
+        wakeup.Notify();
+        await wakeup.WaitAsync(clock, timeout.Token);
+        var periodic = wakeup.WaitAsync(clock, timeout.Token);
+        Assert.IsFalse(periodic.IsCompleted);
+        clock.Fire(await clock.ScheduledAsync(TimeSpan.FromSeconds(2)));
+        await periodic;
+
+        using var shutdown = new CancellationTokenSource();
+        var stopping = wakeup.WaitAsync(clock, shutdown.Token);
+        shutdown.Cancel();
+        await Assert.ThrowsExceptionAsync<TaskCanceledException>(() => stopping);
+    }
 }

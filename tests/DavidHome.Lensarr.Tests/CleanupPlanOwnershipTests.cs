@@ -392,10 +392,14 @@ public sealed class CleanupPlanOwnershipTests
         var scopes = evidence.Candidates.Select(candidate => candidate.Metrics.Item).ToArray();
         await fixture.Store.WriteAsync(Batch("legacy-other", scopes));
         fixture.Plex.Read = _ => throw new InvalidOperationException("Ownership rejection must precede provider reads.");
+        fixture.Plex.Probe = (_, _) => throw new InvalidOperationException("Ownership rejection must precede provider probes.");
         var error = await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.ExecuteAsync(job.BatchId, "admin", default));
         Assert.AreEqual(409, error.StatusCode);
         Assert.AreEqual("legacy-other", error.CleanupPlans!.Single().OwningPlanId);
-        Assert.AreEqual(BatchStatus.Queued, (await fixture.Store.ReadAsync<CleanupBatch>(job.BatchId))!.Status);
+        var released = (await fixture.Store.ReadAsync<CleanupBatch>(job.BatchId))!;
+        Assert.AreEqual(BatchStatus.Ready, released.Status);
+        Assert.IsNull(released.ExecutionReviewId);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => reviews.ConsumeAsync(job.BatchId, review.Id, "admin", fixture.Now, default));
         Assert.AreEqual(0, fixture.Plex.Deletes);
         Assert.AreEqual(0, fixture.Plex.Unmonitors);
     }
