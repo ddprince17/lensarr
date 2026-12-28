@@ -1,7 +1,6 @@
 services:
   lensarr:
     image: ${LENSARR_IMAGE:?Set LENSARR_IMAGE to a published tag or digest}
-    platform: linux/amd64
     restart: unless-stopped
     ports:
       - "${LENSARR_PORT:-8080}:8080"

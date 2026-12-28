@@ -34,10 +34,13 @@ fi
 # An older job can reach an environment after a newer publication. It must not
 # replace the current channel with its older, otherwise valid image digest.
 channel_image="${LENSARR_IMAGE%@*}:$channel"
-docker pull "$channel_image" >/dev/null
-digests=$(docker image inspect "$channel_image" --format '{{json .RepoDigests}}')
-current=$(printf '%s' "$digests" | python3 -c 'import json,os,sys; print("true" if os.environ["LENSARR_IMAGE"] in json.load(sys.stdin) else "false")')
-if [[ "$current" != true ]]; then
+# Compare the registry index, independently of the local Docker engine's platform.
+current=$(docker buildx imagetools inspect "$channel_image" --format '{{.Manifest.Digest}}')
+if [[ ! "$current" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+  echo "Cannot determine the current digest for $channel_image." >&2
+  exit 1
+fi
+if [[ "${LENSARR_IMAGE#*@}" != "$current" ]]; then
   printf 'A newer %s image superseded this deployment; no container changes were made.\n' "$channel"
   exit 0
 fi

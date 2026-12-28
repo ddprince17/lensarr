@@ -1,0 +1,153 @@
+name: Linux container images
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+    outputs:
+      image:
+        value: ${{ jobs.prepare.outputs.image }}
+      version:
+        value: ${{ jobs.prepare.outputs.version }}
+      environment:
+        value: ${{ jobs.prepare.outputs.environment }}
+      digest:
+        value: ${{ jobs.publish.outputs.digest }}
+
+jobs:
+  prepare:
+    name: Choose image version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.image.outputs.image || 'lensarr' }}
+      version: ${{ steps.image.outputs.version || '0.0.0-local' }}
+      channel: ${{ steps.image.outputs.channel }}
+      published: ${{ steps.image.outputs.published || 'false' }}
+      environment: ${{ steps.image.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        if: inputs.publish
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        if: inputs.publish
+        with:
+          dotnet-version: '10.0.x'
+      - name: Calculate and validate GitVersion once for both platforms
+        id: image
+        if: inputs.publish
+        env:
+          DOTNET_ROLL_FORWARD: Major
+          VERSION_FILE: ${{ runner.temp }}/gitversion.json
+        run: |
+          dotnet tool restore
+          dotnet tool run dotnet-gitversion /config GitVersion.yml /nofetch /output json > "$VERSION_FILE"
+          python3 scripts/prepare-release.py
+      - name: Use a local image for pull requests
+        if: "!inputs.publish"
+        run: echo "No registry login, push or release for this run."
+
+  native:
+    name: Build and test linux/${{ matrix.arch }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      ARCH: ${{ matrix.arch }}
+      IMAGE: ${{ needs.prepare.outputs.image }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PUBLISHED: ${{ needs.prepare.outputs.published }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: inputs.publish
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build a single native image
+        id: build
+        if: env.PUBLISHED == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          # Stage untagged manifests by digest. Only the final job can move release tags.
+          outputs: ${{ inputs.publish && format('type=image,name={0},oci-mediatypes=true,push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker' }}
+          tags: ${{ !inputs.publish && 'lensarr:check' || '' }}
+          provenance: false
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=lensarr-${{ matrix.arch }}
+          cache-to: type=gha,scope=lensarr-${{ matrix.arch }},mode=max
+      - name: Verify platform, revision, readiness and embedded version
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash scripts/test-container-image.sh
+      - uses: actions/upload-artifact@v7
+        if: inputs.publish && env.PUBLISHED == 'false'
+        with:
+          name: tested-image-${{ matrix.arch }}
+          path: artifacts/images/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    name: Publish the tested image index and GitHub Release
+    needs: [prepare, native]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: needs.prepare.outputs.published == 'false'
+        with:
+          pattern: tested-image-*
+          path: artifacts/images
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Combine the tested manifests and create the tag through GitHub Releases
+        id: push
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          PUBLISHED: ${{ needs.prepare.outputs.published }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish-release.sh
