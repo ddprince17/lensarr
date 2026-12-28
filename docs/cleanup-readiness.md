@@ -19,7 +19,7 @@ Lensarr can delete files through both providers in an isolated installation. Bef
 
 ## Repeat the real-provider check
 
-Run from the repository root on a Linux AMD64 host with local Docker Engine, the .NET 10 SDK, Node.js 24 and npm, GNU tar, FFmpeg and Chrome or Chromium. Allow access to the package registries for the initial build and image pulls. Set `LENSARR_CHROME_PATH` if Chrome is installed in a different location. The host must be able to reach its own Docker bridge addresses.
+Run from the repository root on a Linux AMD64 host with local Docker Engine, the .NET 11 SDK, Node.js 26 and npm, GNU tar, FFmpeg and Chrome or Chromium. Allow access to the package registries for the initial build and image pulls. Set `LENSARR_CHROME_PATH` if Chrome is installed in a different location. The host must be able to reach its own Docker bridge addresses.
 
 ```bash
 node tests/browser/cleanup-providers.cjs

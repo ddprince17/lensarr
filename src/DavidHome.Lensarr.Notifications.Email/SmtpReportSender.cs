@@ -1,5 +1,6 @@
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;

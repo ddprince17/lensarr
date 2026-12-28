@@ -16,6 +16,7 @@ for key in list(environment):
     if key.startswith(("GITHUB_", "GITLAB_", "CI_", "GITVERSION_")):
         environment.pop(key)
 environment["DOTNET_ROLL_FORWARD"] = "Major"
+environment["DO_NOT_TRACK"] = "1"
 
 def command(args, cwd=ROOT, *, expected=0, extra_environment=None):
     result = subprocess.run(args, cwd=cwd, env=environment | (extra_environment or {}), text=True,
@@ -35,8 +36,8 @@ with tempfile.TemporaryDirectory(prefix="lensarr-version-") as temporary:
         return command(["git", *args], repository).strip()
 
     def version():
-        output = command(["dotnet", "tool", "run", "dotnet-gitversion", "/targetpath", str(repository),
-                          "/config", str(repository / "GitVersion.yml"), "/nofetch", "/output", "json"])
+        output = command(["dotnet", "tool", "run", "dotnet-gitversion", "--", "--target-path", str(repository),
+                          "--config", str(repository / "GitVersion.yml"), "--no-fetch", "--output", "json"])
         return json.loads(output)["SemVer"]
 
     def commit(message):

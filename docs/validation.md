@@ -126,7 +126,7 @@ Exception regression checks distinguish provider outages from normalization defe
 
 Routing review compared all 45 original method/path pairs: resource paths are preserved with the new `/api/v1` prefix, and `/health` remains unversioned. API calls and report-download links use one frontend URL helper. The published host includes `Asp.Versioning.Mvc`, its HTTP/abstractions dependencies, compiled views and frontend assets.
 
-The earlier email integration restore identified [CVE-2026-84008](https://github.com/advisories/GHSA-846f-f764-76mx) and [CVE-2026-70162](https://github.com/advisories/GHSA-2fmv-rv2c-59x7) in its transitive `System.Security.Cryptography.Pkcs` dependency. The email project now references the patched package directly. During cleanup validation, the npm audit and the solution-wide NuGet check including transitive dependencies both completed without reported vulnerabilities.
+The earlier email integration restore identified [CVE-2026-84008](https://github.com/advisories/GHSA-846f-f764-76mx) and [CVE-2026-70162](https://github.com/advisories/GHSA-2fmv-rv2c-59x7) in its transitive `System.Security.Cryptography.Pkcs` dependency. The email project pinned the patched package directly until the MailKit 5 and .NET 11 upgrade removed that dependency. During cleanup validation, the npm audit and the solution-wide NuGet check including transitive dependencies both completed without reported vulnerabilities.
 
 ## Remaining environment validation
 

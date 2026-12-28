@@ -15,7 +15,7 @@ variables:
 
 .application-base:
   stage: validate
-  image: mcr.microsoft.com/dotnet/sdk:10.0-noble
+  image: mcr.microsoft.com/dotnet/sdk:11.0
   timeout: 45m
   variables:
     # Bound scripts early enough to retain cleanup and artifact-upload headroom.
@@ -32,7 +32,7 @@ variables:
       - .npm/
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends ca-certificates curl python3 git xz-utils
-    - curl --fail --silent --show-error --location https://nodejs.org/dist/v24.18.0/node-v24.18.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
+    - curl --fail --silent --show-error --location https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
     - node --version && dotnet --version
 
 application-checks:
@@ -72,7 +72,7 @@ application-checks:
       - artifacts/publish/
       # In-process browser fixtures serve the generated checkout assets.
       - src/DavidHome.Lensarr/wwwroot/
-      - src/DavidHome.Lensarr/obj/Release/net10.0/compressed/
+      - src/DavidHome.Lensarr/obj/Release/net11.0/compressed/
       - tests/DavidHome.Lensarr.Tests/bin/Release/
 
 application-unit-tests:
