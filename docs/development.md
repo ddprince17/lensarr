@@ -14,7 +14,7 @@ Open [localhost:5080](http://localhost:5080). To stop it, run `docker compose -p
 
 ## Build the web host and tests
 
-Requires .NET 10 SDK and Node.js 24.
+Requires .NET 11 SDK and Node.js 26.
 
 ```bash
 cd src/DavidHome.Lensarr/Frontend

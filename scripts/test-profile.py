@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 
 PROFILES = ('unit', 'integration', 'browser', 'performance', 'tooling')
 ROOT = Path(__file__).resolve().parent.parent
-ASSEMBLY = ROOT / 'tests/DavidHome.Lensarr.Tests/bin/Release/net10.0/DavidHome.Lensarr.Tests.dll'
+ASSEMBLY = ROOT / 'tests/DavidHome.Lensarr.Tests/bin/Release/net11.0/DavidHome.Lensarr.Tests.dll'
 MANIFEST = ROOT / 'tests/test-profiles.json'
 UNIT_SETTINGS = ROOT / 'tests/unit.runsettings'
 NAMESPACE = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}

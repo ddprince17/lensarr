@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS frontend
 WORKDIR /build/Frontend
 COPY src/DavidHome.Lensarr/Frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY src/DavidHome.Lensarr/Frontend/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG VERSION=0.0.0-local
 ARG REVISION=local
 WORKDIR /build
@@ -16,7 +16,7 @@ COPY --from=frontend /build/wwwroot/dist/ ./src/DavidHome.Lensarr/wwwroot/dist/
 RUN dotnet restore src/DavidHome.Lensarr/DavidHome.Lensarr.csproj --locked-mode
 RUN dotnet publish src/DavidHome.Lensarr/DavidHome.Lensarr.csproj --no-restore -c Release -o /publish -p:UseAppHost=false -p:Version="$VERSION" -p:SourceRevisionId="$REVISION"
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 ARG VERSION=0.0.0-local
 ARG REVISION=local
 LABEL org.opencontainers.image.title="Lensarr" \
