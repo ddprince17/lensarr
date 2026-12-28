@@ -8,7 +8,7 @@ Initial plan agreed on 2026-10-09. The owner accepted the recommended answers to
 - Plex or Jellyfin works independently. Both may connect to the same files.
 - Current stable platform versions are the initial compatibility target.
 - ASP.NET Core / C# on .NET 10, with Lit, TypeScript and Tailwind CSS.
-- One AMD64 Docker image, SQLite and a persistent application-data volume.
+- One Docker image for Linux AMD64 and ARM64, SQLite and a persistent application-data volume.
 - Local administrator/viewer accounts; optional OIDC is a future extension.
 - Administrators see named viewing statistics. Viewers see their own statistics and anonymous totals.
 - Movies and whole-series cleanup; retain episode-level viewing information.
@@ -129,6 +129,6 @@ Each phase contributes to the complete requested application; phases do not repl
 
 ## Implementation outcome
 
-The solution, provider adapters, analytics, reviewed cleanup, exceptions, notifications, local authorization, Lit/Tailwind interface, isolated demo, Docker/Compose files, CI and documentation are implemented. Local validation includes an AMD64 Docker build and real Plex and Jellyfin deletion using generated media. The [readiness assessment](cleanup-readiness.md) lists outstanding installation checks and the procedure for a controlled trial. The initial release seed is 0.1.0.
+The solution, provider adapters, analytics, reviewed cleanup, exceptions, notifications, local authorization, Lit/Tailwind interface, isolated demo, Docker/Compose files, CI and documentation are implemented. Local validation includes AMD64 and ARM64 Docker builds and real Plex and Jellyfin deletion using generated media. The [readiness assessment](cleanup-readiness.md) lists outstanding installation checks and the procedure for a controlled trial. The initial release seed is 0.1.0.
 
 Plex cloud identifiers from Seerr are not silently equated to PMS account IDs. See [provider capabilities](provider-capabilities.md) and [architecture](architecture.md) for the final evidence and matching rules.

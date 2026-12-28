@@ -17,7 +17,9 @@ Lensarr is a self-hosted dashboard for **Plex and Jellyfin**. See what people wa
 
 ## Run in Docker
 
-Use Docker with **Linux AMD64 (x86-64)** containers. The app includes its own database. You need one persistent volume, a free port and a network route to your media server. Choose **one** of the following options. Neither requires a source checkout.
+Lensarr runs on **Linux AMD64 (x86-64)** and **Linux ARM64 (64-bit ARM)**. Both use the same image tag. Docker automatically selects the right build for your host.
+
+The app includes its own database. You need one persistent volume, a free port and a network route to your media server. Choose **one** of the following options. Neither requires a source checkout.
 
 ### Option 1. Docker run
 
@@ -62,15 +64,22 @@ Both examples listen only on the Docker host. If port 8080 is busy, change the m
 <details>
 <summary>Install from GitHub Releases without a registry connection</summary>
 
-Download `compose.yaml`, `lensarr-linux-amd64.tar.gz` and `SHA256SUMS` from the [same release](https://github.com/ddprince17/lensarr/releases/latest). Transfer all three to an empty directory on the Docker host. On Linux, run
+Download `compose.yaml`, `SHA256SUMS` and **one** image archive from the [same release](https://github.com/ddprince17/lensarr/releases/latest). Run `uname -m` on the Linux Docker host to choose the archive.
+
+| Host architecture | Download |
+| --- | --- |
+| `x86_64` (AMD64) | `lensarr-linux-amd64.tar.gz` |
+| `aarch64` or `arm64` (ARM64) | `lensarr-linux-arm64.tar.gz` |
+
+Transfer the three files to an empty directory on the Docker host and run
 
 ```sh
-sha256sum -c SHA256SUMS &&
-docker load --input lensarr-linux-amd64.tar.gz &&
+sha256sum --check --ignore-missing SHA256SUMS &&
+docker load --input lensarr-linux-*.tar.gz &&
 docker compose up -d --pull never
 ```
 
-The downloaded Compose file uses the exact version included in the archive.
+Check that both downloaded files show `OK`. The checksum command skips the archive for the other architecture. The downloaded Compose file uses the exact version included in the archive.
 
 </details>
 
@@ -130,7 +139,9 @@ Stop Lensarr and back up the **entire `lensarr-data` volume**, including `/data/
 - **Compose** — run `docker compose pull` and `docker compose up -d`. If you downloaded the pinned Compose file, update its image version first.
 - **Docker run** — run `docker pull ghcr.io/ddprince17/lensarr:latest`, stop and remove the old container with `docker stop lensarr && docker rm lensarr`, then repeat the [original command](#option-1-docker-run) using the same volume.
 
-`latest` tracks stable builds. To pin a version, replace `:latest` with an exact image tag from [GitHub Releases](https://github.com/ddprince17/lensarr/releases), such as `:0.1.0`. GitVersion calculates the version from Git history. GitHub Releases creates the matching `v0.1.0` tag on the tested commit. [Release policy and automation](docs/deployment.md#versions-and-channels) explains patch increments, beta builds and retries.
+`latest` tracks stable builds. To pin a version, replace `:latest` with an exact image tag from [GitHub Releases](https://github.com/ddprince17/lensarr/releases), such as `:0.1.1`. GitVersion calculates the version from Git history. GitHub Releases creates the matching `v0.1.1` tag on the tested commit. [Release policy and automation](docs/deployment.md#versions-and-channels) explains patch increments, beta builds and retries.
+
+**Upgrading from 0.1.0 on ARM64?** That release was AMD64-only. Use `latest` or version `0.1.1` or later and remove any `platform: linux/amd64` line from your old Compose file so Docker selects ARM64.
 
 ## Troubleshooting and further reading
 

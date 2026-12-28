@@ -80,11 +80,11 @@ python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.Cle
 
 | Area | What works in the checkout | Limit of the evidence |
 | --- | --- | --- |
-| Installation and access | The AMD64 container starts as a non-root user. Health, readiness, first administrator setup, login and desktop and mobile navigation passed. Replacing a non-demo container with another using the same volume retained the administrator and active session. | Linux and a local Docker Engine were used. Back up and restore the data directory, including its keys, on the intended host before relying on it. |
+| Installation and access | The AMD64 and ARM64 containers start as a non-root user. The AMD64 trial also covered first administrator setup, login and desktop and mobile navigation. Replacing a non-demo container with another using the same volume retained the administrator and active session. | Linux and a local Docker Engine were used. Back up and restore the data directory, including its keys, on the intended host before relying on it. |
 | Reporting | The demo and test suites exercise synchronization, the overview, media, playback history, people, duplicate matching, preservation rules and exports. The disposable servers also exercise real imports and post-review playback. | Compare counts, history coverage, mapped accounts and shared paths with your actual servers. A missing playback source can affect which titles qualify. |
 | Notices and keep decisions | Browser tests exercise recipient access, links, requests, administrator decisions and cancelled plans. Delivery tests cover acceptance, retry and uncertain outcomes. | The destructive trial uses external confirmation with no recipients. It does not prove real email delivery or that your public links are reachable. |
 | Optional services | Automated fixtures cover provider responses, manager operations and AI rule selection. [Provider capabilities](provider-capabilities.md) describes the evidence and permissions for each integration. | No live Tautulli, Seerr, Radarr, Sonarr, mail or AI credentials were used. Enable only the integrations needed for your installation. |
-| Delivery | The [release workflow](deployment.md) checks the AMD64 container and embedded version before publishing to GitHub. | Verify your own server address, network access and persistent storage after installation. |
+| Delivery | The [release workflow](deployment.md) checks readiness, health, revision and embedded version on native AMD64 and ARM64 runners before publishing shared tags. | Verify your own server address, network access and persistent storage after installation. |
 
 ## Diagnosing a blocked plan
 

@@ -71,6 +71,7 @@ jobs:
         run: |
           python3 scripts/test-versioning.py
           python3 scripts/test-release.py
+          python3 scripts/test-deployment.py
       - name: Check file organization and formatting
         run: |
           python3 scripts/check-file-organization.py
@@ -88,12 +89,10 @@ jobs:
           docker compose config --quiet
           docker compose -f compose.yaml -f compose.build.yaml config --quiet
           LENSARR_IMAGE=ghcr.io/example/lensarr:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
-      - name: Verify dependency changes against SMTP, SQLite and the production container
+      - name: Verify dependency changes against SMTP and SQLite
         if: startsWith(github.head_ref, 'deps/lensarr-') || startsWith(github.ref, 'refs/heads/deps/lensarr-')
         run: |
           dotnet test tests/DavidHome.Lensarr.Tests --no-build -c Release --filter 'FullyQualifiedName~CSharpReadabilityTests|FullyQualifiedName~SmtpReportSenderTests|FullyQualifiedName~SmtpNoticeContentTests|FullyQualifiedName~StartupSqliteCancellationTests'
-          docker build -t lensarr:dependency-check .
-          EXPECTED_VERSION=0.0.0-local bash scripts/smoke-container.sh lensarr:dependency-check
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -109,7 +108,7 @@ jobs:
 
   approve-dependencies:
     name: Approve verified dependency updates
-    needs: validate
+    needs: [validate, check-images]
     if: >-
       github.event_name == 'pull_request' && github.repository == 'ddprince17/lensarr' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -233,81 +232,31 @@ jobs:
             artifacts/tests/
             artifacts/browser/
 
+  check-images:
+    name: Native container checks
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/images.yml
+
   publish:
-    name: Publish AMD64 image and GitHub Release
+    name: Publish multi-architecture image and GitHub Release
     needs: validate
     if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.test_profile == 'none') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # Serializes version/tag publication across stable and beta branches.
+    # Hold the lock from version calculation through creation of the release tag.
     concurrency:
       group: lensarr-publication
       cancel-in-progress: false
     permissions:
       contents: write
       packages: write
-    outputs:
-      image: ${{ steps.image.outputs.image }}
-      digest: ${{ steps.push.outputs.digest }}
-      version: ${{ steps.image.outputs.version }}
-      environment: ${{ steps.image.outputs.environment }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '11.0.x'
-      - name: Calculate GitVersion
-        env:
-          DO_NOT_TRACK: "1"
-          DOTNET_ROLL_FORWARD: Major
-        run: |
-          dotnet tool restore
-          dotnet tool run dotnet-gitversion -- --config GitVersion.yml --no-fetch --output json > "$RUNNER_TEMP/gitversion.json"
-      - name: Validate version and prepare image tags
-        id: image
-        env:
-          VERSION_FILE: ${{ runner.temp }}/gitversion.json
-        run: python3 scripts/prepare-release.py
-      - uses: docker/setup-buildx-action@v4
-      - name: Build the versioned image
-        if: steps.image.outputs.published == 'false'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: lensarr:check
-          build-args: |
-            VERSION=${{ steps.image.outputs.version }}
-            REVISION=${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Smoke-test, publish to GHCR and create the release tag through GitHub Releases
-        id: push
-        env:
-          IMAGE: ${{ steps.image.outputs.image }}
-          VERSION: ${{ steps.image.outputs.version }}
-          CHANNEL: ${{ steps.image.outputs.channel }}
-          PUBLISHED: ${{ steps.image.outputs.published }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/publish-release.sh
+    uses: ./.github/workflows/images.yml
+    with:
+      publish: true
 
   deploy:
     name: Deploy to Docker host
     needs: publish
     if: vars.LENSARR_DEPLOY_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, X64, 'lensarr-${{ needs.publish.outputs.environment }}']
+    runs-on: [self-hosted, Linux, 'lensarr-${{ needs.publish.outputs.environment }}']
     environment:
       name: ${{ needs.publish.outputs.environment }}
     concurrency:
