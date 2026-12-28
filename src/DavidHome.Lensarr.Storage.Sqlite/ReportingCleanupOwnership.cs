@@ -30,9 +30,12 @@ internal static class ReportingCleanupOwnership
             SELECT id FROM documents d WHERE type='CleanupBatch' AND id=$id AND json_extract(json,'$.revision')=$revision
               AND json_extract(json,'$.status')=$status AND json_extract(json,'$.cancellationRequestedAt') IS NULL
               AND json_array_length(json,'$.targets')=json_array_length($targets)
-              AND NOT EXISTS(SELECT 1 FROM json_each(d.json,'$.targets') frozen WHERE NOT EXISTS(
-                SELECT 1 FROM json_each($targets) captured WHERE json_extract(captured.value,'$.itemKey')=json_extract(frozen.value,'$.itemKey')
-                  AND json_extract(captured.value,'$.fingerprint')=json_extract(frozen.value,'$.fingerprint')))
+              AND NOT EXISTS(
+                SELECT json_extract(value,'$.itemKey'), json_extract(value,'$.fingerprint'), count(*)
+                FROM json_each(d.json,'$.targets') GROUP BY 1,2
+                EXCEPT
+                SELECT json_extract(value,'$.itemKey'), json_extract(value,'$.fingerprint'), count(*)
+                FROM json_each($targets) GROUP BY 1,2)
               AND NOT EXISTS(SELECT 1 FROM documents c WHERE c.type='CleanupCancellation' AND c.id=$id AND json_extract(c.json,'$.revision')=$revision)
             """, ("$id", currentPlan.Id), ("$revision", currentPlan.Revision), ("$status", currentPlan.Status.ToString().ToLowerInvariant()),
             ("$targets", JsonSerializer.Serialize(currentPlan.Targets.Select(target => new { target.ItemKey, target.Fingerprint }), ModelJson.Options)));

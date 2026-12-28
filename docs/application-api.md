@@ -138,16 +138,30 @@ Plex runs include `historyScope` (`all-retained` or `incremental`) and an option
 | POST `/exceptions/preview` | `{rule}`; validate and list current matches |
 | POST `/exceptions/ai-draft` | `{prompt}`; validated proposal, explanation, unresolved terms and current matches; no persistence |
 | POST `/cleanup/preview` | `CleanupPolicy` body and listing query parameters; cursor-paged eligibility and blocking reasons. `includeSeriesParents=true` also retains ineligible series parents for child discovery before paging; it leaves their eligibility and captured policy unchanged and does not reveal other blocked rows unless `showBlocked=true`. |
-| GET/POST `/cleanup/batches` | List plans (`activity=active/history/ready/cancelled/completed/issues`) or create `{name,policy,itemKeys}` |
+| POST `/cleanup/selections/preview` | `{policy,itemKeys}` returns the selected scopes with eligibility, reasons, warnings, ownership and fingerprints |
+| GET `/cleanup/ownership/plans` | List active owners for `itemKey` and optional `libraryIds`, with cursor paging |
+| GET/POST `/cleanup/batches` | List plans (`activity=active/history/ready/cancelled/completed/issues`, optional `summaries=true`) or create `{name,policy,itemKeys,scopeFingerprints}`. Finite TV selections require fingerprints keyed by item key. |
+| GET `/cleanup/batches/{id}/targets` | Page through targets for the specified `revision` and optional `version` |
 | GET `/cleanup/summary` | Exact server totals across all pages/searches, notice defaults and SMTP availability |
-| POST `/cleanup/batches/{id}/prepare-notices` | `{noticeDays:0..365,requireNotices:true/false,notifyByEmail:true/false,readyEmail:""}`; capture notice consent only, validating the current requirement; an enabled readiness email requires an explicit recipient and SMTP |
+| POST `/cleanup/batches/{id}/prepare-notices` | `{expectedRevision,noticeDays:0..365,requireNotices:true/false,notifyByEmail:true/false,readyEmail:""}` captures notice consent and validates the current requirement. A readiness email requires a recipient and SMTP. |
 | POST `/cleanup/batches/{id}/notices` | `{confirmation:"NOTICES SENT"}`; explicit external delivery confirmation starts the captured wait |
-| POST `/cleanup/batches/{id}/review` | Refresh evidence; return current eligibility, exact provider operations and a one-use 15-minute review ID |
-| POST `/cleanup/batches/{id}/execute` | `{reviewId,confirmation:"DELETE MEDIA"}`; consume that current review and queue its exact operations |
+| POST `/cleanup/batches/{id}/review` | `{expectedRevision,lastSeenGeneration?,refresh}` returns HTTP 202 and the preparation status. Use `refresh:false` to open and `true` to request fresh checks. |
+| GET `/cleanup/batches/{id}/review/status` | Poll the status URL from `Location` for progress, current revision, generation, expiration, `canConfirm` and the one-use `reviewId` |
+| GET `/cleanup/batches/{id}/review/items` | Review selected titles and eligibility for the completed generation |
+| GET `/cleanup/batches/{id}/review/items/{itemPosition}/episodes` | Page through the captured episode labels for this title |
+| GET `/cleanup/batches/{id}/review/items/{itemPosition}/actions` | Page through proposed provider operations |
+| GET `/cleanup/batches/{id}/review/items/{itemPosition}/actions/{actionPosition}/files` | Page through the exact files for an operation |
+| POST `/cleanup/batches/{id}/execute` | `{reviewId,confirmation:"DELETE MEDIA"}` consumes a current review once. HTTP 202 acknowledges the queue request. Track the outcome in the plan and its targets. |
 | POST `/cleanup/batches/{id}/cancel` | Durably cancel pre-execution plans or request stopping remaining work; an in-flight operation may finish |
 | POST `/cleanup/batches/{id}/ready-email/retry` | `{confirmation:"RESEND EMAIL"}`; explicit retry after checking a failed/uncertain readiness email |
 | POST `/cleanup/batches/{id}/targets/{key}/resolve` | `{confirmation:"VERIFIED OUTCOME",filesDeleted:true/false}`; independent verification of a file outcome |
 | POST `/cleanup/batches/{id}/targets/{key}/actions/{index}/resolve` | Same body; record whether one uncertain monitoring/deletion operation was applied, without replay |
+
+With `summaries=true`, `targets` stays empty. Single-title headers include `singleTargetTitle`. Completed single-title plans expose `singleTargetIssue` for a skipped, failed or uncertain result. The fields are null for multi-title plans. Load `/targets` for full records, provider actions and verification details.
+
+Use `revision=batchRevision` and `generation=completedGeneration` from status for **every** review page. Provide optional `cursor` and `pageSize` (default 25). Only confirm when `canConfirm` is true and after reviewing the full scope. A previous generation may remain readable during refresh. Stale, provisional, expired and consumed reviews cannot authorize deletion. Reviews expire after at most 15 minutes. When a new review is required, discard old cursors and confirmation text.
+
+Preparation reads local evidence for the selected titles and checks the affected servers. Execution verifies each target against the provider before submitting its operations. Neither step starts a full sync. Keep ordinary media imports current.
 
 All of these are admin routes. Policies include `inactiveDays`, `minimumAgeDays`, `includeNeverPlayed`, `neverPlayedAgeDays`, nullable `maximumPlays`/`minimumSizeBytes`, `libraryIds` and `kinds` (`movie`, `series`). Confirmed history, protections and current provider checks always apply. The app never accepts arbitrary file paths for deletion.
 

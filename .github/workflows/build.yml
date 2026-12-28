@@ -65,6 +65,12 @@ jobs:
         run: |
           dotnet restore DavidHome.Lensarr.sln --locked-mode
           dotnet tool restore
+      - name: Test GitVersion and GitHub release publication
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          python3 scripts/test-versioning.py
+          python3 scripts/test-release.py
       - name: Check file organization and formatting
         run: |
           python3 scripts/check-file-organization.py
@@ -77,12 +83,11 @@ jobs:
         run: dotnet build tests/DavidHome.Lensarr.Tests --no-restore -c Release -m:1 -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
       - name: Run business-logic unit tests and verify discovery
         run: python3 scripts/test-profile.py unit
-      - name: Validate deployment manifests
-        env:
-          LENSARR_IMAGE: ghcr.io/example/lensarr:0.0.0-local
+      - name: Validate installation, source build and deployment manifests
         run: |
           docker compose config --quiet
-          docker compose -f compose.deploy.yaml config --quiet
+          docker compose -f compose.yaml -f compose.build.yaml config --quiet
+          LENSARR_IMAGE=ghcr.io/example/lensarr:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -134,7 +139,8 @@ jobs:
           DOTNET_ROLL_FORWARD: Major
         run: |
           if [[ "$LENSARR_TEST_PROFILE" == "browser" || "$LENSARR_TEST_PROFILE" == "performance" ]]; then
-            export LENSARR_CHROME_PATH="$(cd src/DavidHome.Lensarr/Frontend && node -p "require('@playwright/test').chromium.executablePath()")"
+            LENSARR_CHROME_PATH="$(cd src/DavidHome.Lensarr/Frontend && node -p "require('@playwright/test').chromium.executablePath()")"
+            export LENSARR_CHROME_PATH
           fi
           lensarr_selection=()
           if [[ -n "$LENSARR_TEST_METHOD" ]]; then
@@ -150,7 +156,7 @@ jobs:
             artifacts/browser/
 
   publish:
-    name: Publish AMD64 image
+    name: Publish AMD64 image and GitHub Release
     needs: validate
     if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.test_profile == 'none') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))
     runs-on: ubuntu-24.04
@@ -172,6 +178,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
@@ -180,7 +187,7 @@ jobs:
           DOTNET_ROLL_FORWARD: Major
         run: |
           dotnet tool restore
-          dotnet tool run dotnet-gitversion /config GitVersion.yml /output json > "$RUNNER_TEMP/gitversion.json"
+          dotnet tool run dotnet-gitversion /config GitVersion.yml /nofetch /output json > "$RUNNER_TEMP/gitversion.json"
       - name: Validate version and prepare image tags
         id: image
         env:
@@ -188,6 +195,7 @@ jobs:
         run: python3 scripts/prepare-release.py
       - uses: docker/setup-buildx-action@v4
       - name: Build the versioned image
+        if: steps.image.outputs.published == 'false'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -198,44 +206,23 @@ jobs:
             VERSION=${{ steps.image.outputs.version }}
             REVISION=${{ github.sha }}
           labels: |
-            org.opencontainers.image.title=Lensarr
-            org.opencontainers.image.version=${{ steps.image.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke-test the image and embedded version
-        env:
-          EXPECTED_VERSION: ${{ steps.image.outputs.version }}
-        run: bash scripts/smoke-container.sh lensarr:check
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the tested image
+      - name: Smoke-test, publish to GHCR and create the release tag through GitHub Releases
         id: push
         env:
           IMAGE: ${{ steps.image.outputs.image }}
           VERSION: ${{ steps.image.outputs.version }}
           CHANNEL: ${{ steps.image.outputs.channel }}
-        run: |
-          for tag in "$VERSION" "$CHANNEL" "sha-$GITHUB_SHA"; do
-            docker tag lensarr:check "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
-          done
-          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin))')
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-      - name: Record the published version in Git
-        env:
-          VERSION: ${{ steps.image.outputs.version }}
-        run: |
-          tag="v$VERSION"
-          if ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1; then
-            git tag "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-          fi
-          printf 'Published `%s:%s` at `%s`.\n' '${{ steps.image.outputs.image }}' "$VERSION" '${{ steps.push.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+          PUBLISHED: ${{ steps.image.outputs.published }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish-release.sh
 
   deploy:
     name: Deploy to Docker host

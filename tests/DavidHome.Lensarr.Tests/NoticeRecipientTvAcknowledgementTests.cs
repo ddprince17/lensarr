@@ -107,8 +107,7 @@ public sealed class NoticeRecipientTvAcknowledgementTests
             Email = "tv@example.test",
             ReportEnabled = true,
             LibraryAccessConfirmed = true,
-            AllowedLibraryIds = ["plex:tv"],
-            LibraryAccessInvalidatedAt = clock.Now
+            AllowedLibraryIds = ["plex:tv"]
         };
         var batch = new CleanupBatch
         {
@@ -123,7 +122,11 @@ public sealed class NoticeRecipientTvAcknowledgementTests
         };
         await fixture.Store.CommitAsync([ModelJson.Change(person), ModelJson.Change(batch), ModelJson.Change(new AppSettings { Smtp = new() { Host = "smtp.example.test" } })]);
         clock.Now = clock.Now.AddSeconds(1);
+        // Fresh access is sufficient for a first send. A changed mailbox while the message
+        // is being rendered produces a real, unattempted hold for the approval workflow.
+        fixture.Renderer.BeforeRender = () => fixture.Store.WriteAsync(person with { Email = "updated-tv@example.test" });
         var result = await fixture.Reports.QueueAsync(batch.Id, "admin", default);
+        fixture.Renderer.BeforeRender = null;
         Assert.AreEqual(0, result.Queued);
         Assert.AreEqual(1, result.HeldReview);
         return (batch, seed);

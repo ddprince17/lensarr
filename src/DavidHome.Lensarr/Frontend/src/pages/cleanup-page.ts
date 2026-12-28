@@ -22,7 +22,9 @@ export class CleanupPage extends ControllerView<CleanupController> {
             class="tab ${this.controller.state.tab === 'candidates' ? 'active' : ''}"
             aria-pressed=${this.controller.state.tab === 'candidates'}
             @click=${() => {
+              if (this.controller.state.tab === 'candidates') return;
               this.controller.state.tab = 'candidates';
+              void this.controller.loadCandidates();
             }}
           >
             Cleanup candidates

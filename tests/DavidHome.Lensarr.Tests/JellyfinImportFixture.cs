@@ -94,8 +94,8 @@ internal sealed class JellyfinImportFixture : IDisposable
                 };
                 break;
             case "Library/VirtualFolders":
-                var libraries = new[] { new { ItemId = "library", Name = "All media", CollectionType } };
-                body = IncludeOtherLibrary ? [.. libraries, new { ItemId = "excluded", Name = "Excluded library", CollectionType = (string?)"movies" }] : libraries;
+                var libraries = new[] { new { ItemId = "library", Name = "All media", CollectionType, Locations = new[] { "/media" } } };
+                body = IncludeOtherLibrary ? [.. libraries, new { ItemId = "excluded", Name = "Excluded library", CollectionType = (string?)"movies", Locations = new[] { "/other" } }] : libraries;
                 break;
             case "Users":
                 body = Enumerable.Range(0, Users).Select(index => new { Id = "user" + index, Name = "Person " + index, PrimaryImageTag = "avatar-" + index }).ToArray();

@@ -2,6 +2,7 @@ using Asp.Versioning;
 using DavidHome.Lensarr.Api;
 using DavidHome.Lensarr.Contracts;
 using DavidHome.Lensarr.Models;
+using DavidHome.Lensarr.Operations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -11,13 +12,17 @@ namespace DavidHome.Lensarr.Controllers;
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/cleanup/batches/{id}/review")]
 [Authorize(Policy = "admin")]
-public sealed class CleanupReviewsController(ICleanupReviewStore reviews, TimeProvider clock) : ReportingControllerBase
+public sealed class CleanupReviewsController(ICleanupReviewStore reviews, TimeProvider clock, CleanupReviewWorker worker) : ReportingControllerBase
 {
     /// <summary>Durably requests preparation without waiting for provider imports.</summary>
     [HttpPost]
     public async Task<IActionResult> PrepareAsync(string id, [FromBody] CleanupReviewInput input, CancellationToken ct)
     {
         var status = await reviews.RequestAsync(id, input.ExpectedRevision, input.LastSeenGeneration, input.Refresh, clock.GetUtcNow(), ct);
+        if (status.Status == "queued" && status.EligibleAt <= clock.GetUtcNow())
+        {
+            worker.Notify();
+        }
         return AcceptedAtRoute("CleanupReviewStatus", new { id, version = "1" }, status);
     }
 

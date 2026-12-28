@@ -25,7 +25,7 @@ public sealed class SqliteTvScopeQueries(string path) : ITvScopeQueries
         var cursor = new ListingCursor(request, "scope-overview:" + rootKey + ":" + scopeKey, [new("id")]);
         var metrics = await ReportingTvScopeMetadata.MetricsAsync(connection, transaction, [row], request, null, cursor, ct).ConfigureAwait(false);
         var contexts = await ReportingTvScopeMetadata.ContextAsync(connection, transaction, [row], ct).ConfigureAwait(false);
-        var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, [row], ct).ConfigureAwait(false);
+        var artwork = await ReportingTvArtwork.ReadAsync(connection, transaction, contexts, ct).ConfigureAwait(false);
         return new()
         {
             Scope = row.Context,

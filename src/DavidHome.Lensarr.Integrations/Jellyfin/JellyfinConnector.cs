@@ -317,6 +317,10 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
     public override async Task<PlaybackObservation[]> ObserveAsync(Connection c, CancellationToken ct)
     {
         using var sessions = await Http.GetAsync(c, "Sessions", ct).ConfigureAwait(false);
+        if (sessions.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new ReportingException("Jellyfin returned an invalid playback session list.", 502);
+        }
         return
         [
             .. sessions.RootElement.Elements().Where(x => x.Get("NowPlayingItem").Text("Type") is "Movie" or "Episode")
@@ -335,7 +339,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         Http.SendAsync(c, HttpMethod.Delete, "Items/" + E(item.ExternalId), null, ct);
 
     /// <inheritdoc />
-    public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
+    public override async Task<ConnectorSnapshot> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
         var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Movie ? "movies" : "tvshows");
         // The single-item user-library endpoint requires a user identity even for an authenticated API key.
@@ -343,7 +347,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         using var response = await Http.GetAsync(c, "Items?ids=" + E(item.ExternalId) +
             "&fields=DateCreated,Genres,Tags,ProviderIds,MediaSources,Path&enableUserData=false&enableImages=false", ct).ConfigureAwait(false);
         var rows = response.RootElement.Get("Items");
-        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1)
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1 || response.RootElement.Int("TotalRecordCount", 1) != 1)
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
@@ -352,6 +356,7 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
         {
             throw new ReportingException("Jellyfin could not verify the original item before deletion.", 409);
         }
+        var folder = await VerifyLibraryAsync(c, item, root.Text("Name"), ct).ConfigureAwait(false);
         var items = new List<SourceItem> { ParseItem(c, library, root) };
         if (item.Kind == MediaKind.Series)
         {
@@ -361,82 +366,130 @@ public sealed class JellyfinConnector(PlatformHttp http, ILogger<JellyfinConnect
                 {
                     throw new ReportingException("Jellyfin returned an episode outside the verified parent. Resync and review this plan.", 409);
                 }
-                items.Add(ParseItem(c, library, row));
+                var episode = ParseItem(c, library, row);
+                // A grouped series may span physical locations. Require both the freshly verified
+                // series relationship and complete containment in the captured virtual folder.
+                if (episode.Files.Count == 0 || episode.Files.Any(file => !IsInLibrary(file.Path, folder.Locations)))
+                {
+                    throw new ReportingException("Jellyfin could not verify episode library membership. Check the library paths and sync this server.", 409);
+                }
+                items.Add(episode);
             }
         }
-        await VerifyLibraryAsync(c, item, [.. items], root, ct).ConfigureAwait(false);
-        return [.. items];
+        return new ConnectorSnapshot { Items = items };
     }
 
-    private async Task VerifyLibraryAsync(Connection connection, SourceItem captured, SourceItem[] inventory, JsonElement metadata, CancellationToken ct)
+    private static bool IsInLibrary(string path, string[]? locations)
+    {
+        var normalized = path.Replace('\\', '/');
+        return !normalized.Split('/').Any(segment => segment is "." or "..") &&
+            locations is not null && locations.Any(root => !string.IsNullOrWhiteSpace(root) &&
+                normalized.StartsWith(root.Replace('\\', '/').TrimEnd('/') + "/", StringComparison.Ordinal));
+    }
+
+    private async Task<JellyfinVirtualFolder> VerifyLibraryAsync(Connection connection, SourceItem captured, string name, CancellationToken ct)
     {
         var folders = await Http.GetAsync<JellyfinVirtualFolder?[]>(connection, "Library/VirtualFolders", ct).ConfigureAwait(false);
-        var matches = folders.Where(folder => folder is not null &&
+        var matches = folders.OfType<JellyfinVirtualFolder>().Where(folder =>
             (Guid.TryParse(folder.ItemId, out var id) ? id.ToString("N") : folder.ItemId) == captured.LibraryId).ToArray();
-        if (matches.Length != 1 || connection.LibraryIds.Length > 0 && !connection.LibraryIds.Contains(captured.LibraryId))
+        if (matches.Length != 1 || connection.LibraryIds.Length > 0 && !connection.LibraryIds.Contains(captured.LibraryId) ||
+            !JellyfinMediaTypes.Catalog(matches[0].CollectionType).Contains(captured.Kind) || string.IsNullOrWhiteSpace(name))
         {
-            throw new ReportingException("The exact Jellyfin library is missing, ambiguous or no longer allowed. Resync and review this plan.", 409);
+            throw new ReportingException("The exact Jellyfin library or item name is missing, ambiguous or no longer allowed. Sync and review this plan.", 409);
         }
-        // A positive search result is a subset of the same authoritative recursive library query.
-        // Never combine IDs with ParentId: Jellyfin can bypass folder expansion for ID queries.
-        // A missing/renamed/unsearchable movie falls back to the complete query below, never to stale IDs.
-        var name = metadata.Text("Name");
-        if (captured.Kind == MediaKind.Movie && inventory.Length == 1 && !string.IsNullOrWhiteSpace(name))
+
+        // IDs can bypass folder expansion. Require the exact ID in a separate library-scoped
+        // search, and never turn an ignored filter or a search miss into a catalog import.
+        using var response = await Http.GetAsync(connection, $"Items?parentId={E(captured.LibraryId)}&recursive=true&startIndex=0&limit=250" +
+            $"&includeItemTypes={captured.Kind}&searchTerm={E(name)}&excludeItemTypes=BoxSet&collapseBoxSetItems=false" +
+            "&enableImages=false&enableUserData=false&enableTotalRecordCount=true", ct).ConfigureAwait(false);
+        var rows = response.RootElement.Get("Items");
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 250 ||
+            response.RootElement.Int("TotalRecordCount", rows.GetArrayLength()) != rows.GetArrayLength())
         {
-            await foreach (var row in _items.ReadAsync(connection, captured.LibraryId, null, [MediaKind.Movie], ct, searchTerm: name).ConfigureAwait(false))
-            {
-                if (row.GuidText("Id") == captured.ExternalId)
-                {
-                    if (row.Text("Type") != "Movie")
-                    {
-                        throw new ReportingException("Fresh Jellyfin library membership returned a changed item type. Resync and review the original item.", 409);
-                    }
-                    return;
-                }
-            }
+            throw new ReportingException("Jellyfin returned incomplete or excessive library search results. Sync and review the selected item.", 409);
         }
-        foreach (var group in inventory.GroupBy(source => source.Kind))
+        var exact = rows.EnumerateArray().Where(row => row.GuidText("Id") == captured.ExternalId).ToArray();
+        if (exact.Length != 1)
         {
-            var missing = group.Select(source => source.ExternalId).ToHashSet(StringComparer.Ordinal);
-            // ItemIds would bypass recursive folder expansion in Jellyfin; positively enumerate the actual library instead.
-            await foreach (var row in _items.ReadAsync(connection, captured.LibraryId, null, [group.Key], ct).ConfigureAwait(false))
-            {
-                missing.Remove(row.GuidText("Id"));
-            }
-            if (missing.Count > 0)
-            {
-                throw new ReportingException("Fresh Jellyfin library descendants did not contain the complete selected parent/episode inventory. Resync and review the scope; no media operation was started.", 409);
-            }
+            throw new ReportingException("Fresh Jellyfin library membership could not be proven for the selected item. Sync and review the original library.", 409);
         }
+        if (exact[0].Text("Type") != captured.Kind.ToString())
+        {
+            throw new ReportingException("Fresh Jellyfin library membership returned a changed item type. Sync and review the original item.", 409);
+        }
+        return matches[0];
     }
 
     /// <inheritdoc />
-    public override async Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
+    public override async Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, IReadOnlyList<SourceItem> inventory, CancellationToken ct)
     {
         using var users = await Http.GetAsync(c, "Users", ct).ConfigureAwait(false);
-        var counters = new List<UsageCounter>();
-        foreach (var user in users.RootElement.Elements())
+        if (users.RootElement.ValueKind != JsonValueKind.Array || users.RootElement.GetArrayLength() == 0)
         {
-            var userId = user.GuidText("Id");
-            if (item.Kind == MediaKind.Series)
+            throw new ReportingException("Jellyfin did not return the users required to check playback.", 409);
+        }
+        var ids = users.RootElement.EnumerateArray().Select(user => user.GuidText("Id")).ToArray();
+        if (ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+        {
+            throw new ReportingException("Jellyfin returned missing or duplicate users while checking playback.", 409);
+        }
+        var playable = inventory.Where(source => source.Kind != MediaKind.Series)
+            .Select(source => source.ExternalId).ToHashSet(StringComparer.Ordinal);
+        var results = new List<UsageCounter>[ids.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, ids.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = ImportConcurrency, CancellationToken = ct }, async (index, token) =>
             {
-                await foreach (var row in _items.ReadAsync(c, item.ExternalId, userId, [MediaKind.Episode], ct).ConfigureAwait(false))
+                var userId = ids[index];
+                var counters = new List<UsageCounter>();
+                if (item.Kind == MediaKind.Series)
                 {
-                    if (row.Text("Type") is "Movie" or "Episode")
+                    await foreach (var row in _items.ReadAsync(c, item.ExternalId, userId, [MediaKind.Episode], token).ConfigureAwait(false))
                     {
-                        counters.Add(ParseCounter(c, userId, row));
+                        if (row.Text("Type") != "Episode")
+                        {
+                            throw new ReportingException("Jellyfin returned incomplete episode usage data.", 409);
+                        }
+                        counters.Add(VerifiedCounter(c, userId, row));
                     }
                 }
-            }
-            else
-            {
-                using var doc = await Http.GetAsync(c, "Items/" + E(item.ExternalId) + "?userId=" + E(userId) + "&enableUserData=true", ct).ConfigureAwait(false);
-                if (doc.RootElement.Text("Type") is "Movie" or "Episode")
+                else
                 {
-                    counters.Add(ParseCounter(c, userId, doc.RootElement));
+                    // The user-library route can return 404 when one account cannot browse this
+                    // library. Use the administrator's exact inventory key with that user's data.
+                    // Membership was proven separately and must never be inferred from this read.
+                    using var doc = await Http.GetAsync(c, $"Items?ids={E(item.ExternalId)}&userId={E(userId)}" +
+                        "&enableUserData=true&enableImages=false&enableTotalRecordCount=true", token).ConfigureAwait(false);
+                    var rows = doc.RootElement.Get("Items");
+                    if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != 1 || doc.RootElement.Int("TotalRecordCount", 1) != 1)
+                    {
+                        throw new ReportingException("Jellyfin did not return one playback record for the original item.", 409);
+                    }
+                    var row = rows[0];
+                    if (row.GuidText("Id") != item.ExternalId || row.Text("Type") != item.Kind.ToString())
+                    {
+                        throw new ReportingException("Jellyfin could not verify playback for the original item.", 409);
+                    }
+                    counters.Add(VerifiedCounter(c, userId, row));
                 }
-            }
+                if (counters.Count != playable.Count || !playable.SetEquals(counters.Select(counter => counter.ExternalItemId)))
+                {
+                    throw new ReportingException("Jellyfin did not return playback for the entire verified inventory. Sync and review this title.", 409);
+                }
+                results[index] = counters;
+            }).ConfigureAwait(false);
+        return new ConnectorSnapshot { Counters = [.. results.SelectMany(rows => rows)] };
+    }
+
+    private static UsageCounter VerifiedCounter(Connection connection, string userId, JsonElement row)
+    {
+        var data = row.Get("UserData");
+        if (data.ValueKind != JsonValueKind.Object || data.Int("PlayCount", -1) < 0 ||
+            data.GuidText("ItemId") is { Length: > 0 } key && key != row.GuidText("Id") ||
+            data.Text("LastPlayedDate").Length > 0 && data.Date("LastPlayedDate") is null)
+        {
+            throw new ReportingException("Jellyfin returned incomplete or mismatched playback data for the selected item.", 409);
         }
-        return new ConnectorSnapshot { Counters = counters };
+        return ParseCounter(connection, userId, row);
     }
 }

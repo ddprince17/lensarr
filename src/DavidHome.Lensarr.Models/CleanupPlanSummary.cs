@@ -5,6 +5,10 @@ public record CleanupPlanSummary : CleanupBatch
 {
     /// <summary>Total frozen titles, independent of the displayed page or search.</summary>
     public int TargetCount { get; init; }
+    /// <summary>The reviewed title when the entire plan covers just one item.</summary>
+    public string? SingleTargetTitle { get; init; }
+    /// <summary>The recorded reason a completed single-title plan was skipped, failed or needs verification.</summary>
+    public string? SingleTargetIssue { get; init; }
     /// <summary>Sum of known frozen physical sizes, matching existing plan totals.</summary>
     public long TotalEstimatedBytes { get; init; }
     /// <summary>Whether any frozen action was started.</summary>

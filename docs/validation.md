@@ -1,5 +1,7 @@
 # Development validation
 
+See [Cleanup readiness and end-to-end testing](cleanup-readiness.md) for the latest provider tests, request counts, installation checks and remaining release work. Earlier development results below describe individual changes and their original environments.
+
 The artwork/pagination correction passes **59 focused MSTest cases**, including all three Chrome workflows, the new held-image 96-title pagination regression, a real HTTP cache/HEAD/ETag/authentication check, existing artwork cases and C# readability. **13 Node checks** pass for artwork concurrency/cancellation/stale results, pagination and production template minification. Both C# formatting verifications, frontend formatting, organization, TypeScript and the minified production build pass.
 
 A read-only browser diagnostic against the running application reproduced 96-title page changes of approximately **2.4–4.9 seconds**, with dozens of concurrent downloads and individual images over 7 MB. Blocking artwork reduced changes to approximately **150–240 ms**. Serving the new frontend only in the diagnostic browser reduced changes to approximately **0.8–0.9 seconds** while real images continued loading through two transfer slots; API responses for those next-page requests took **0.36–0.66 seconds**. This compares client behavior against the same live server; the application was not restarted or redeployed, and the cache-header correction was verified on an isolated host. The regression fixture keeps image requests unresolved while advancing all three 96-title pages, checks keyboard focus and verifies cancellation rather than completing images to unblock navigation.
@@ -124,17 +126,17 @@ Exception regression checks distinguish provider outages from normalization defe
 
 Routing review compared all 45 original method/path pairs: resource paths are preserved with the new `/api/v1` prefix, and `/health` remains unversioned. API calls and report-download links use one frontend URL helper. The published host includes `Asp.Versioning.Mvc`, its HTTP/abstractions dependencies, compiled views and frontend assets.
 
-The dependency restore identified [CVE-2026-84008](https://github.com/advisories/GHSA-846f-f764-76mx) and [CVE-2026-70162](https://github.com/advisories/GHSA-2fmv-rv2c-59x7) in the email integration's transitive `System.Security.Cryptography.Pkcs` dependency. Its central version and direct email-project reference now resolve to the patched `10.0.13`, including in the published application. Lock files were regenerated and validated. The full standalone NuGet audit remains unavailable because its feed is blocked.
+The earlier email integration restore identified [CVE-2026-84008](https://github.com/advisories/GHSA-846f-f764-76mx) and [CVE-2026-70162](https://github.com/advisories/GHSA-2fmv-rv2c-59x7) in its transitive `System.Security.Cryptography.Pkcs` dependency. The email project now references the patched package directly. During cleanup validation, the npm audit and the solution-wide NuGet check including transitive dependencies both completed without reported vulnerabilities.
 
 ## Remaining environment validation
 
-An actual Docker image build and container smoke test could not run because this workspace cannot access the Docker daemon socket. The Dockerfile and Compose configuration are supplied, and CI includes an image build and health check; those checks have not run here.
+The AMD64 image built locally and passed three consecutive startup, readiness, health and version checks. A transient TCP reset between Docker opening the port and Kestrel listening is retried.
 
 Native Windows/macOS execution was not tested here. The default location uses .NET's `LocalApplicationData` special folder rather than hardcoded operating-system paths; Linux startup and XDG behavior were tested.
 
-GitHub Actions execution, GHCR publication and deployment to a Docker host have not run here. Configure the environments and runners using the [deployment guide](deployment.md).
+For published builds, see [GitHub Releases](https://github.com/ddprince17/lensarr/releases). The [deployment guide](deployment.md) describes publication checks and optional self-hosted deployment.
 
-Jellyfin 12.2.0 and Playback Reporting 19.0.0.0 were checked using an authorized credential for read-only API imports, as described above. Other provider compatibility remains covered by fixtures. No live SMTP account or OpenAI key was supplied, so email acceptance and model responses were not tested against real services. No upstream media files or server settings were modified or deleted. Review imports and mappings on your installation before enabling deletion, as described in the [installation guide](../README.md).
+Earlier tests used an authorized, read-only Jellyfin 12.2.0 and Playback Reporting 19.0.0.0 import. The new **destructive** tests run against isolated Plex and Jellyfin instances with generated media. They do not exercise a production server, remote SMTP provider or OpenAI service. Review imports and mappings before enabling deletion, as described in the [installation guide](../README.md).
 
 To repeat the main checks:
 
@@ -158,7 +160,8 @@ dotnet publish src/DavidHome.Lensarr -c Release --no-restore -o artifacts/publis
 dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 --settings tests/ci.runsettings --environment "LENSARR_WEB_TEST_PUBLISH_PATH=$PWD/artifacts/publish"
 docker compose config --quiet
 LENSARR_IMAGE=ghcr.io/example/lensarr:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
-docker compose up --build -d
+docker compose -f compose.yaml -f compose.build.yaml config --quiet
+LENSARR_PORT=5080 LENSARR_DATA_VOLUME=lensarr-dev-data docker compose -p lensarr-dev -f compose.yaml -f compose.build.yaml up --build -d
 ```
 
 The browser run requires Chrome; set `LENSARR_CHROME_PATH` if it is not installed at `/usr/bin/google-chrome`. The versioning fixtures require Git, Python and the pinned .NET tool; set `DOTNET_ROLL_FORWARD=Major` when running the tool with .NET 10 only. The default test run skips optional browser and real-tool versioning checks; `tests/ci.runsettings` enables both.

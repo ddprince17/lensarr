@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using DavidHome.Lensarr.Models;
 using DavidHome.Lensarr.Integrations;
 using DavidHome.Lensarr.Integrations.Jellyfin;
 using Microsoft.AspNetCore.Builder;
@@ -15,7 +16,7 @@ namespace DavidHome.Lensarr.Tests;
 public sealed class JellyfinVerificationHttpTests
 {
     [TestMethod]
-    public async Task TwoMoviesUseSixRealHttpReadsWhileSearchMissPreservesCompleteDiscovery()
+    public async Task TwoMoviesUseSixRealHttpReadsEvenOnSearchMiss()
     {
         using var fixture = new JellyfinDeletionContractFixture
         {
@@ -54,13 +55,21 @@ public sealed class JellyfinVerificationHttpTests
                 fixture.Requests.Clear();
                 bytes = 0;
                 var timer = Stopwatch.StartNew();
-                var first = await connector.ReadForDeletionAsync(connection, fixture.Captured, default);
-                var second = await connector.ReadForDeletionAsync(connection, fixture.Captured with { ExternalId = fixture.AdditionalItemId! }, default);
+                var other = fixture.Captured with { ExternalId = fixture.AdditionalItemId! };
+                if (search)
+                {
+                    var first = (await connector.ReadForDeletionAsync(connection, fixture.Captured, default)).Items.ToArray();
+                    var second = (await connector.ReadForDeletionAsync(connection, other, default)).Items.ToArray();
+                    Assert.AreNotEqual(first.Single().Files.Single().Path, second.Single().Files.Single().Path);
+                }
+                else
+                {
+                    await Assert.ThrowsExceptionAsync<ReportingException>(() => connector.ReadForDeletionAsync(connection, fixture.Captured, default));
+                    await Assert.ThrowsExceptionAsync<ReportingException>(() => connector.ReadForDeletionAsync(connection, other, default));
+                }
                 timer.Stop();
-                Assert.AreEqual(1, first.Length);
-                Assert.AreEqual(1, second.Length);
-                Assert.AreEqual(search ? 6 : 88, fixture.Requests.Count);
-                Assert.AreNotEqual(first[0].Files.Single().Path, second[0].Files.Single().Path);
+                Assert.AreEqual(6, fixture.Requests.Count);
+                Assert.IsTrue(bytes < 10000);
                 Console.WriteLine($"Two-movie inventory verification; searchable={search}; run={run}; requests={fixture.Requests.Count}; responseBytes={bytes}; elapsedMs={timer.Elapsed.TotalMilliseconds:F1}; debugger={Debugger.IsAttached}");
             }
         }

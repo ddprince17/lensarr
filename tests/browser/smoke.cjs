@@ -96,9 +96,11 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await verifyCleanupWorkflow(page, artifactPath);
   await page.getByRole('checkbox', { name: 'Select whole titles on this page', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Create draft', exact: true })).toBeEnabled();
+  const created = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname.endsWith('/cleanup/batches') && response.ok());
   await page.getByRole('button', { name: 'Create draft', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Prepare notices', exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Prepare notices', exact: true }).first().click();
+  const plan = page.locator(`[aria-labelledby="plan-${(await (await created).json()).id}"]`);
+  await plan.getByRole('button', { name: 'Prepare notices', exact: true }).click();
   await page.getByLabel('Wait after notices (days)', { exact: true }).fill('0');
   await page.getByRole('dialog').getByRole('button', { name: 'Prepare notices', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
@@ -106,6 +108,14 @@ const { chromium, expect } = require('../../src/DavidHome.Lensarr/Frontend/node_
   await expect(page.getByRole('heading', { name: /Related to your requests/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Other planned items/ })).toBeVisible();
   await page.screenshot({ path: path.join(artifactPath, 'personalized-report.png'), fullPage: true });
+
+  // Release this fixture's exclusive claims so subsequent reviews see the same eligible library.
+  await page.getByRole('link', { name: /Library cleanup/ }).click();
+  await plan.getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  await expect(plan).not.toBeVisible();
+  await page.getByRole('button', { name: 'Cleanup candidates', exact: true }).click();
+  await expect(page.locator('cleanup-candidates .tv-title-button').first()).toBeVisible();
 
   console.log('Browser workflow: settings');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();

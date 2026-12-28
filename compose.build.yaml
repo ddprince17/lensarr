@@ -1,0 +1,5 @@
+services:
+  lensarr:
+    image: lensarr:local
+    build:
+      context: .

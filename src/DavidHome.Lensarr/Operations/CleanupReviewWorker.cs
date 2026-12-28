@@ -15,6 +15,10 @@ namespace DavidHome.Lensarr.Operations;
 public sealed class CleanupReviewWorker(ICleanupReviewStore reviews, IServiceScopeFactory scopes, StartupState startup,
     TimeProvider clock, ILogger<CleanupReviewWorker> logger, IExceptionDiagnostics diagnostics) : BackgroundService
 {
+    private readonly WorkerWakeup wakeup = new();
+
+    internal void Notify() => wakeup.Notify();
+
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -34,6 +38,7 @@ public sealed class CleanupReviewWorker(ICleanupReviewStore reviews, IServiceSco
                     if (job is not null)
                     {
                         await ProcessAsync(job, stoppingToken).ConfigureAwait(false);
+                        continue;
                     }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -44,7 +49,7 @@ public sealed class CleanupReviewWorker(ICleanupReviewStore reviews, IServiceSco
                 {
                     logger.LogError(await diagnostics.SanitizeAsync(exception).ConfigureAwait(false), "Cleanup review scheduling failed.");
                 }
-                await Task.Delay(TimeSpan.FromSeconds(2), clock, stoppingToken).ConfigureAwait(false);
+                await wakeup.WaitAsync(clock, stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)

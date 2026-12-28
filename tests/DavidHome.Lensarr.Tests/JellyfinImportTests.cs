@@ -242,8 +242,8 @@ public sealed class JellyfinImportTests
         var series = snapshot.Items.Single(item => item.ExternalId == "series0");
         fixture.ResetCounters = true;
 
-        var verified = await fixture.Connector.ReadForDeletionAsync(connection, series, default);
-        var usage = await fixture.Connector.ReadUsageForDeletionAsync(connection, series, default);
+        var verified = (await fixture.Connector.ReadForDeletionAsync(connection, series, default)).Items.ToArray();
+        var usage = await fixture.Connector.ReadUsageForDeletionAsync(connection, series, verified, default);
 
         Assert.AreEqual(1003, verified.Length);
         Assert.AreEqual(1002, verified.Count(item => item.Kind == MediaKind.Episode && item.Files.Single().SizeBytes == 123456789));
@@ -287,4 +287,16 @@ public sealed class JellyfinImportTests
     private static bool InPhase(Uri uri, string phase) => phase == "history"
         ? uri.AbsolutePath.EndsWith("/GetItems")
         : uri.AbsolutePath.EndsWith("/Items") && QueryHelpers.ParseQuery(uri.Query).ContainsKey("userId");
+
+    [TestMethod]
+    public async Task MissingEpisodeCounterForTheVerifiedInventoryStopsDeletion()
+    {
+        using var fixture = new JellyfinImportFixture { Episodes = 2, Users = 2 };
+        var connection = fixture.Connection with { ImportPlaybackReporting = false };
+        var series = new SourceItem { ExternalId = "series0", Kind = MediaKind.Series };
+        var inventory = new[] { series }.Concat(Enumerable.Range(0, 3).Select(index =>
+            new SourceItem { ExternalId = "episode" + index, Kind = MediaKind.Episode, SeriesExternalId = "series0" })).ToArray();
+        await Assert.ThrowsExceptionAsync<ReportingException>(() =>
+            fixture.Connector.ReadUsageForDeletionAsync(connection, series, inventory, default));
+    }
 }

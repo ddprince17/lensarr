@@ -43,6 +43,21 @@ public interface ICleanupReviewStore
     /// <param name="ct">Worker cancellation.</param>
     /// <returns>Coherent worker-only evidence, or null if ownership or plan binding was lost.</returns>
     Task<CleanupReviewEvidence?> CaptureAsync(CleanupReviewJob job, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>Uses the draft writer's indexed evidence for an explicit selection without changing plan state.</summary>
+    /// <param name="selection">The selected keys and policy, optionally from an existing plan.</param>
+    /// <param name="now">The authoritative policy clock.</param>
+    /// <param name="ct">Request cancellation.</param>
+    /// <returns>The current policy and inventory evidence for the selected keys.</returns>
+    Task<CleanupCandidate[]> PreviewAsync(CleanupBatch selection, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>Rechecks one executing scope against current indexed safety facts and its complete source family.</summary>
+    /// <param name="batch">The full plan whose existing claims must still match.</param>
+    /// <param name="target">The selected target in that plan.</param>
+    /// <param name="now">The authoritative policy clock.</param>
+    /// <param name="ct">Execution cancellation.</param>
+    /// <returns>Current evidence for this target only, or null when its scope disappeared.</returns>
+    Task<CleanupTargetEvidence?> ReadTargetAsync(CleanupBatch batch, CleanupTarget target, DateTimeOffset now, CancellationToken ct);
     /// <summary>Resumes one bounded page of one-time indexed eligible-header catch-up; lifecycle triggers cover concurrent changes.</summary>
     /// <param name="limit">Between one and one hundred headers.</param>
     /// <param name="now">The authoritative scheduling clock.</param>

@@ -9,7 +9,7 @@ module.exports = async function verifyCleanupWorkflow(page, artifactPath) {
   const action = (kind, name, provider) => ({ kind, connectionId: provider, connectionName: name, provider,
     sourceItemId: 'fixture-source', status: 'pending', attemptedAt: null, result: null });
   const target = title => ({ itemKey: title, title, estimatedBytes: 1024 ** 3, reason: 'Inactive title', status: 'pending', result: null, actions: [] });
-  const batch = (id, name, status) => ({ id, name, status, createdAt: now, createdBy: 'admin', policy: {},
+  const batch = (id, name, status) => ({ id, name, status, revision: 1, createdAt: now, createdBy: 'admin', policy: {},
     targets: [target('Quiet whole TV series'), target('Preserved movie')], noticeDays: 7, requireNotices: true,
     noticesStartedAt: status === 'draft' ? null : now, noticesStartedBy: 'admin', noticesCompletedAt: null,
     deleteAfter: null, readyAt: status === 'ready' ? now : null, noticeRecipientIds: ['one', 'two'],
@@ -41,21 +41,36 @@ module.exports = async function verifyCleanupWorkflow(page, artifactPath) {
     }
     const plan = plans.find(plan => plan.id === id);
     expect(plan, 'Only workflow fixture plans may be mutated').toBeTruthy();
+    if (command === 'targets') {
+      expect(url.searchParams.get('revision')).toBe('1');
+      return fulfill(route, { items: plan.targets, hasMore: false, nextCursor: null, pageSize: 24 });
+    }
+    if (command === 'review' && request.method() === 'GET') {
+      expect(url.searchParams.get('revision')).toBe('1');
+      expect(url.searchParams.get('generation')).toBe('1');
+      const page = { batchRevision: 1, generation: 1, stale: false, hasMore: false, nextCursor: null, pageSize: 25, totalCount: 2, eligibleCount: 1 };
+      if (pieces[9] === 'actions') {
+        return fulfill(route, { ...page, items: [action('unmonitor', 'Sonarr fixture', 'sonarr'), action('delete', 'Plex fixture', 'plex')] });
+      }
+      return fulfill(route, { ...page, items: [
+        { position: 0, itemKey: 'Quiet whole TV series', title: 'Quiet whole TV series', kind: 'series', fileCount: 8, estimatedBytes: 1024 ** 3,
+          eligible: true, reasons: [], actions: [], actionCount: 2, episodeCount: 0 },
+        { position: 1, itemKey: 'Preserved movie', title: 'Preserved movie', kind: 'movie', fileCount: 1, estimatedBytes: 1024 ** 3,
+          eligible: false, reasons: ['Protected by a preservation rule'], actions: [], actionCount: 0, episodeCount: 0 },
+      ] });
+    }
     const body = request.postDataJSON();
     submitted.push({ id, command, body });
     if (command === 'prepare-notices') {
-      expect(body).toEqual({ noticeDays: 3, readyEmail: '', requireNotices: true, notifyByEmail: false });
+      expect(body).toEqual({ expectedRevision: 1, noticeDays: 3, readyEmail: '', requireNotices: true, notifyByEmail: false });
       plan.status = 'notices'; plan.noticeDays = body.noticeDays; plan.noticesStartedAt = now;
     } else if (command === 'notices') {
       expect(body.confirmation).toBe('NOTICES SENT');
       plan.status = 'waiting'; plan.noticesCompletedAt = now; plan.deleteAfter = later(plan.noticeDays);
     } else if (command === 'review') {
-      return fulfill(route, { id: 'ui-exact-review', batchId: id, createdAt: now, expiresAt: later(1), items: [
-        { itemKey: 'Quiet whole TV series', title: 'Quiet whole TV series', kind: 'series', fileCount: 8, estimatedBytes: 1024 ** 3,
-          eligible: true, reasons: [], actions: [action('unmonitor', 'Sonarr fixture', 'sonarr'), action('delete', 'Plex fixture', 'plex')] },
-        { itemKey: 'Preserved movie', title: 'Preserved movie', kind: 'movie', fileCount: 1, estimatedBytes: 1024 ** 3,
-          eligible: false, reasons: ['Protected by a preservation rule'], actions: [] },
-      ] });
+      expect(body.expectedRevision).toBe(1);
+      return fulfill(route, { reviewId: 'ui-exact-review', batchId: id, checkedAt: now, expiresAt: later(1), batchRevision: 1,
+        requestedGeneration: 1, completedGeneration: 1, status: 'current', stale: false, canConfirm: true, totalCount: 2, eligibleCount: 1 }, 202);
     } else if (command === 'execute') {
       expect(body).toEqual({ confirmation: 'DELETE MEDIA', reviewId: 'ui-exact-review' });
       plan.status = 'queued'; plan.executionConfirmedAt = now; plan.executionConfirmedBy = 'admin';
@@ -128,11 +143,14 @@ module.exports = async function verifyCleanupWorkflow(page, artifactPath) {
     const reviewButton = ready.getByRole('button', { name: 'Review deletion', exact: true });
     await reviewButton.focus(); await reviewButton.press('Enter');
     await expect(dialog.getByLabel('Type DELETE MEDIA to confirm', { exact: true })).toBeVisible();
+    await expect(dialog).toContainText('Demo mode simulates cleanup');
+    await dialog.getByRole('button', { name: 'Review details for Quiet whole TV series', exact: true }).click();
     await expect(dialog).toContainText('Sonarr fixture'); await expect(dialog).toContainText('Plex fixture');
     await expect(dialog).toContainText('Whole TV series'); await expect(dialog).toContainText('Protected by a preservation rule');
     await expect(dialog.getByRole('button', { name: 'Simulate reviewed cleanup', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Close dialog', exact: true }).focus();
     await page.keyboard.press('Shift+Tab');
-    await expect(dialog.getByRole('button', { name: 'Back to plan', exact: true })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Refresh checks', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(dialog.getByRole('button', { name: 'Close dialog', exact: true })).toBeFocused();
     await page.keyboard.press('Escape'); await expect(reviewButton).toBeFocused();

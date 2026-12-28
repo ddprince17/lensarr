@@ -59,14 +59,14 @@ public sealed class TvBrowseHistoryTests
     }
 
     [TestMethod]
-    public async Task HistoryCopyPagesCanExceedTwoHundredWhileSelectionStillCannot()
+    public async Task LargeSeasonCanBeReviewedWhileItsHistoryIsPagedAndViewerBound()
     {
         await using var fixture = new TestFixture();
         var seed = await TvBrowseFixture.SeedAsync(fixture, 1, 240, unknown: false);
         await fixture.Store.WriteManyAsync(seed.Episodes.Select((e, index) => e with { SeasonNumber = 1, EpisodeNumber = index + 1 }));
         var query = new SqliteTvBrowseQueries(fixture.DatabasePath);
         var season = (await query.ReadAsync("seasons", "1", new() { TitleKey = seed.Roots[0] }, null, default)).Items.Single();
-        Assert.IsFalse(season.CanReview);
+        Assert.IsTrue(season.CanReview);
         var ids = new HashSet<string>();
         string? cursor = null;
         do

@@ -60,7 +60,8 @@ builder.Services.AddSingleton<BackgroundOperations>();
 builder.Services.AddHostedService(p => p.GetRequiredService<BackgroundOperations>());
 builder.Services.AddHostedService<NoticeDeliveryWorker>();
 builder.Services.AddHostedService<CleanupOwnershipWorker>();
-builder.Services.AddHostedService<CleanupReviewWorker>();
+builder.Services.AddSingleton<CleanupReviewWorker>();
+builder.Services.AddHostedService(p => p.GetRequiredService<CleanupReviewWorker>());
 builder.Services.AddControllersWithViews().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.RespectNullableAnnotations = true;

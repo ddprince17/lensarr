@@ -36,7 +36,10 @@ internal static class PreparedCleanupPage
         {
             return result;
         }
-        var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction, rows.Select(row => row.Key).ToArray(), ct, policy.LibraryIds).ConfigureAwait(false);
+        // Preparation already vetoed every ownership conflict in this transaction. Only blocked
+        // rows can need an owner name or an explanation that the index is still being built.
+        var blocked = rows.Where(row => eligibility[row.Key].BlockingReasons.Length != 0).Select(row => row.Key).ToArray();
+        var ownership = await ReportingCleanupOwnership.ReadAsync(connection, transaction, blocked, ct, policy.LibraryIds).ConfigureAwait(false);
         var rootsJson = JsonSerializer.Serialize(rows.Select(row => row.Root).Distinct());
         var keysJson = JsonSerializer.Serialize(rows.Select(row => row.Key));
         var librariesJson = JsonSerializer.Serialize(policy.LibraryIds);

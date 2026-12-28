@@ -50,6 +50,9 @@ public sealed class CleanupExecutionOutcomeTests
         Assert.AreEqual(0, fixture.Plex.Deletes + fixture.Jellyfin.Deletes + fixture.Sonarr.Unmonitors + fixture.Radarr.Unmonitors);
         StringAssert.Contains(target.Result!, "No media changes were confirmed");
         var header = (await fixture.Listings.ReadAsync<CleanupPlanSummary>(new() { Activity = "history" })).Items.Single();
+        Assert.AreEqual(target.Title, header.SingleTargetTitle);
+        Assert.AreEqual(target.Result, header.SingleTargetIssue);
+        Assert.AreEqual(0, header.Targets.Count);
         Assert.AreEqual(0, header.ChangedTargetCount);
         Assert.AreEqual(0, header.DeletedTargetCount);
         Assert.AreEqual(1, header.SkippedTargetCount);
@@ -87,6 +90,7 @@ public sealed class CleanupExecutionOutcomeTests
         Assert.AreEqual(1, header.ChangedTargetCount);
         Assert.AreEqual(1, header.MonitoringSucceededCount);
         Assert.AreEqual(1, header.UncertainTargetCount);
+        Assert.AreEqual(target.Result, header.SingleTargetIssue);
         StringAssert.Contains(target.Result!, "outcome is uncertain");
         await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.ExecuteReviewedAsync(batch.Id, "admin", default));
         Assert.AreEqual(1, fixture.Plex.Deletes);
@@ -111,6 +115,8 @@ public sealed class CleanupExecutionOutcomeTests
         };
         await fixture.Store.WriteAsync(batch);
         var header = (await fixture.Listings.ReadAsync<CleanupPlanSummary>(new() { Activity = "history" })).Items.Single();
+        Assert.IsNull(header.SingleTargetTitle);
+        Assert.IsNull(header.SingleTargetIssue);
         Assert.AreEqual(2, header.DeletedTargetCount);
         Assert.AreEqual(2, header.ChangedTargetCount);
         Assert.AreEqual(1, header.CompletedTargetCount);

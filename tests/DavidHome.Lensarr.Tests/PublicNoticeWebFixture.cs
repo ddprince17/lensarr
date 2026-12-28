@@ -91,6 +91,7 @@ internal sealed class PublicNoticeWebFixture : IAsyncDisposable
         builder.Services.AddNoticeSessionIsolation();
         builder.Services.AddSingleton(Startup);
         builder.Services.AddSingleton<BackgroundOperations>();
+        builder.Services.AddSingleton<CleanupReviewWorker>();
         if (RunNoticeDelivery)
         {
             builder.Services.AddHostedService<NoticeDeliveryWorker>();

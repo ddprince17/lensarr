@@ -51,18 +51,32 @@ public static class CurrentNoticeScopeCaptureBinding
     /// <summary>Validates that the exact newly captured identity, preferences, frozen selection, and permissions remain current.</summary>
     public static bool Valid(CurrentNoticeScopeCapture? capture, CleanupBatch batch, Person person, string[][] requirements, DateTimeOffset now)
     {
-        return capture is not null && batch.Status is BatchStatus.Notices or BatchStatus.Waiting &&
+        return batch.Status is BatchStatus.Notices or BatchStatus.Waiting && capture is not null &&
+            Matches(capture, batch, person, requirements, now);
+    }
+
+    // Only an existing obligation can use this check. Mail and private links retain their
+    // separate Notices/Waiting phase and deadline gates in Valid and NoticeLinkLifetime.
+    internal static bool ValidForReadiness(CurrentNoticeScopeCapture capture, CleanupBatch batch, Person person, DateTimeOffset now) =>
+        batch.Status is BatchStatus.Notices or BatchStatus.Waiting or BatchStatus.Ready or BatchStatus.Queued &&
+        Matches(capture, batch, person, capture.QualifiedScopeRequirements, now);
+
+    private static bool Matches(CurrentNoticeScopeCapture capture, CleanupBatch batch, Person person, string[][] requirements, DateTimeOffset now)
+    {
+        return
             batch.NoticeDays is >= 0 and <= 3650 &&
             batch.CancellationRequestedAt is null &&
             (batch.Status == BatchStatus.Notices && batch.DeleteAfter is null && batch.NoticesCompletedAt is null ||
-                batch.Status == BatchStatus.Waiting && batch.NoticesCompletedAt is { } completedAt &&
+                batch.Status != BatchStatus.Notices && batch.NoticesCompletedAt is { } completedAt &&
                 batch.DeleteAfter is { } deleteAfter && deleteAfter - completedAt == TimeSpan.FromDays(batch.NoticeDays)) &&
             batch.NoticesStartedAt is not null && batch.NoticeRecipientIds.Contains(person.Id) &&
             capture.BatchId == batch.Id && capture.Revision == batch.Revision && capture.PersonId == person.Id &&
             capture.NoticesStartedAt == batch.NoticesStartedAt && capture.NoticeDays == batch.NoticeDays &&
             capture.CapturedAt >= batch.NoticesStartedAt && capture.CapturedAt <= now &&
             capture.IdentityEpoch == person.SystemIdentityInvalidatedAt && capture.PrivacyEpoch == person.LibraryAccessInvalidatedAt &&
-            (capture.ValidUntil is null || now < capture.ValidUntil.Value) &&
+            // Evidence must have been current at capture. The live checks below require fresh
+            // grants for the same scope after renewal and the original permission/identity epochs.
+            (capture.ValidUntil is null || capture.CapturedAt < capture.ValidUntil.Value) &&
             NoticeTokens.Equal(capture.PreferenceFingerprint, NoticeTokens.Preferences(person)) &&
             NoticeTokens.Equal(capture.SelectionHash, NoticeRecipientAcknowledgementBinding.Scope(batch, [])) &&
             NoticeTokens.Equal(capture.ScopeHash, NoticeRecipientAcknowledgementBinding.Scope(batch, capture.QualifiedScopeRequirements)) &&

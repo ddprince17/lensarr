@@ -51,7 +51,7 @@ public sealed class UnfilteredCleanupReadinessTests
         var optimized = await ObserveAsync(fixture, policy, true);
         CollectionAssert.AreEqual(original.Rows, optimized.Rows, "Every prepared column, including ancestor, ownership and health flags, must match.");
         Assert.IsTrue(original.Rows.Length > 100);
-        Assert.AreEqual(1, original.Statements);
+        Assert.AreEqual(2, original.Statements, "Prepare policy and physical inventory once, then apply active cleanup ownership once.");
         Assert.AreEqual(original.Statements, optimized.Statements);
         if (filtered)
         {

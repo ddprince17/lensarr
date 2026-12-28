@@ -185,6 +185,47 @@ test('cleanup discovery forwards policy/show-ineligible and bounded page size, r
   assert.equal(calls.at(-1).searchParams.has('cursor'), false);
   review.hostDisconnected();
 });
+test('confirmation requires the current plan, generation, page and typed phrase', async (context) => {
+  const { review, calls } = setup(context);
+  const state = review.state;
+  state.actionBatch = { id: 'selected', revision: 2 };
+  state.reviewStatus = {
+    batchId: 'selected',
+    batchRevision: 2,
+    reviewId: 'one-use',
+    completedGeneration: 4,
+    requestedGeneration: 4,
+    status: 'current',
+    eligibleCount: 1,
+    canConfirm: true,
+    stale: false,
+  };
+  state.reviewItems = { batchRevision: 2, generation: 4, stale: false };
+  assert.equal(review.canConfirmReview, true);
+  await assert.rejects(review.executeBatch(), /DELETE MEDIA/);
+  state.executionConfirmation = 'DELETE MEDIA';
+  for (const [key, change] of [
+    ['actionBatch', { id: 'other' }],
+    ['actionBatch', { revision: 3 }],
+    ['reviewItems', { stale: true }],
+    ['reviewItems', { generation: 3 }],
+    ['reviewItems', { batchRevision: 1 }],
+    ['reviewStatus', { requestedGeneration: 5 }],
+    ['reviewStatus', { status: 'queued' }],
+    ['reviewStatus', { eligibleCount: 0 }],
+  ]) {
+    const initial = state[key];
+    state[key] = { ...initial, ...change };
+    assert.equal(review.canConfirmReview, false);
+    await assert.rejects(review.executeBatch(), /DELETE MEDIA/);
+    state[key] = initial;
+  }
+  assert.equal(
+    calls.some((request) => request.pathname.endsWith('/execute')),
+    false,
+  );
+  review.hostDisconnected();
+});
 test('review refresh sets busy synchronously and ignores button mash while queued or loading', async (context) => {
   const { review, calls, workspace } = setup(context);
   workspace.modal = 'cleanupReview';

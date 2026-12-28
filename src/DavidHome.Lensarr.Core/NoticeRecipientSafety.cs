@@ -162,11 +162,11 @@ public static class NoticeRecipientSafety
 
     /// <summary>Verifies explicit accepted approval references without upgrading any old null-reference obligation.</summary>
     public static bool ReadinessWithBindings(CleanupBatch batch, Connection[] connections, ExternalUser[] accounts, Person[] profiles,
-        ReportDelivery[] deliveries, NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now) =>
-        ReadinessWithBindings(batch, Classify(connections, accounts, profiles), deliveries, acknowledgements, now);
+        ReportDelivery[] deliveries, NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now, IReadOnlySet<string> currentCaptureRevocations) =>
+        ReadinessWithBindings(batch, Classify(connections, accounts, profiles), deliveries, acknowledgements, now, currentCaptureRevocations);
 
     private static bool ReadinessWithBindings(CleanupBatch batch, NoticeRecipientEvidence evidence, ReportDelivery[] deliveries,
-        NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now, IReadOnlySet<string>? currentCaptureRevocations = null)
+        NoticeRecipientAcknowledgements acknowledgements, DateTimeOffset now, IReadOnlySet<string> currentCaptureRevocations)
     {
         var selectionHash = NoticeRecipientAcknowledgementBinding.Scope(batch, []);
         foreach (var id in batch.NoticeRecipientIds)
@@ -201,19 +201,17 @@ public static class NoticeRecipientSafety
                 }
                 continue;
             }
-            if (delivery?.CurrentNoticeScopeCapture is not null &&
-                currentCaptureRevocations?.Contains(CurrentNoticeScopeCaptureBinding.RevocationId(delivery.CurrentNoticeScopeCapture)) != true &&
-                CurrentNoticeScopeCaptureBinding.Valid(delivery.CurrentNoticeScopeCapture, batch, currentPerson, now) &&
-                LibraryAccessRules.RequirementsAvailable(currentPerson, delivery.LibraryAccessRequirements, now))
+            if (delivery?.CurrentNoticeScopeCapture is { } capture)
             {
+                if (currentCaptureRevocations.Contains(CurrentNoticeScopeCaptureBinding.RevocationId(capture)) ||
+                    !CurrentNoticeScopeCaptureBinding.ValidForReadiness(capture, batch, currentPerson, now) ||
+                    !LibraryAccessRules.RequirementsAvailable(currentPerson, delivery.LibraryAccessRequirements, now))
+                {
+                    return false;
+                }
                 continue;
             }
-            var currentCapture = delivery?.RecipientAcknowledgementId is null &&
-                delivery?.CurrentNoticeScopeCapture is { } capture &&
-                currentCaptureRevocations?.Contains(CurrentNoticeScopeCaptureBinding.RevocationId(capture)) != true &&
-                CurrentNoticeScopeCaptureBinding.Valid(delivery?.CurrentNoticeScopeCapture, batch, currentPerson, now) &&
-                LibraryAccessRules.RequirementsAvailable(currentPerson, delivery?.LibraryAccessRequirements ?? [], now);
-            if (!currentCapture && (RequiresReview(batch, id, evidence) || TemporarilyUnavailable(id, evidence, now, batch)))
+            if (RequiresReview(batch, id, evidence) || TemporarilyUnavailable(id, evidence, now, batch))
             {
                 return false;
             }

@@ -5,7 +5,7 @@ namespace DavidHome.Lensarr.Core;
 
 /// <summary>Prepares immutable review generations without executing provider mutations or extending notice waits.</summary>
 /// <param name="reviews">Durable preparation claims and coherent evidence.</param>
-/// <param name="sync">The normal all-provider import path with account release during external reads.</param>
+/// <param name="sync">Read-only server identity checks for the selected connections.</param>
 /// <param name="cleanup">Existing exact operation planning and selective manager verification.</param>
 /// <param name="clock">The authoritative deadline and freshness clock.</param>
 public sealed class CleanupReviewPreparationService(ICleanupReviewStore reviews, SyncService sync, CleanupService cleanup, TimeProvider clock)
@@ -17,19 +17,6 @@ public sealed class CleanupReviewPreparationService(ICleanupReviewStore reviews,
     public async Task<bool> ProcessAsync(CleanupReviewJob job, CancellationToken ct)
     {
         var current = job.ForReady && job.Deadline <= clock.GetUtcNow();
-        if (current)
-        {
-            // Reject known-invalid captured obligations before external reads; final evidence is recaptured after normal import.
-            if (await reviews.CaptureAsync(job, clock.GetUtcNow(), ct).ConfigureAwait(false) is null)
-            {
-                return false;
-            }
-            if (!await reviews.PhaseAsync(job, "refreshingSources", clock.GetUtcNow(), ct).ConfigureAwait(false))
-            {
-                return false;
-            }
-            await sync.RefreshAsync(ct, "system", "cleanup-review").ConfigureAwait(false);
-        }
         if (!await reviews.PhaseAsync(job, "checkingScope", clock.GetUtcNow(), ct).ConfigureAwait(false))
         {
             return false;
@@ -41,6 +28,27 @@ public sealed class CleanupReviewPreparationService(ICleanupReviewStore reviews,
         }
         var snapshot = new LibrarySnapshot(evidence.Connections, [], [], [], [], [], [], [], [], []);
         var candidates = evidence.Candidates.ToDictionary(candidate => candidate.Metrics.Item.Key, StringComparer.Ordinal);
+        var issues = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (current)
+        {
+            if (!await reviews.PhaseAsync(job, "refreshingSources", clock.GetUtcNow(), ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+            // Probe once per participating server. Publication still compares the captured safety
+            // generation, so concurrent changes cannot silently replace the reviewed evidence.
+            var selected = evidence.Candidates.Where(candidate => candidate.Eligible)
+                .SelectMany(candidate => candidate.Metrics.Item.Sources).Select(source => source.ConnectionId).ToHashSet();
+            foreach (var connection in evidence.Connections.Where(connection => selected.Contains(connection.Id)))
+            {
+                ct.ThrowIfCancellationRequested();
+                var issue = await sync.CleanupReviewIssueAsync(connection, job.BatchId, ct).ConfigureAwait(false);
+                if (issue is not null)
+                {
+                    issues.Add(connection.Id, issue);
+                }
+            }
+        }
         var items = new List<CleanupReviewItem>();
         if (!await reviews.PhaseAsync(job, "checkingOperations", clock.GetUtcNow(), ct).ConfigureAwait(false))
         {
@@ -51,7 +59,12 @@ public sealed class CleanupReviewPreparationService(ICleanupReviewStore reviews,
             ct.ThrowIfCancellationRequested();
             candidates.TryGetValue(target.ItemKey, out var candidate);
             var reasons = candidate?.Reasons.ToList() ?? ["Title is no longer available."];
-            var actions = candidate is null ? [] : current
+            if (candidate is not null)
+            {
+                reasons.AddRange(candidate.Metrics.Item.Sources.Select(source => source.ConnectionId)
+                    .Distinct().Where(issues.ContainsKey).Select(id => issues[id]));
+            }
+            var actions = candidate is null ? [] : current && reasons.Count == 0
                 ? await cleanup.ActionsAsync(candidate.Metrics.Item, snapshot, reasons, ct).ConfigureAwait(false)
                 : CleanupActions.Build(candidate.Metrics.Item, snapshot, reasons);
             items.Add(new()

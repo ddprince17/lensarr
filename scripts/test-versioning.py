@@ -10,12 +10,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+# Keep the CLI home used by dotnet tool restore so GitVersion's shim is available.
 environment = dict(os.environ)
 for key in list(environment):
     if key.startswith(("GITHUB_", "GITLAB_", "CI_", "GITVERSION_")):
         environment.pop(key)
 environment["DOTNET_ROLL_FORWARD"] = "Major"
-environment.setdefault("DOTNET_CLI_HOME", str(Path(tempfile.gettempdir()) / "lensarr-version-cli"))
 
 def command(args, cwd=ROOT, *, expected=0, extra_environment=None):
     result = subprocess.run(args, cwd=cwd, env=environment | (extra_environment or {}), text=True,
@@ -114,15 +114,28 @@ with tempfile.TemporaryDirectory(prefix="lensarr-version-") as temporary:
     release_environment = {"VERSION_FILE": str(version_file), "GITHUB_OUTPUT": str(output),
                            "GITHUB_REF_NAME": "main", "GITHUB_SHA": git("rev-parse", "HEAD"),
                            "GITHUB_REPOSITORY": "Example/Repository-With-Another-Name"}
-    version_file.write_text(json.dumps({"SemVer": "0.2.6"}))
+    def write_version(semver, sha=release_environment["GITHUB_SHA"]):
+        version_file.write_text(json.dumps({"SemVer": semver, "Sha": sha}))
+
+    write_version("0.2.6")
     command(args, repository, extra_environment=release_environment)
     assert "image=ghcr.io/example/lensarr" in output.read_text()
-    version_file.write_text(json.dumps({"SemVer": "0.2.6-beta.1"}))
+    assert "published=false" in output.read_text()
+    write_version("0.2.6", "0" * 40)
     command(args, repository, expected=1, extra_environment=release_environment)
-    version_file.write_text(json.dumps({"SemVer": "0.2.2"}))
+    write_version("0.2.6-beta.1")
     command(args, repository, expected=1, extra_environment=release_environment)
+    write_version("0.2.2")
+    command(args, repository, expected=1, extra_environment=release_environment)
+    git("tag", "v0.2.6")
+    write_version("0.2.6")
+    command(args, repository, extra_environment=release_environment)
+    assert "published=true" in output.read_text()
+    git("tag", "v0.3.0-beta.2")
+    write_version("0.3.0-beta.1")
+    command(args, repository, expected=1, extra_environment=release_environment | {"GITHUB_REF_NAME": "release/next"})
     git("tag", "v1.0.0")
-    version_file.write_text(json.dumps({"SemVer": "0.2.6"}))
+    write_version("0.2.6")
     command(args, repository, expected=1, extra_environment=release_environment)
 
 print("GitVersion branch, progression, merge, retry and publication safeguards passed.")

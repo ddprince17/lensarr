@@ -70,7 +70,7 @@ const path = require("node:path");
     await expect(dialog.getByText("30 of 30", { exact: false })).toBeVisible();
     await expect(
       dialog.getByText(
-        "Confirming applies to every eligible title in this plan, not only the page shown.",
+        "Confirmation applies to every eligible title across all pages of this plan.",
         { exact: false },
       ),
     ).toBeVisible();
@@ -305,6 +305,8 @@ const path = require("node:path");
     });
     await refresh.click();
     await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByText("Stale review", { exact: true })).toBeVisible();
+    await expect(dialog.locator("#cleanup-delete-confirmation")).toBeDisabled();
     await expect(rows).toHaveCount(25);
     await expect(
       dialog.getByRole("button", {
@@ -356,10 +358,12 @@ const path = require("node:path");
       }, heldStatus);
     releaseHeldRefresh();
     await expect(
-      dialog.getByText("Stale review", { exact: true }),
+      dialog.getByText("Checking…", { exact: true }),
     ).toBeVisible();
     await page.unroute(reviewRoute);
     await expect(rows).toHaveCount(25);
+    await expect(rows.first()).toContainText("Previously eligible");
+    await expect(dialog.locator("#cleanup-delete-confirmation")).toBeDisabled();
     await expect(
       dialog.getByRole("button", {
         name: "Delete all eligible titles",
@@ -418,8 +422,9 @@ const path = require("node:path");
     await open.click();
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText("Stale review", { exact: true }),
+      dialog.getByText("Checking…", { exact: true }),
     ).toBeVisible();
+    await expect(rows.first()).toContainText("Previously eligible");
     await expect
       .poll(
         () =>

@@ -717,6 +717,9 @@ module.exports = async function verifyTvScopes(
     exact: true,
   });
   await review.click();
+  await expect(dialog.getByLabel("Type DELETE MEDIA to confirm", { exact: true })).toBeEnabled({
+    timeout: 15000,
+  });
   await expect(
     dialog.getByText("Selected episode", { exact: false }).first(),
   ).toBeVisible();
@@ -727,9 +730,14 @@ module.exports = async function verifyTvScopes(
     }),
   ).toBeDisabled();
   await dialog
-    .getByText(/Review \d+ file\/version address(?:es)?/)
+    .getByRole("button", { name: /^Review details for / })
     .first()
     .click();
+  await dialog
+    .getByRole("button", { name: /^Review \d+ file paths?$/ })
+    .first()
+    .click();
+  await expect(dialog.locator(".tv-file-address").first()).toBeVisible();
   await page.screenshot({
     path: path.join(artifactPath, "tv-final-review-desktop.png"),
     fullPage: true,

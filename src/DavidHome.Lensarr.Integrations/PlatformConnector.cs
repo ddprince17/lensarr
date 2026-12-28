@@ -43,13 +43,14 @@ public abstract class PlatformConnector(PlatformHttp http) : IPlatformConnector
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>Rejects fresh deletion verification unless a media-server adapter implements it.</returns>
-    public virtual Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => throw new ReportingException("This connection cannot verify media for deletion.");
+    public virtual Task<ConnectorSnapshot> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => throw new ReportingException("This connection cannot verify media for deletion.");
     /// <summary>Rejects usage verification unless a media-server adapter implements it.</summary>
     /// <param name="c">The configured source connection with its upstream identity and credentials.</param>
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>
+    /// <param name="inventory">Freshly verified items in this title, including any episode leaves.</param>
     /// <param name="ct">Cancellation requested by the caller or host shutdown.</param>
     /// <returns>Rejects usage verification unless a media-server adapter implements it.</returns>
-    public virtual Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, CancellationToken ct) => throw new ReportingException("This connection cannot verify current playback history.");
+    public virtual Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, IReadOnlyList<SourceItem> inventory, CancellationToken ct) => throw new ReportingException("This connection cannot verify current playback history.");
     /// <summary>Rejects destructive operations on adapters without permanent media deletion support.</summary>
     /// <param name="c">The configured source connection with its upstream identity and credentials.</param>
     /// <param name="item">The catalog title or source item being evaluated or verified.</param>

@@ -42,12 +42,14 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
     {
         var probe = await ProbeAsync(c, ct).ConfigureAwait(false);
         var items = new List<SourceItem>();
+        var counters = new List<UsageCounter>();
         foreach (var library in probe.Libraries.Where(x => c.LibraryIds.Length == 0 || c.LibraryIds.Contains(x.Id)))
         {
             foreach (var type in library.Type == "movie" ? new[] { 1 } : new[] { 2, 4 })
             {
                 var rows = await PagedAsync(c, $"library/sections/{E(library.Id)}/all?type={type}&includeGuids=1", ct).ConfigureAwait(false);
                 items.AddRange(rows.Select(x => ParseItem(c, library, x)));
+                counters.AddRange(MetadataCounters(c, rows, false));
             }
         }
         var users = new Dictionary<string, ExternalUser>(StringComparer.Ordinal);
@@ -84,19 +86,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
                 Name = "Plex account " + user,
                 IdentityResolved = false
             });
-            return new PlayEvent
-            {
-                Id = Id(c.Id, "history", eventId),
-                ConnectionId = c.Id,
-                MediaServerConnectionId = c.Id,
-                ExternalEventId = eventId,
-                ExternalItemId = row.RequiredId("ratingKey"),
-                ExternalUserId = user,
-                StartedAt = row.Date("viewedAt") ?? throw new ReportingException("Plex history has an invalid playback date.", 502),
-                Evidence = EvidenceKind.NativeHistory,
-                RuntimeSeconds = row.Number("duration") / 1000,
-                Title = row.Text("title")
-            };
+            return ParseHistory(c, row, eventId, user);
         }).ToList();
         var permissions = new List<AccountLibraryAccess>();
         var directoryComplete = await EnrichUsersAsync(c, probe, users, permissions, warnings, ct).ConfigureAwait(false);
@@ -105,6 +95,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             Probe = probe,
             Items = items,
+            Counters = counters,
             Users = [.. users.Values],
             LibraryAccess = permissions,
             LibraryAccessComplete = directoryComplete,
@@ -210,7 +201,7 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         return true;
     }
 
-    private async Task<JsonElement[]> PagedAsync(Connection c, string path, CancellationToken ct, SourceItem? membership = null)
+    private async Task<JsonElement[]> PagedAsync(Connection c, string path, CancellationToken ct, SourceItem? membership = null, bool verifyHistory = false)
     {
         var rows = new List<JsonElement>();
         var seen = new HashSet<string>();
@@ -219,6 +210,10 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             using var page = await Http.GetAsync(c, path, ct, start, 200).ConfigureAwait(false);
             var container = page.RootElement.Get("MediaContainer");
             var batch = container.Array("Metadata");
+            if (membership is not null || verifyHistory)
+            {
+                VerifyPage(container, batch.Length, start, 200);
+            }
             if (membership is not null)
             {
                 VerifyLibrary(c, membership, container, batch);
@@ -239,6 +234,18 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
             }
         }
         throw new ReportingException("Plex pagination exceeded the supported import size.", 502);
+    }
+
+    private static void VerifyPage(JsonElement container, int count, int start, int limit)
+    {
+        var total = container.Int("totalSize", -1);
+        if (container.ValueKind != JsonValueKind.Object ||
+            container.Get("Metadata").ValueKind != JsonValueKind.Array && container.Int("size", -1) != 0 ||
+            container.Int("size", count) != count || container.Int("offset", start) != start ||
+            total >= 0 && (start + count > total || count < limit && start + count < total))
+        {
+            throw new ReportingException("Plex returned invalid or incomplete metadata. Verify the server and try the review again.", 502);
+        }
     }
 
     /// <summary>Normalizes one provider catalog row while preserving source dates and unknown file sizes.</summary>
@@ -307,9 +314,12 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
     public override async Task<PlaybackObservation[]> ObserveAsync(Connection c, CancellationToken ct)
     {
         using var doc = await Http.GetAsync(c, "status/sessions", ct).ConfigureAwait(false);
+        var container = doc.RootElement.Get("MediaContainer");
+        var sessions = container.Array("Metadata");
+        VerifyPage(container, sessions.Length, 0, int.MaxValue);
         return
         [
-            .. doc.RootElement.Get("MediaContainer").Array("Metadata").Where(x => x.Text("type") is "movie" or "episode")
+            .. sessions.Where(x => x.Text("type") is "movie" or "episode")
                 .Select(x => new PlaybackObservation(x.Get("Session").Text("id", x.Text("sessionKey")),
                     x.RequiredId("ratingKey"), x.Get("User").RequiredId("id"), x.Number("viewOffset") / 1000 ?? 0,
                     x.Get("Player").Text("state") != "playing",
@@ -326,10 +336,13 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         Http.SendAsync(c, HttpMethod.Delete, "library/metadata/" + E(item.ExternalId), null, ct);
 
     /// <inheritdoc />
-    public override async Task<SourceItem[]> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
+    public override async Task<ConnectorSnapshot> ReadForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
     {
         var library = new LibraryInfo(item.LibraryId, item.LibraryName, item.Kind == MediaKind.Series ? "show" : "movie", item.LibraryUuid);
-        var root = await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "?includeGuids=1", ct, item).ConfigureAwait(false);
+        // Ask Plex for the current inventory and file availability without starting a
+        // synchronous media-agent or analysis refresh on the metadata read.
+        var root = await PagedAsync(c, "library/metadata/" + E(item.ExternalId) +
+            "?includeGuids=1&skipRefresh=1&checkFileAvailability=1", ct, item).ConfigureAwait(false);
         var leaves = item.Kind == MediaKind.Series
             ? await PagedAsync(c, "library/metadata/" + E(item.ExternalId) + "/allLeaves?includeGuids=1", ct, item).ConfigureAwait(false) : [];
         if (root.Length != 1 || root[0].Text("ratingKey") != item.ExternalId ||
@@ -338,7 +351,51 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
         {
             throw new ReportingException("Plex could not verify the original item before deletion.", 409);
         }
-        return [.. root.Concat(leaves).Select(x => ParseItem(c, library, x))];
+        var rows = root.Concat(leaves).ToArray();
+        if (rows.SelectMany(row => row.Array("Media")).SelectMany(media => media.Array("Part")).Any(part =>
+            part.Get("exists").ValueKind != JsonValueKind.Undefined && !part.Bool("exists") ||
+            part.Get("accessible").ValueKind != JsonValueKind.Undefined && !part.Bool("accessible")))
+        {
+            throw new ReportingException("Plex could not access a file in the reviewed inventory. Check storage and sync the library before trying again.", 409);
+        }
+        return new ConnectorSnapshot
+        {
+            Items = [.. rows.Select(row => ParseItem(c, library, row))],
+            Counters = [.. MetadataCounters(c, rows, true)]
+        };
+    }
+
+    // Marking an item watched in Plex can update metadata without creating a history event.
+    // This evidence belongs to the credential's view, with no reliable per-person attribution.
+    private static IEnumerable<UsageCounter> MetadataCounters(Connection connection, IEnumerable<JsonElement> rows, bool verifyResume)
+    {
+        foreach (var row in rows.Where(row => row.Text("type") is "movie" or "episode"))
+        {
+            var last = row.Date("lastViewedAt");
+            var count = row.Get("viewCount").ValueKind == JsonValueKind.Undefined ? 0 : row.Int("viewCount", -1);
+            var offset = row.Get("viewOffset").ValueKind == JsonValueKind.Undefined ? 0 : row.Number("viewOffset");
+            var resume = verifyResume && offset > 0;
+            if (verifyResume && (count < 0 || offset is null or < 0 ||
+                last is null && row.Get("lastViewedAt").ValueKind != JsonValueKind.Undefined && row.Text("lastViewedAt") != "0"))
+            {
+                throw new ReportingException("Plex returned invalid playback metadata for the selected item.", 409);
+            }
+            if (count <= 0 && last is null && !resume)
+            {
+                continue;
+            }
+            var id = row.RequiredId("ratingKey");
+            yield return new UsageCounter
+            {
+                Id = Id(connection.Id, "plex-metadata", id),
+                ConnectionId = connection.Id,
+                ExternalItemId = id,
+                PlayCount = Math.Max(count, 0),
+                LastPlayedAt = last,
+                HasResumePosition = resume,
+                ObservedAt = DateTimeOffset.UtcNow
+            };
+        }
     }
 
     private static void VerifyLibrary(Connection connection, SourceItem item, JsonElement container, JsonElement[] rows)
@@ -367,28 +424,41 @@ public sealed partial class PlexConnector(PlatformHttp http, PlexUserDirectoryCl
     }
 
     /// <inheritdoc />
-    public override async Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, CancellationToken ct)
+    public override async Task<ConnectorSnapshot> ReadUsageForDeletionAsync(Connection c, SourceItem item, IReadOnlyList<SourceItem> inventory, CancellationToken ct)
     {
-        var since = DateTimeOffset.UtcNow.AddHours(-2).ToUnixTimeSeconds();
-        var rows = await PagedAsync(c, "status/sessions/history/all?sort=viewedAt:asc&viewedAt%3E=" + since, ct).ConfigureAwait(false);
+        var since = DateTimeOffset.UtcNow.AddHours(-2);
+        if ((c.LastAttempt ?? c.LastSuccessfulSync) is { } sync && sync < since)
+        {
+            since = sync;
+        }
+        // Plex accepts a show rating key for the complete descendant history. Include a small
+        // overlap with the last import even if the administrator chose a long sync interval.
+        var rows = await PagedAsync(c, $"status/sessions/history/all?metadataItemID={E(item.ExternalId)}" +
+            $"&sort=viewedAt:asc&viewedAt%3E={since.ToUnixTimeSeconds() - 60}", ct, verifyHistory: true).ConfigureAwait(false);
+        var verified = inventory.Select(source => source.ExternalId).ToHashSet(StringComparer.Ordinal);
         return new ConnectorSnapshot
         {
             Events =
             [
-                .. rows.Where(x => x.Text("type") is "movie" or "episode").Select(x => new PlayEvent
-                {
-                    Id = Id(c.Id, "history", x.RequiredId("historyKey")),
-                    ConnectionId = c.Id,
-                    MediaServerConnectionId = c.Id,
-                    ExternalEventId = x.RequiredId("historyKey"),
-                    ExternalItemId = x.RequiredId("ratingKey"),
-                    ExternalUserId = x.RequiredId("accountID"),
-                    Evidence = EvidenceKind.NativeHistory,
-                    StartedAt = x.Date("viewedAt") ?? throw new ReportingException("Plex supplied an invalid playback date.", 502)
-                })
+                .. rows.Where(row => verified.Contains(row.RequiredId("ratingKey")))
+                    .Select(row => ParseHistory(c, row, row.RequiredId("historyKey"), row.RequiredId("accountID")))
             ]
         };
     }
+
+    private static PlayEvent ParseHistory(Connection connection, JsonElement row, string eventId, string user) => new()
+    {
+        Id = Id(connection.Id, "history", eventId),
+        ConnectionId = connection.Id,
+        MediaServerConnectionId = connection.Id,
+        ExternalEventId = eventId,
+        ExternalItemId = row.RequiredId("ratingKey"),
+        ExternalUserId = user,
+        StartedAt = row.Date("viewedAt") ?? throw new ReportingException("Plex history has an invalid playback date.", 502),
+        Evidence = EvidenceKind.NativeHistory,
+        RuntimeSeconds = row.Number("duration") / 1000,
+        Title = row.Text("title")
+    };
 
     [GeneratedRegex(@"(tmdb|imdb|tvdb|themoviedb|thetvdb)://([^/?]+)", RegexOptions.IgnoreCase)]
     private static partial Regex ProviderIdRegex();

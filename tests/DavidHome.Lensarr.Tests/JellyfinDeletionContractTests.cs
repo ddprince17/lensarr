@@ -24,14 +24,14 @@ public sealed class JellyfinDeletionContractTests
     }
 
     [TestMethod]
-    public async Task ApiKeyInventoryUsesExactCollectionLookupAndIndependentCompleteMembership()
+    public async Task ApiKeyInventoryUsesExactCollectionLookupAndIndependentLibrarySearch()
     {
         using var fixture = new JellyfinDeletionContractFixture { UnrelatedItems = 300 };
-        var result = await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default);
+        var result = (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Items.ToArray();
         Assert.AreEqual(JellyfinDeletionContractFixture.ItemId, result.Single().ExternalId);
         Assert.IsTrue(result.Single().ItemDeletionVerified);
         Assert.AreEqual(1, fixture.Requests.Count(path => path.StartsWith("/Items?ids=", StringComparison.Ordinal)));
-        Assert.AreEqual(2, fixture.Requests.Count(path => path.Contains("parentId=", StringComparison.Ordinal) && !path.Contains("ids=", StringComparison.Ordinal) && !path.Contains("searchTerm=", StringComparison.Ordinal)));
+        Assert.AreEqual(0, fixture.Requests.Count(path => path.Contains("parentId=", StringComparison.Ordinal) && !path.Contains("ids=", StringComparison.Ordinal) && !path.Contains("searchTerm=", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -66,7 +66,7 @@ public sealed class JellyfinDeletionContractTests
     public async Task FreshMovedFileIsReturnedForTheExistingFingerprintFenceRatherThanReusingCapturedPath()
     {
         using var fixture = new JellyfinDeletionContractFixture { CurrentPath = "/fixture/moved/movie.mkv" };
-        var result = await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default);
+        var result = (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Items.ToArray();
         Assert.AreNotEqual(fixture.Captured.Files.Single().Path, result.Single().Files.Single().Path);
         Assert.AreEqual(fixture.CurrentPath, result.Single().Files.Single().Path);
     }
@@ -74,7 +74,7 @@ public sealed class JellyfinDeletionContractTests
     public async Task PositiveScopedMovieSearchProvesMembershipWithoutEnumeratingUnrelatedItems()
     {
         using var fixture = new JellyfinDeletionContractFixture { SearchFindsItem = true, UnrelatedItems = 10000 };
-        var result = await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default);
+        var result = (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Items.ToArray();
         Assert.AreEqual(1, result.Length);
         Assert.AreEqual(3, fixture.Requests.Count);
         Assert.AreEqual(1, fixture.Requests.Count(path => path.Contains("searchTerm=", StringComparison.Ordinal)));
@@ -82,12 +82,12 @@ public sealed class JellyfinDeletionContractTests
     }
 
     [TestMethod]
-    public async Task SearchMissRetainsCompleteLibraryEnumerationRatherThanAssumingAbsentMembership()
+    public async Task SearchMissStopsVerificationWithoutEnumeratingTheLibrary()
     {
         using var fixture = new JellyfinDeletionContractFixture { SearchFindsItem = false, UnrelatedItems = 300 };
-        Assert.AreEqual(1, (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Length);
-        Assert.AreEqual(5, fixture.Requests.Count);
-        Assert.AreEqual(2, fixture.Requests.Count(path => path.Contains("parentId=", StringComparison.Ordinal) && !path.Contains("searchTerm=", StringComparison.Ordinal)));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default));
+        Assert.AreEqual(3, fixture.Requests.Count);
+        Assert.AreEqual(0, fixture.Requests.Count(path => path.Contains("parentId=", StringComparison.Ordinal) && !path.Contains("searchTerm=", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -110,7 +110,7 @@ public sealed class JellyfinDeletionContractTests
     public async Task TargetedJellyfinMembershipDoesNotHideAnotherPlexTitleReferencingTheSharedFile()
     {
         using var provider = new JellyfinDeletionContractFixture { SearchFindsItem = true };
-        var fresh = (await provider.Connector.ReadForDeletionAsync(provider.Connection, provider.Captured, default)).Single();
+        var fresh = (await provider.Connector.ReadForDeletionAsync(provider.Connection, provider.Captured, default)).Items.Single();
         await using var fixture = new TestFixture();
         await fixture.InitializeAsync();
         await fixture.Store.WriteAsync(fixture.Connection("plex") with { SharedMediaGroupId = "reviewed-sharing" });
@@ -131,36 +131,36 @@ public sealed class JellyfinDeletionContractTests
     public async Task FuzzySearchDoesNotProveAnotherItemsMembership()
     {
         using var fixture = new JellyfinDeletionContractFixture { SearchFindsItem = true, SearchReturnsOtherItem = true, UnrelatedItems = 300 };
-        Assert.AreEqual(1, (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Length);
-        Assert.AreEqual(5, fixture.Requests.Count);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default));
+        Assert.AreEqual(3, fixture.Requests.Count);
     }
 
     [TestMethod]
     [DataRow("Renamed & escaped / ? title")]
     [DataRow("")]
-    public async Task FreshNameIsEscapedAndMissingNameRetainsFullMembershipProof(string name)
+    public async Task FreshNameIsEscapedAndMissingNameStopsVerification(string name)
     {
         using var fixture = new JellyfinDeletionContractFixture { CurrentName = name, SearchFindsItem = true };
-        Assert.AreEqual(1, (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Length);
-        var search = fixture.Requests.SingleOrDefault(path => path.Contains("searchTerm=", StringComparison.Ordinal));
         if (name.Length == 0)
         {
-            Assert.IsNull(search);
+            await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default));
+            Assert.AreEqual(2, fixture.Requests.Count);
         }
         else
         {
-            Assert.IsNotNull(search);
+            Assert.AreEqual(1, (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Items.Count);
+            var search = fixture.Requests.Single(path => path.Contains("searchTerm=", StringComparison.Ordinal));
             StringAssert.Contains(search, "searchTerm=" + Uri.EscapeDataString(name));
         }
     }
 
     [TestMethod]
-    public async Task IgnoredSearchRemainsLibraryScopedAndPagesUntilTheExactItem()
+    public async Task IgnoredSearchStopsAtTheFirstIncompletePage()
     {
         using var fixture = new JellyfinDeletionContractFixture { IgnoreSearch = true, UnrelatedItems = 300 };
-        Assert.AreEqual(1, (await fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default)).Length);
-        Assert.AreEqual(4, fixture.Requests.Count);
-        Assert.AreEqual(2, fixture.Requests.Count(path => path.Contains("searchTerm=", StringComparison.Ordinal)));
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Connector.ReadForDeletionAsync(fixture.Connection, fixture.Captured, default));
+        Assert.AreEqual(3, fixture.Requests.Count);
+        Assert.AreEqual(1, fixture.Requests.Count(path => path.Contains("searchTerm=", StringComparison.Ordinal)));
     }
 
 }

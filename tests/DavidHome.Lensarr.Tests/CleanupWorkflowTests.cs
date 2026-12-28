@@ -416,11 +416,11 @@ public sealed class CleanupWorkflowTests
         await fixture.PrepareExecutionAsync(batch.Id);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.Plex.Read = async _ =>
+        fixture.Plex.Probe = async (connection, _) =>
         {
             entered.SetResult();
             await release.Task;
-            return fixture.Plex.Snapshot;
+            return new ProbeResult(connection.ServerIdentity!, "1", [], []);
         };
         var execution = fixture.Cleanup.ExecuteAsync(batch.Id, "admin", default);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -510,7 +510,8 @@ public sealed class CleanupWorkflowTests
         using var services = new ServiceCollection().BuildServiceProvider();
         var startup = new StartupState(TimeProvider.System);
         startup.Finish("ready");
-        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(), NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics, startup);
+        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<BackgroundOperations>.Instance, fixture.Diagnostics, startup, fixture.Clock);
         for (var index = 0; index < 8; index++)
         {
             operations.Enqueue((_, _) => Task.CompletedTask);
@@ -574,5 +575,218 @@ public sealed class CleanupWorkflowTests
         StringAssert.Contains(message.HtmlBody, "Cleanup ready for review");
         StringAssert.Contains(message.TextBody, "Sign in to Lensarr to review the current titles and operations.");
         StringAssert.Contains(message.TextBody, "No deletion will start until you explicitly confirm it.");
+    }
+
+    [TestMethod]
+    public async Task ReviewAndExecutionOnlyReadSelectedFamiliesAndLeaveImportCheckpointsAlone()
+    {
+        await using var fixture = new TestFixture();
+        var plan = await ReadyAsync(fixture, 2);
+        var server = (await fixture.Store.ReadAsync<Connection>("plex"))!;
+        await fixture.Store.WriteAsync(fixture.Connection("other", ProviderKind.Jellyfin));
+        fixture.Jellyfin.Probe = (_, _) => throw new InvalidOperationException("Unrelated server was contacted.");
+        fixture.Jellyfin.ReadFailure = fixture.Plex.ReadFailure = new InvalidOperationException("A full import was attempted.");
+        var probes = 0;
+        fixture.Plex.Probe = (connection, _) =>
+        {
+            probes++;
+            return Task.FromResult(new ProbeResult(connection.ServerIdentity!, "1", [], []));
+        };
+        var store = new FaultingReportingStore(fixture.Store)
+        {
+            ForbiddenReads = [typeof(PlayEvent), typeof(SourceItem), typeof(UsageCounter), typeof(ContentIdentity)]
+        };
+        var cleanup = new CleanupService(store, new CatalogService(store), fixture.Analytics, fixture.Sync, fixture.Gate, new(false),
+            fixture.CleanupLogger, fixture.Diagnostics, fixture.Coordinator, fixture.Clock, fixture.CleanupReviews, fixture.Ownership);
+        await fixture.PrepareExecutionAsync(plan.Id);
+        Assert.AreEqual(1, probes, "The final review probes each affected server once.");
+        await cleanup.ExecuteAsync(plan.Id, "admin", default);
+        Assert.AreEqual(3, probes, "Each title also verifies the server immediately before live checks.");
+        CollectionAssert.AreEquivalent(new[] { "1", "2" }, fixture.Plex.DeletedIds);
+        Assert.AreEqual(0, fixture.Jellyfin.Deletes);
+        Assert.AreEqual(server.LastSuccessfulSync, (await fixture.Store.ReadAsync<Connection>("plex"))!.LastSuccessfulSync);
+        Assert.AreEqual(0, (await fixture.Store.ReadAllAsync<SyncRun>()).Length);
+    }
+
+    [TestMethod]
+    public async Task ReplacedServerCannotReceiveADeleteEvenAfterConfirmation()
+    {
+        await using var fixture = new TestFixture();
+        var plan = await ReadyAsync(fixture);
+        await fixture.PrepareExecutionAsync(plan.Id);
+        fixture.Plex.Probe = (_, _) => Task.FromResult(new ProbeResult("replaced", "1", [], []));
+        await fixture.Cleanup.ExecuteAsync(plan.Id, "admin", default);
+        var result = (await fixture.Cleanup.RequiredAsync(plan.Id, default)).Targets.Single();
+        Assert.AreEqual(TargetStatus.Skipped, result.Status);
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+    }
+
+    [TestMethod]
+    public async Task ZeroDayReviewClaimsAtThePreciseDeadlineEvenWhenSqliteRoundsUp()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero).AddTicks(9999));
+        await using var fixture = new TestFixture(clock);
+        var plan = await ReadyAsync(fixture);
+        Assert.AreEqual(clock.Now, plan.DeleteAfter);
+        var store = fixture.CleanupReviews;
+        Assert.IsNull(await store.TryClaimAsync("early", clock.Now.AddTicks(-1), clock.Now.AddMinutes(1), default));
+        var job = await store.TryClaimAsync("on-time", clock.Now, clock.Now.AddMinutes(1), default);
+        Assert.IsNotNull(job);
+        Assert.IsTrue(job.ForReady);
+        Assert.AreEqual(plan.Id, job.BatchId);
+        Assert.AreEqual(clock.Now, job.Deadline);
+    }
+
+    private static async Task<(CleanupBatch Batch, Person Person, CurrentNoticeScopeCapture Capture)> SendCurrentNoticeAsync(TestFixture fixture)
+    {
+        var plan = await DraftAsync(fixture);
+        var person = new Person
+        {
+            Id = "viewer",
+            Name = "Viewer",
+            Email = "viewer@example.test",
+            ReportEnabled = true,
+            LibraryAccessConfirmed = true,
+            AllowedLibraryIds = ["plex:movies"]
+        };
+        await fixture.Store.WriteAsync(person);
+        await fixture.Store.WriteAsync(new AppSettings { NoticeDays = 0, Smtp = new() { Host = "smtp.example.test" } });
+        var notices = await fixture.Workflow.StartNoticesAsync(plan.Id, "admin", default, 0);
+        person = person with { LibraryAccessInvalidatedAt = notices.NoticesStartedAt };
+        await fixture.Store.WriteAsync(person);
+        await fixture.Reports.QueueAsync(plan.Id, "admin", default);
+        await fixture.Reports.SendQueuedAsync(default);
+        var delivery = (await fixture.Store.ReadAllAsync<ReportDelivery>()).Single();
+        Assert.AreEqual(DeliveryStatus.Accepted, delivery.Status, delivery.Error);
+        Assert.IsNotNull(delivery.CurrentNoticeScopeCapture);
+        var waiting = await fixture.Cleanup.RequiredAsync(plan.Id, default);
+        Assert.AreEqual(BatchStatus.Waiting, waiting.Status);
+        return (waiting, person, delivery.CurrentNoticeScopeCapture);
+    }
+
+    [TestMethod]
+    public async Task CurrentNoticeEvidenceSurvivesReadinessWithoutReopeningTheNoticeLink()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var fixture = new TestFixture(clock);
+        var (plan, person, capture) = await SendCurrentNoticeAsync(fixture);
+        await fixture.Lifecycle.ProcessAsync(default);
+        var ready = await fixture.Cleanup.RequiredAsync(plan.Id, default);
+        Assert.AreEqual(BatchStatus.Ready, ready.Status, ready.WorkflowMessage);
+        Assert.IsFalse(CurrentNoticeScopeCaptureBinding.Valid(capture, ready, person, clock.Now));
+        await fixture.ExecuteReviewedAsync(plan.Id, "admin", default);
+        Assert.AreEqual(1, fixture.Plex.Deletes);
+        Assert.AreEqual(1, fixture.Sender.Calls);
+    }
+
+    [TestMethod]
+    public async Task UnavailableNoticePermissionsHoldTheDeadlineAndExplainRecovery()
+    {
+        await using var fixture = new TestFixture(new ManualTimeProvider(DateTimeOffset.UtcNow));
+        var (plan, person, _) = await SendCurrentNoticeAsync(fixture);
+        await fixture.Store.WriteAsync(person with { LibraryAccessConfirmed = false });
+        await fixture.Lifecycle.ProcessAsync(default);
+        var waiting = await fixture.Cleanup.RequiredAsync(plan.Id, default);
+        Assert.AreEqual(BatchStatus.Waiting, waiting.Status);
+        StringAssert.Contains(waiting.WorkflowMessage, "permissions");
+        Assert.AreEqual(plan.DeleteAfter, waiting.DeleteAfter);
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        await fixture.Store.WriteAsync(person);
+        await fixture.Lifecycle.ProcessAsync(default);
+        var ready = await fixture.Cleanup.RequiredAsync(plan.Id, default);
+        Assert.AreEqual(BatchStatus.Ready, ready.Status);
+        Assert.IsNull(ready.WorkflowMessage);
+    }
+
+    [TestMethod]
+    public async Task RevokedNoticeAfterConfirmationReleasesTheQueueAndConsumesAuthorization()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var fixture = new TestFixture(clock);
+        var (plan, _, capture) = await SendCurrentNoticeAsync(fixture);
+        await fixture.PrepareExecutionAsync(plan.Id);
+        var review = (await fixture.Cleanup.RequiredAsync(plan.Id, default)).ExecutionReviewId!;
+        await fixture.Store.WriteAsync(new CurrentNoticeScopeCaptureRevocation
+        {
+            Id = CurrentNoticeScopeCaptureBinding.RevocationId(capture),
+            PersonId = capture.PersonId,
+            BatchId = capture.BatchId,
+            Revision = capture.Revision,
+            At = clock.Now
+        });
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Cleanup.ExecuteAsync(plan.Id, "admin", default));
+        var released = await fixture.Cleanup.RequiredAsync(plan.Id, default);
+        Assert.AreEqual(BatchStatus.Ready, released.Status);
+        Assert.IsNull(released.ExecutionReviewId);
+        Assert.IsNull(released.ExecutionConfirmedAt);
+        await Assert.ThrowsExceptionAsync<ReportingException>(() => fixture.Workflow.QueueExecutionAsync(plan.Id, review, "admin", default));
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+    }
+
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ActivityReportedOnlyInPlexMetadataStopsDeletionAfterTheReview(bool resume)
+    {
+        await using var fixture = new TestFixture();
+        var plan = await ReadyAsync(fixture);
+        await fixture.PrepareExecutionAsync(plan.Id);
+        fixture.Plex.MetadataCounters.Add(new UsageCounter
+        {
+            Id = "metadata",
+            ConnectionId = "plex",
+            ExternalItemId = "1",
+            PlayCount = resume ? 0 : 1,
+            HasResumePosition = resume,
+            LastPlayedAt = resume ? null : fixture.Now,
+            ObservedAt = fixture.Now
+        });
+        await fixture.Cleanup.ExecuteAsync(plan.Id, "admin", default);
+        var target = (await fixture.Cleanup.RequiredAsync(plan.Id, default)).Targets.Single();
+        Assert.AreEqual(TargetStatus.Skipped, target.Status);
+        StringAssert.Contains(target.Result, resume ? "unfinished playback" : "inactivity window");
+        Assert.AreEqual(0, fixture.Plex.Deletes);
+        Assert.AreEqual(resume ? 0 : 1, (await fixture.Store.ReadAllAsync<UsageCounter>()).Length);
+    }
+
+    [TestMethod]
+    public async Task QueuedOperationsStillBackOffWhenLifecycleProcessingFails()
+    {
+        var clock = new DispatchTestClock(DateTimeOffset.UtcNow);
+        await using var fixture = new TestFixture(clock);
+        var attempts = 0;
+        var calls = 0;
+        using var services = new ServiceCollection().AddScoped<CleanupLifecycleService>(_ =>
+        {
+            Interlocked.Increment(ref attempts);
+            throw new ReportingException("Simulated lifecycle failure.");
+        }).BuildServiceProvider();
+        var startup = new StartupState(clock);
+        startup.Finish("ready");
+        var logger = new RecordingLogger<BackgroundOperations>();
+        using var operations = new BackgroundOperations(fixture.Store, services.GetRequiredService<IServiceScopeFactory>(),
+            logger, fixture.Diagnostics, startup, clock);
+        operations.Enqueue((_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.CompletedTask;
+        });
+        await operations.StartAsync(default);
+        try
+        {
+            var delay = TimeSpan.FromSeconds(2);
+            var retry = await clock.ScheduledAsync(delay);
+            var before = Volatile.Read(ref attempts);
+            Assert.IsTrue(before is 1 or 2, "The initial pass and a pending signal are the only immediate attempts.");
+            clock.Fire(retry);
+            await clock.ScheduledAsync(delay);
+            Assert.AreEqual(before + 1, Volatile.Read(ref attempts));
+            Assert.AreEqual(0, Volatile.Read(ref calls));
+            Assert.IsNotNull(logger.Exceptions.First());
+        }
+        finally
+        {
+            await operations.StopAsync(default);
+        }
     }
 }

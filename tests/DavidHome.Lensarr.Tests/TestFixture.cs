@@ -168,6 +168,15 @@ internal sealed class TestFixture : IAsyncDisposable
 
     public async Task SeedAsync(params SourceItem[] sources)
     {
+        // Seeding an imported catalog also establishes the server identity. Bare connections
+        // used for first-import tests must still start without a previously verified server.
+        foreach (var id in sources.Select(source => source.ConnectionId).Distinct())
+        {
+            if (await Store.ReadAsync<Connection>(id) is { ServerIdentity: null, LastSuccessfulSync: not null, Kind: ProviderKind.Plex or ProviderKind.Jellyfin } connection)
+            {
+                await Store.WriteAsync(connection with { ServerIdentity = id });
+            }
+        }
         await Store.WriteManyAsync(sources);
         await Catalog.ReconcileAsync();
     }

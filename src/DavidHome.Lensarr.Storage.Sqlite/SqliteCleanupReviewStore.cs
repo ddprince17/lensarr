@@ -104,11 +104,11 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
             SELECT batch,revision,generation,attempts,deadline_stamp,ready_requested FROM cleanup_review_jobs
             WHERE coalesce((SELECT ready FROM cleanup_plan_index WHERE id=1 AND version=1),0)=1 AND batch IN (
               SELECT batch FROM (SELECT batch FROM cleanup_review_jobs
-                WHERE status IN ('queued','scheduled') AND eligible_at<=$now ORDER BY eligible_at,batch LIMIT 1)
+                WHERE status IN ('queued','scheduled') AND eligible_at<=max($now,julianday($instant)) ORDER BY eligible_at,batch LIMIT 1)
               UNION ALL SELECT batch FROM (SELECT batch FROM cleanup_review_jobs
                 WHERE status='running' AND lease_until<=$now ORDER BY lease_until,batch LIMIT 1))
             ORDER BY eligible_at,batch LIMIT 1
-            """, ("$now", ReportingDb.Date(now)));
+            """, ("$now", ReportingDb.Date(now)), ("$instant", now.ToString("O")));
         CleanupReviewJob? job;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
@@ -116,7 +116,8 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
                 ? new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2), owner, leaseUntil,
                     reader.GetInt32(3) + 1, DateTimeOffset.Parse(reader.GetString(4), System.Globalization.CultureInfo.InvariantCulture), reader.GetString(4), reader.GetBoolean(5)) : null;
         }
-        if (job is null)
+        // The schedule trigger rounds to SQLite milliseconds. Always honor the exact captured deadline.
+        if (job is null || job.ForReady && job.Deadline > now)
         {
             return null;
         }
@@ -214,7 +215,8 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
                 "SELECT json FROM documents WHERE type='ReportDelivery' AND json_extract(json,'$.batchId')=$batch AND json_extract(json,'$.batchRevision')=$revision", ct,
                 ("$batch", batch.Id), ("$revision", batch.Revision)).ConfigureAwait(false);
             var approvals = await ReportingNoticeAcknowledgements.ReadAsync(connection, transaction, batch, ct).ConfigureAwait(false);
-            if (!NoticeRecipientSafety.ReadinessWithBindings(batch, connections, facts.Accounts, facts.People, deliveries, approvals, now))
+            var revoked = await ReportingNoticeAcknowledgements.ReadScopeRevocationsAsync(connection, transaction, deliveries, ct).ConfigureAwait(false);
+            if (!NoticeRecipientSafety.ReadinessWithBindings(batch, connections, facts.Accounts, facts.People, deliveries, approvals, now, revoked))
             {
                 throw new ReportingException("Captured recipient obligations require current review or fresh permission verification. Prepare a fresh review after resolving them.", 409);
             }
@@ -222,9 +224,10 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
                 !batch.NoticeExclusions.Any(exclusion => exclusion.PersonId == person.Id)))
             {
                 var delivery = deliveries.SingleOrDefault(delivery => delivery.PersonId == person.Id);
-                var requirements = delivery?.RecipientAcknowledgementId is not null ? delivery.LibraryAccessRequirements :
+                var requirements = delivery?.CurrentNoticeScopeCapture?.QualifiedScopeRequirements ??
+                    (delivery?.RecipientAcknowledgementId is not null ? delivery.LibraryAccessRequirements :
                     batch.Targets.Any(target => target.LibraryIds.Length == 0) ? [] :
-                    batch.Targets.Where(target => target.LibraryIds.Any(person.AllowedLibraryIds.Contains)).Select(target => target.LibraryIds).ToArray();
+                    batch.Targets.Where(target => target.LibraryIds.Any(person.AllowedLibraryIds.Contains)).Select(target => target.LibraryIds).ToArray());
                 var until = requirements.Length == 0 && batch.Targets.All(target => target.LibraryIds.Length > 0) && delivery?.RecipientAcknowledgementId is null
                     ? DateTimeOffset.MaxValue : CleanupReviewFreshness.PermissionUntil(person, requirements, now);
                 validUntil = until < validUntil ? until : validUntil;
@@ -251,6 +254,24 @@ public sealed class SqliteCleanupReviewStore(string path, TimeProvider? clock = 
             validUntil = until > now && until < validUntil ? until : validUntil;
         }
         return new(batch, generation, candidates, connections, validUntil, now);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupCandidate[]> PreviewAsync(CleanupBatch selection, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReportingCleanupReview.ReadAsync(connection, transaction, selection, now, ct, verifyFingerprint: false, includeWarnings: true).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<CleanupTargetEvidence?> ReadTargetAsync(CleanupBatch batch, CleanupTarget target, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(true, ct).ConfigureAwait(false);
+        await ReportingDb.ConfigureAsync(connection, ct).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await ReportingCleanupReview.ReadTargetAsync(connection, transaction, batch, target, now, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
