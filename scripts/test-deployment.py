@@ -21,8 +21,8 @@ with open(os.environ["DEPLOY_TEST_LOG"], "a") as stream:
         "volume": os.environ["LENSARR_DATA_VOLUME"], "project": os.environ["LENSARR_DEPLOY_PROJECT"],
         "port": os.environ["LENSARR_PORT"], "retention": os.environ["LENSARR_SYNC_HISTORY_RETENTION_DAYS"],
         "applicationUrl": os.environ["LENSARR_APPLICATION_URL"]}) + "\\n")
-if sys.argv[1:3] == ["image", "inspect"]:
-    print(json.dumps([os.environ["DEPLOY_TEST_CHANNEL_IMAGE"]]))
+if sys.argv[1:4] == ["buildx", "imagetools", "inspect"]:
+    print(os.environ["DEPLOY_TEST_CHANNEL_IMAGE"].split("@")[-1])
 ''')
     curl = directory / "curl"
     curl.write_text('''#!/usr/bin/env python3
@@ -64,13 +64,16 @@ else:
 
     commands, output = execute({"DEPLOY_TEST_CHANNEL_IMAGE": "ghcr.io/example/lensarr@sha256:" + "b" * 64})
     assert "superseded" in output and not any("compose" in call["args"] for call in commands)
+    commands, _ = execute({"DEPLOY_TEST_CHANNEL_IMAGE": ""}, expected=1)
+    assert not any("compose" in call["args"] for call in commands)
 
     commands, _ = execute({"DEPLOY_ENVIRONMENT": "beta", "EXPECTED_VERSION": "0.3.0-beta.1",
                             "DEPLOY_TEST_HEALTH_VERSION": "0.3.0-beta.1", "LENSARR_DATA_VOLUME": ""})
     update = next(call for call in commands if "up" in call["args"])
     assert update["project"] == "lensarr-beta" and update["port"] == "8081"
     assert update["volume"] == "lensarr-beta-data"
-    assert commands[0]["args"] == ["pull", "ghcr.io/example/lensarr:beta"]
+    assert commands[0]["args"] == ["buildx", "imagetools", "inspect", "ghcr.io/example/lensarr:beta",
+                                    "--format", "{{.Manifest.Digest}}"]
     commands, _ = execute({"LENSARR_SYNC_HISTORY_RETENTION_DAYS": "14"})
     assert all(command["retention"] == "14" for command in commands)
     commands, _ = execute({"LENSARR_APPLICATION_URL": "https://library.example.test"})
