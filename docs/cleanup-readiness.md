@@ -1,6 +1,6 @@
 # Cleanup readiness and end-to-end testing
 
-**Assessment on 24 December 2026.** Lensarr can delete files through both providers in an isolated installation. The branch is ready for controlled testing. A production rollout still depends on server permissions, how copies are shared, recipient configuration and a recoverable media backup.
+Lensarr can delete files through both providers in an isolated installation. Before enabling deletion on your own server, check server permissions, how copies are shared, recipient configuration and your ability to restore a media backup.
 
 ## What blocked the last step
 
@@ -60,7 +60,7 @@ A separate Release-mode comparison used the same synthetic catalog for both vers
 | One movie | 3,814 ms | 79 ms | 1 → 0 |
 | All 441 candidates | 4,347 ms | 252 ms | 1 → 0 |
 
-The [performance test](../tests/DavidHome.Lensarr.Tests/CleanupReviewLatencyTests.cs) verifies one server probe, the exact eligible titles, no sync and no deletion. After the [Release test build](../README.md#develop-and-test), run it with
+The [performance test](../tests/DavidHome.Lensarr.Tests/CleanupReviewLatencyTests.cs) verifies one server probe, the exact eligible titles, no sync and no deletion. After the [Release test build](development.md#build-the-web-host-and-tests), run it with
 
 ```bash
 python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.CleanupReviewLatencyTests.RepresentativeFinalReviewProbesOnceWithoutImporting
@@ -68,7 +68,7 @@ python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.Cle
 
 ## First installation and controlled trial
 
-1. Build the checkout under review with `docker compose up --build -d` or follow the [Docker guide](../README.md#run-in-docker). Complete administrator setup privately and retain the data volume, including the encryption keys. Demo mode exercises the interface and simulates operations. Use a separate, non-demo instance for the real trial.
+1. Follow the [Docker guide](../README.md#run-in-docker) or [build from source](development.md#local-docker-build). Complete administrator setup privately and retain the data volume, including the encryption keys. Demo mode exercises the interface and simulates operations. Use a separate, non-demo instance for the real trial.
 2. In **Settings → Connections**, add one test server and restrict the connection to a disposable library. Run an initial sync. Check the server identity, library, import errors and activity in **Sync status**. Keep normal imports scheduled. A failed or overdue media-server sync still blocks deletion.
 3. Verify that Plex or Jellyfin itself can remove a disposable copy and has write access to its media directories. Enable deletion for that connection in Lensarr. Lensarr calls the server API and needs no filesystem mount of the library. If two servers manage the same files, configure shared media or explicit root mappings and check ownership before enabling either connection.
 4. In **Library cleanup**, choose the age and activity criteria and refresh the preview. Use **Show ineligible titles** to diagnose missing rows. Recently added episodes, unfinished playback, an active plan, a preservation rule, or a pending keep request can block selection.
@@ -84,7 +84,7 @@ python3 scripts/test-profile.py performance --method DavidHome.Lensarr.Tests.Cle
 | Reporting | The demo and test suites exercise synchronization, the overview, media, playback history, people, duplicate matching, preservation rules and exports. The disposable servers also exercise real imports and post-review playback. | Compare counts, history coverage, mapped accounts and shared paths with your actual servers. A missing playback source can affect which titles qualify. |
 | Notices and keep decisions | Browser tests exercise recipient access, links, requests, administrator decisions and cancelled plans. Delivery tests cover acceptance, retry and uncertain outcomes. | The destructive trial uses external confirmation with no recipients. It does not prove real email delivery or that your public links are reachable. |
 | Optional services | Automated fixtures cover provider responses, manager operations and AI rule selection. [Provider capabilities](provider-capabilities.md) describes the evidence and permissions for each integration. | No live Tautulli, Seerr, Radarr, Sonarr, mail or AI credentials were used. Enable only the integrations needed for your installation. |
-| Delivery | The initial push to GitHub failed workflow lint. This branch fixes that failure, builds from a clean checkout and produces a runnable local container. | Publishing a release image and validating deployment require an approved merge and successful release workflow. |
+| Delivery | The [release workflow](deployment.md) checks the AMD64 container and embedded version before publishing to GitHub. | Verify your own server address, network access and persistent storage after installation. |
 
 ## Diagnosing a blocked plan
 

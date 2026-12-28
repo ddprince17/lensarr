@@ -134,7 +134,7 @@ The AMD64 image built locally and passed three consecutive startup, readiness, h
 
 Native Windows/macOS execution was not tested here. The default location uses .NET's `LocalApplicationData` special folder rather than hardcoded operating-system paths; Linux startup and XDG behavior were tested.
 
-The repository is hosted on GitHub. GHCR publication and deployment to the target Docker host require separate validation after an authorized release. Configure the environments and runners using the [deployment guide](deployment.md).
+For published builds, see [GitHub Releases](https://github.com/ddprince17/lensarr/releases). The [deployment guide](deployment.md) describes publication checks and optional self-hosted deployment.
 
 Earlier tests used an authorized, read-only Jellyfin 12.2.0 and Playback Reporting 19.0.0.0 import. The new **destructive** tests run against isolated Plex and Jellyfin instances with generated media. They do not exercise a production server, remote SMTP provider or OpenAI service. Review imports and mappings before enabling deletion, as described in the [installation guide](../README.md).
 
@@ -160,7 +160,8 @@ dotnet publish src/DavidHome.Lensarr -c Release --no-restore -o artifacts/publis
 dotnet test DavidHome.Lensarr.sln --no-restore -c Release -m:1 --settings tests/ci.runsettings --environment "LENSARR_WEB_TEST_PUBLISH_PATH=$PWD/artifacts/publish"
 docker compose config --quiet
 LENSARR_IMAGE=ghcr.io/example/lensarr:0.0.0-local docker compose -f compose.deploy.yaml config --quiet
-docker compose up --build -d
+docker compose -f compose.yaml -f compose.build.yaml config --quiet
+LENSARR_PORT=5080 LENSARR_DATA_VOLUME=lensarr-dev-data docker compose -p lensarr-dev -f compose.yaml -f compose.build.yaml up --build -d
 ```
 
 The browser run requires Chrome; set `LENSARR_CHROME_PATH` if it is not installed at `/usr/bin/google-chrome`. The versioning fixtures require Git, Python and the pinned .NET tool; set `DOTNET_ROLL_FORWARD=Major` when running the tool with .NET 10 only. The default test run skips optional browser and real-tool versioning checks; `tests/ci.runsettings` enables both.

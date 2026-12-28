@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
-version = json.loads(Path(os.environ["VERSION_FILE"]).read_text())["SemVer"]
+calculation = json.loads(Path(os.environ["VERSION_FILE"]).read_text())
+version = calculation["SemVer"]
 branch = os.environ["GITHUB_REF_NAME"]
 commit = os.environ["GITHUB_SHA"]
 repository = os.environ["GITHUB_REPOSITORY"].lower()
@@ -27,22 +28,25 @@ else:
 
 if not re.fullmatch(r"[0-9a-f]{40,64}", commit) or not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", repository):
     raise SystemExit("Invalid source commit or repository identity.")
+if calculation["Sha"] != commit or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != commit:
+    raise SystemExit("GitVersion and the checked-out source must match the workflow commit.")
 
 tag = f"v{version}"
-existing = subprocess.run(["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], capture_output=True, text=True)
-if existing.returncode == 0 and existing.stdout.strip() != commit:
+tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+already_published = tag in tags
+if already_published and subprocess.check_output(["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True).strip() != commit:
     raise SystemExit(f"{tag} is already published for another commit. Merge/rebase the latest release history; published versions are never overwritten.")
 
-# A hotfix from an older baseline must not downgrade the shared latest channel.
-if stable:
-    candidate = tuple(map(int, stable.groups()))
-    tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
-    published = [tuple(map(int, match.groups())) for tag_name in tags
-                 if (match := re.fullmatch(r"[vV]?(\d+)\.(\d+)\.(\d+)", tag_name))]
-    if published and candidate < max(published):
-        raise SystemExit("This stable version predates a published release. Update the branch from the latest stable history before publishing latest.")
+# A stale workflow rerun or an older branch must never downgrade a channel.
+candidate = tuple(map(int, (stable or beta).groups()))
+pattern = r"[vV]?(\d+)\.(\d+)\.(\d+)" + (r"-beta\.(\d+)" if beta else "")
+published = [tuple(map(int, match.groups())) for tag_name in tags
+             if (match := re.fullmatch(pattern, tag_name))]
+if published and candidate < max(published):
+    raise SystemExit(f"This version predates a published release on {channel}. Update the branch before publishing.")
 
 with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
     owner = repository.split('/')[0]
     output.write(f"image=ghcr.io/{owner}/lensarr\nversion={version}\nchannel={channel}\nenvironment={environment}\n")
+    output.write(f"published={str(already_published).lower()}\n")
 print(f"GitVersion selected {version} for the {environment} channel.")
