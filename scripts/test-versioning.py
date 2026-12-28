@@ -10,12 +10,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+# Keep the CLI home used by dotnet tool restore so GitVersion's shim is available.
 environment = dict(os.environ)
 for key in list(environment):
     if key.startswith(("GITHUB_", "GITLAB_", "CI_", "GITVERSION_")):
         environment.pop(key)
 environment["DOTNET_ROLL_FORWARD"] = "Major"
-environment.setdefault("DOTNET_CLI_HOME", str(Path(tempfile.gettempdir()) / "lensarr-version-cli"))
 
 def command(args, cwd=ROOT, *, expected=0, extra_environment=None):
     result = subprocess.run(args, cwd=cwd, env=environment | (extra_environment or {}), text=True,
