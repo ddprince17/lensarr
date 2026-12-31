@@ -28,7 +28,15 @@ module.exports = (_env, argv = {}) => {
             ...(production ? [path.resolve(__dirname, 'scripts/minify-lit-loader.cjs')] : []),
           ],
         },
-        { test: /\.css$/, use: [MiniCssExtractPlugin.loader, 'css-loader', 'postcss-loader'] },
+        {
+          test: /\.css$/,
+          use: [
+            MiniCssExtractPlugin.loader,
+            // Inline data URLs already contain their payload. Re-encoding loses URL fragments.
+            { loader: 'css-loader', options: { url: { filter: (url) => !/^data:/i.test(url) } } },
+            'postcss-loader',
+          ],
+        },
       ],
     },
     optimization: {
@@ -46,9 +54,11 @@ module.exports = (_env, argv = {}) => {
       ],
     },
     plugins: [
-      new HtmlWebpackPlugin({ template: './src/index.html', chunks: ['app'] }),
+      // Webpack 5.114 minifies HTML assets. Avoid the plugin's legacy CommonJS minifier.
+      new HtmlWebpackPlugin({ template: './src/index.html', minify: false, chunks: ['app'] }),
       new HtmlWebpackPlugin({
         template: './src/public-notice.html',
+        minify: false,
         filename: 'notice.html',
         chunks: ['notice'],
         publicPath: '../dist/',

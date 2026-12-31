@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const ts = require('typescript');
+const { parseSync, types } = require('@babel/core');
 
 const sourceRoot = path.resolve(__dirname, '../src');
 const failures = [];
@@ -15,31 +15,28 @@ function check(directory) {
     if (!file.endsWith('.ts')) continue;
     files++;
     const text = fs.readFileSync(file, 'utf8');
-    const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const tree = parseSync(text, { filename: file });
     const declarations = [];
-    function visit(node) {
+    types.traverseFast(tree, (node) => {
       if (
-        ts.isClassDeclaration(node) ||
-        ts.isInterfaceDeclaration(node) ||
-        ts.isTypeAliasDeclaration(node) ||
-        ts.isEnumDeclaration(node)
+        types.isClassDeclaration(node) ||
+        types.isTSInterfaceDeclaration(node) ||
+        types.isTSTypeAliasDeclaration(node) ||
+        types.isTSEnumDeclaration(node)
       )
         declarations.push(node);
-      ts.forEachChild(node, visit);
-    }
-    visit(tree);
+    });
     if (declarations.length > 1) failures.push(`${file}: keep each named type in its own file.`);
     for (const declaration of declarations) {
-      const expected = declaration.name?.text.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+      const expected = declaration.id?.name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
       if (expected !== path.basename(file, '.ts'))
         failures.push(`${file}: expected ${expected}.ts.`);
     }
     if (
       /(?:pages|dialogs|components)[/\\]/.test(path.relative(sourceRoot, file)) &&
-      tree.statements.some(
+      tree.program.body.some(
         (statement) =>
-          ts.isImportDeclaration(statement) &&
-          statement.moduleSpecifier.text.endsWith('/api-client'),
+          types.isImportDeclaration(statement) && statement.source.value.endsWith('/api-client'),
       )
     ) {
       failures.push(`${file}: put HTTP operations in a controller or service.`);
